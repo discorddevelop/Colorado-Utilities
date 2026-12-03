@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Texas State Roleplay | Bot Admin Portal</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div id="auth-view" class="auth-view" hidden>
+    <main class="auth-card">
+      <div class="auth-top">
+        <h1>Texas State Roleplay</h1>
+        <button type="button" class="btn btn-ghost btn-sm" id="theme-toggle-auth">Dark Mode</button>
+      </div>
+      <p class="subtitle">Bot Administration Portal for server owners and authorized staff.</p>
+
+      <div id="auth-error" class="alert alert-error" role="alert" hidden></div>
+
+      <div id="api-setup-box" class="field-group" hidden>
+        <label for="api-url-input">Bot Server URL (Northflank HTTPS URL)</label>
+        <input type="url" id="api-url-input" class="input-control" placeholder="https://your-service.code.run">
+        <p class="field-hint">Set this once in <code>config.js</code> on the <code>pages</code> branch, or enter it here to connect.</p>
+      </div>
+
+      <button type="button" class="btn btn-primary btn-block" id="discord-signin-btn">Sign in with Discord</button>
+    </main>
+  </div>
+
+  <div id="portal-view" class="portal-view" hidden>
+    <header class="portal-header">
+      <div class="header-left">
+        <h1>Texas State Roleplay</h1>
+        <span class="access-badge" id="access-reason-badge">Authorized</span>
+      </div>
+      <div class="header-right">
+        <button type="button" class="btn btn-ghost btn-sm" id="theme-toggle-main">Dark Mode</button>
+        <div class="user-chip" id="admin-user-chip"></div>
+        <button type="button" class="btn btn-secondary btn-sm" id="signout-btn">Sign Out</button>
+      </div>
+    </header>
+
+    <main class="portal-main">
+      <div id="status-banner" class="alert" role="status" aria-live="polite" hidden></div>
+
+      <div class="page-head">
+        <div>
+          <h2>Bot Settings</h2>
+          <p class="subtitle" id="guild-meta-line">Loading server information...</p>
+        </div>
+        <div class="head-actions">
+          <button type="button" class="btn btn-secondary" id="reload-data-btn">Refresh</button>
+          <button type="button" class="btn btn-primary" id="save-settings-btn">Save Changes</button>
+        </div>
+      </div>
+
+      <form id="settings-form" class="settings-stack">
+        <section class="card">
+          <h3>General &amp; Branding</h3>
+          <div class="form-grid">
+            <div class="field-group">
+              <label for="setting-server-name">Display Name</label>
+              <input type="text" id="setting-server-name" class="input-control" maxlength="80" placeholder="Texas State Roleplay">
+            </div>
+            <div class="field-group">
+              <label for="setting-prefix">Command Prefix</label>
+              <input type="text" id="setting-prefix" class="input-control" maxlength="4" placeholder=".">
+            </div>
+            <div class="field-group">
+              <label for="setting-brand-color">Embed Brand Color</label>
+              <div class="color-row">
+                <input type="color" id="setting-brand-color-picker" class="color-input" aria-label="Pick brand color">
+                <input type="text" id="setting-brand-color" class="input-control mono" maxlength="7" placeholder="#1d4ed8">
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="card">
+          <h3>Core Discord Channels</h3>
+          <p class="card-desc">Select channels directly from your Discord server.</p>
+          <div class="form-grid">
+            <div class="field-group">
+              <label for="channel-logs">Logs Channel</label>
+              <select id="channel-logs" class="input-control" data-channel-key="logs"></select>
+            </div>
+            <div class="field-group">
+              <label for="channel-welcome">Welcome Channel</label>
+              <select id="channel-welcome" class="input-control" data-channel-key="welcome"></select>
+            </div>
+            <div class="field-group">
+              <label for="channel-announcements">Announcements Channel</label>
+              <select id="channel-announcements" class="input-control" data-channel-key="announcements"></select>
+            </div>
+          </div>
+        </section>
+
+        <section class="card">
+          <h3>Core Discord Roles</h3>
+          <p class="card-desc">Assign server roles used by bot permissions and automation.</p>
+          <div class="form-grid">
+            <div class="field-group">
+              <label for="role-staff">Staff Role</label>
+              <select id="role-staff" class="input-control" data-role-key="staff"></select>
+            </div>
+            <div class="field-group">
+              <label for="role-moderator">Moderator Role</label>
+              <select id="role-moderator" class="input-control" data-role-key="moderator"></select>
+            </div>
+            <div class="field-group">
+              <label for="role-verified">Verified Role</label>
+              <select id="role-verified" class="input-control" data-role-key="verified"></select>
+            </div>
+          </div>
+        </section>
+
+        <section class="card">
+          <h3>Feature Modules</h3>
+          <p class="card-desc">
+            ER:LC and server-specific feature toggles and panels will appear here once the Texas State Roleplay bot commands are added.
+          </p>
+        </section>
+      </form>
+    </main>
+  </div>
+
+  <script src="./config.js"></script>
+  <script src="./app.js" defer></script>
+</body>
+</html>
