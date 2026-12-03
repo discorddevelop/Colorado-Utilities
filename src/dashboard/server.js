@@ -1,0 +1,365 @@
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import express from 'express';
+import cors from 'cors';
+import {
+  buildDiscordAuthorizeUrl,
+  clearDevSessionCookie,
+  consumeOAuthState,
+  createOAuthState,
+  DEV_COOKIE_NAME,
+  exchangeCodeForDiscordUser,
+  parseCookies,
+  setDevSessionCookie,
+  signSession,
+  verifySession,
+} from './auth.js';
+import { evaluateAdminAccess, getGuildSnapshot } from './discordData.js';
+import {
+  getConfig,
+  getDevUserId,
+  getStorageInfo,
+  updateAdminAccess,
+  updateSettings,
+} from '../configStore.js';
+import {
+  clearErrors,
+  clearLogs,
+  getErrors,
+  getLogs,
+  logError,
+  logInfo,
+  logWarn,
+} from '../utils/logger.js';
+import { getSystemMetrics } from '../utils/metrics.js';
+import { loadCommands, registerGuildCommands } from '../handlers/commandHandler.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const PUBLIC_DIR = path.join(__dirname, 'public');
+
+function getAllowedAdminOrigins() {
+  const raw = process.env.ADMIN_PAGES_URL || '';
+  return raw
+    .split(',')
+    .map((s) => s.trim().replace(/\/+$/, ''))
+    .filter(Boolean);
+}
+
+function getPrimaryAdminUrl() {
+  const list = getAllowedAdminOrigins();
+  return list[0] || '';
+}
+
+function getDevSessionFromReq(req) {
+  const cookies = parseCookies(req);
+  const token = cookies[DEV_COOKIE_NAME];
+  const session = verifySession(token);
+  if (!session || session.scope !== 'dev') return null;
+  if (session.user?.id !== getDevUserId()) return null;
+  return session;
+}
+
+function getAdminBearerFromReq(req) {
+  const auth = req.headers.authorization || '';
+  if (!auth.startsWith('Bearer ')) return null;
+  const token = auth.slice(7).trim();
+  const session = verifySession(token);
+  if (!session || session.scope !== 'admin') return null;
+  return session;
+}
+
+export function createDashboardApp(client) {
+  const app = express();
+  app.set('trust proxy', 1);
+  app.use(express.json({ limit: '1mb' }));
+
+  const adminCors = cors({
+    origin(origin, callback) {
+      if (!origin) return callback(null, true);
+      const allowed = getAllowedAdminOrigins();
+      if (allowed.length === 0) {
+        return callback(null, false);
+      }
+      const normalized = origin.replace(/\/+$/, '');
+      if (allowed.includes(normalized)) {
+        return callback(null, true);
+      }
+      return callback(null, false);
+    },
+    methods: ['GET', 'POST', 'PATCH', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization'],
+  });
+
+  app.get('/health', (_req, res) => {
+    res.json({
+      ok: true,
+      service: 'texas-operations',
+      botReady: Boolean(client?.isReady()),
+      uptimeSeconds: Math.floor(process.uptime()),
+    });
+  });
+
+  // --- OAuth2 Routes ---
+
+  app.get('/auth/dev/login', (req, res) => {
+    try {
+      const state = createOAuthState('dev', '/');
+      const url = buildDiscordAuthorizeUrl(req, state);
+      res.redirect(url);
+    } catch (err) {
+      logError('auth', err, { route: '/auth/dev/login' });
+      res.status(500).send(`OAuth2 configuration error: ${err.message}`);
+    }
+  });
+
+  app.get('/auth/admin/login', (req, res) => {
+    try {
+      const primaryUrl = getPrimaryAdminUrl();
+      const requestedReturn = typeof req.query.returnTo === 'string' ? req.query.returnTo.trim() : '';
+      const allowedOrigins = getAllowedAdminOrigins();
+      let safeReturn = primaryUrl;
+
+      if (requestedReturn) {
+        try {
+          const parsed = new URL(requestedReturn);
+          if (allowedOrigins.includes(parsed.origin)) {
+            safeReturn = requestedReturn;
+          }
+        } catch {
+          // Ignore malformed returnTo
+        }
+      }
+
+      if (!safeReturn) {
+        return res
+          .status(500)
+          .send('ADMIN_PAGES_URL is not configured on the bot server yet.');
+      }
+
+      const state = createOAuthState('admin', safeReturn);
+      const url = buildDiscordAuthorizeUrl(req, state);
+      res.redirect(url);
+    } catch (err) {
+      logError('auth', err, { route: '/auth/admin/login' });
+      res.status(500).send(`OAuth2 configuration error: ${err.message}`);
+    }
+  });
+
+  app.get('/auth/discord/callback', async (req, res) => {
+    const code = typeof req.query.code === 'string' ? req.query.code : '';
+    const state = typeof req.query.state === 'string' ? req.query.state : '';
+
+    const stateData = consumeOAuthState(state);
+    if (!code || !stateData) {
+      return res.status(400).send('Invalid or expired OAuth2 session. Please go back and try signing in again.');
+    }
+
+    try {
+      const user = await exchangeCodeForDiscordUser(req, code);
+
+      if (stateData.target === 'dev') {
+        if (user.id !== getDevUserId()) {
+          logWarn('auth', `Blocked unauthorized Dev Panel login attempt by ${user.username} (${user.id})`);
+          return res.redirect('/?authError=forbidden');
+        }
+        const token = signSession({ scope: 'dev', user });
+        setDevSessionCookie(res, req, token);
+        logInfo('auth', `Developer signed into Dev Console: ${user.username} (${user.id})`);
+        return res.redirect('/');
+      }
+
+      // Admin portal login (Cloudflare Pages)
+      const access = await evaluateAdminAccess(client, user.id);
+      const returnUrl = stateData.returnTo || getPrimaryAdminUrl();
+
+      if (!access.allowed) {
+        logWarn('auth', `Denied Admin Portal login for ${user.username} (${user.id}): ${access.reason}`);
+        const sep = returnUrl.includes('#') ? '&' : '#';
+        return res.redirect(`${returnUrl}${sep}authError=${encodeURIComponent(access.reason)}`);
+      }
+
+      const token = signSession({ scope: 'admin', user });
+      logInfo('auth', `Admin signed into Pages Portal: ${user.username} (${user.id}) via ${access.reason}`);
+      const sep = returnUrl.includes('#') ? '&' : '#';
+      return res.redirect(`${returnUrl}${sep}token=${encodeURIComponent(token)}`);
+    } catch (err) {
+      logError('auth', err, { route: '/auth/discord/callback' });
+      if (stateData.target === 'admin' && stateData.returnTo) {
+        const sep = stateData.returnTo.includes('#') ? '&' : '#';
+        return res.redirect(`${stateData.returnTo}${sep}authError=${encodeURIComponent('Discord sign-in failed.')}`);
+      }
+      return res.redirect('/?authError=oauth_failed');
+    }
+  });
+
+  app.post('/auth/dev/logout', (req, res) => {
+    clearDevSessionCookie(res, req);
+    res.json({ ok: true });
+  });
+
+  // --- Dev Panel API (Strictly DEV_USER_ID only) ---
+
+  function requireDev(req, res, next) {
+    const session = getDevSessionFromReq(req);
+    if (!session) {
+      return res.status(401).json({ error: 'Developer authentication required.' });
+    }
+    req.devUser = session.user;
+    return next();
+  }
+
+  app.get('/api/dev/me', (req, res) => {
+    const session = getDevSessionFromReq(req);
+    if (!session) {
+      return res.json({
+        authenticated: false,
+        devUserId: getDevUserId(),
+        oauthConfigured: Boolean(process.env.DISCORD_CLIENT_ID && process.env.DISCORD_CLIENT_SECRET),
+      });
+    }
+    return res.json({
+      authenticated: true,
+      user: session.user,
+      adminPagesUrl: getPrimaryAdminUrl() || null,
+    });
+  });
+
+  app.get('/api/dev/metrics', requireDev, (_req, res) => {
+    res.json(getSystemMetrics(client));
+  });
+
+  app.get('/api/dev/logs', requireDev, (req, res) => {
+    const level = typeof req.query.level === 'string' ? req.query.level : 'all';
+    const search = typeof req.query.search === 'string' ? req.query.search : '';
+    const limit = Number(req.query.limit) || 200;
+    res.json({ logs: getLogs({ level, search, limit }) });
+  });
+
+  app.post('/api/dev/logs/clear', requireDev, (_req, res) => {
+    clearLogs();
+    res.json({ ok: true });
+  });
+
+  app.get('/api/dev/errors', requireDev, (req, res) => {
+    const limit = Number(req.query.limit) || 100;
+    res.json({ errors: getErrors({ limit }) });
+  });
+
+  app.post('/api/dev/errors/clear', requireDev, (_req, res) => {
+    clearErrors();
+    res.json({ ok: true });
+  });
+
+  app.post('/api/dev/commands/reload', requireDev, async (_req, res) => {
+    try {
+      const loaded = await loadCommands(client);
+      let registered = 0;
+      if (client.isReady()) {
+        registered = await registerGuildCommands(client);
+      }
+      res.json({ ok: true, loaded, registered });
+    } catch (err) {
+      logError('devApi', err, { action: 'reloadCommands' });
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.get('/api/dev/access', requireDev, (_req, res) => {
+    const config = getConfig();
+    const guild = getGuildSnapshot(client);
+    res.json({
+      adminAccess: config.adminAccess,
+      guildRoles: guild.roles,
+      guildConnected: guild.connected,
+      guildName: guild.name,
+      guildOwnerId: guild.ownerId,
+      adminPagesUrl: getPrimaryAdminUrl() || null,
+    });
+  });
+
+  app.patch('/api/dev/access', requireDev, async (req, res) => {
+    try {
+      const updated = await updateAdminAccess(req.body || {});
+      res.json({ ok: true, adminAccess: updated });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // --- Admin Portal API (Cloudflare Pages, CORS + Bearer Token) ---
+
+  app.use('/api/admin', adminCors);
+
+  async function requireAdmin(req, res, next) {
+    const session = getAdminBearerFromReq(req);
+    if (!session) {
+      return res.status(401).json({ error: 'Authentication required.' });
+    }
+    const access = await evaluateAdminAccess(client, session.user.id);
+    if (!access.allowed) {
+      return res.status(403).json({ error: access.reason });
+    }
+    req.adminUser = session.user;
+    req.adminAccessReason = access.reason;
+    return next();
+  }
+
+  app.get('/api/admin/me', requireAdmin, (req, res) => {
+    const guild = getGuildSnapshot(client);
+    res.json({
+      authenticated: true,
+      user: req.adminUser,
+      accessReason: req.adminAccessReason,
+      guild: {
+        id: guild.guildId,
+        name: guild.name,
+        iconUrl: guild.iconUrl,
+        connected: guild.connected,
+        memberCount: guild.memberCount,
+      },
+    });
+  });
+
+  app.get('/api/admin/guild', requireAdmin, (_req, res) => {
+    res.json(getGuildSnapshot(client));
+  });
+
+  app.get('/api/admin/config', requireAdmin, (_req, res) => {
+    const config = getConfig();
+    res.json({
+      settings: config.settings,
+      storage: getStorageInfo(),
+    });
+  });
+
+  app.patch('/api/admin/config', requireAdmin, async (req, res) => {
+    try {
+      const actor = `${req.adminUser.username} (${req.adminUser.id})`;
+      const settings = await updateSettings(req.body?.settings || req.body || {}, actor);
+      res.json({ ok: true, settings, storage: getStorageInfo() });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // --- Static Dev Panel SPA ---
+  app.use(express.static(PUBLIC_DIR));
+
+  app.get('/{*splat}', (req, res, next) => {
+    if (req.path.startsWith('/api/') || req.path.startsWith('/auth/')) {
+      return next();
+    }
+    return res.sendFile(path.join(PUBLIC_DIR, 'index.html'));
+  });
+
+  return app;
+}
+
+export function startDashboardServer(client) {
+  const app = createDashboardApp(client);
+  const port = Number(process.env.PORT) || 10000;
+  const server = app.listen(port, '0.0.0.0', () => {
+    logInfo('dashboard', `Developer Console & Admin API listening on port ${port}`);
+  });
+  return server;
+}

@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Texas Operations | Developer Console</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div id="auth-gate" class="auth-gate" hidden>
+    <main class="auth-card">
+      <h1>Texas Operations</h1>
+      <p class="auth-subtitle">Developer Operations Console. Restricted to the bot developer account.</p>
+      <div id="auth-error" class="alert alert-error" role="alert" hidden></div>
+      <a href="/auth/dev/login" class="btn btn-primary btn-block" id="login-btn">Sign in with Discord</a>
+      <p class="auth-note" id="auth-config-note" hidden>
+        Discord OAuth2 credentials are not configured yet. Add DISCORD_CLIENT_ID and DISCORD_CLIENT_SECRET in Northflank.
+      </p>
+    </main>
+  </div>
+
+  <div id="app-shell" class="app-shell" hidden>
+    <header class="topbar">
+      <div class="topbar-brand">
+        <h1>Texas Operations</h1>
+        <span class="status-badge" id="bot-status-badge" data-state="offline">Bot Offline</span>
+      </div>
+      <div class="topbar-actions">
+        <button type="button" class="btn btn-secondary" id="reload-commands-btn">Reload Commands</button>
+        <div class="user-chip" id="dev-user-chip"></div>
+        <button type="button" class="btn btn-ghost" id="logout-btn">Sign Out</button>
+      </div>
+    </header>
+
+    <nav class="tab-bar" aria-label="Console sections">
+      <button type="button" class="tab-btn active" data-tab="overview">Resources &amp; Status</button>
+      <button type="button" class="tab-btn" data-tab="logs">Live Logs <span class="count-pill" id="tab-log-count">0</span></button>
+      <button type="button" class="tab-btn" data-tab="errors">Errors <span class="count-pill count-error" id="tab-error-count">0</span></button>
+      <button type="button" class="tab-btn" data-tab="access">Admin Website Access</button>
+    </nav>
+
+    <main class="main-content">
+      <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+      <!-- TAB: Overview & Resources -->
+      <section id="panel-overview" class="panel" aria-label="Resources and Status">
+        <div class="section-header">
+          <div>
+            <h2>Runtime &amp; Resource Monitor</h2>
+            <p class="muted" id="metrics-updated">Loading telemetry...</p>
+          </div>
+          <div class="inline-controls">
+            <button type="button" class="btn btn-secondary" id="refresh-metrics-btn">Refresh Now</button>
+          </div>
+        </div>
+
+        <div id="storage-warning" class="alert alert-warn" hidden>
+          <strong>Ephemeral filesystem detected:</strong> Config is currently saved to <code id="storage-path-warn"></code>. Attach a Northflank Persistent Volume at <code>/data</code> and set <code>DATA_DIR=/data</code> so admin settings survive redeploys.
+        </div>
+
+        <div class="metrics-grid">
+          <article class="metric-box">
+            <span class="metric-label">Process Memory (RSS)</span>
+            <strong class="metric-value" id="metric-rss">--</strong>
+            <span class="metric-sub" id="metric-heap">Heap: --</span>
+          </article>
+          <article class="metric-box">
+            <span class="metric-label">CPU Usage</span>
+            <strong class="metric-value" id="metric-cpu">--</strong>
+            <span class="metric-sub" id="metric-node">Node: --</span>
+          </article>
+          <article class="metric-box">
+            <span class="metric-label">Uptime</span>
+            <strong class="metric-value" id="metric-uptime">--</strong>
+            <span class="metric-sub" id="metric-pid">PID: --</span>
+          </article>
+          <article class="metric-box">
+            <span class="metric-label">Discord Gateway Ping</span>
+            <strong class="metric-value" id="metric-ping">--</strong>
+            <span class="metric-sub" id="metric-bot-tag">Account: --</span>
+          </article>
+        </div>
+
+        <div class="detail-split">
+          <section class="panel-card">
+            <h3>Target Server</h3>
+            <dl class="kv-list" id="guild-kv">
+              <dt>Status</dt><dd>Loading...</dd>
+            </dl>
+          </section>
+
+          <section class="panel-card">
+            <h3>Container &amp; Storage</h3>
+            <dl class="kv-list" id="storage-kv">
+              <dt>Status</dt><dd>Loading...</dd>
+            </dl>
+          </section>
+        </div>
+      </section>
+
+      <!-- TAB: Live Logs -->
+      <section id="panel-logs" class="panel" aria-label="Live Logs" hidden>
+        <div class="section-header">
+          <div>
+            <h2>Live Logs</h2>
+            <p class="muted">In-memory buffer of the latest 500 runtime events.</p>
+          </div>
+          <div class="inline-controls">
+            <label class="sr-only" for="log-level-filter">Filter by level</label>
+            <select id="log-level-filter" class="input-control">
+              <option value="all">All levels</option>
+              <option value="info">Info</option>
+              <option value="warn">Warn</option>
+              <option value="error">Error</option>
+            </select>
+            <label class="sr-only" for="log-search-input">Search logs</label>
+            <input type="search" id="log-search-input" class="input-control" placeholder="Search source or message...">
+            <button type="button" class="btn btn-secondary" id="toggle-poll-btn" aria-pressed="true">Auto-refresh: On</button>
+            <button type="button" class="btn btn-danger" id="clear-logs-btn">Clear Logs</button>
+          </div>
+        </div>
+
+        <div id="logs-container" class="log-stream" role="log" aria-live="off">
+          <p class="empty-state">Loading logs...</p>
+        </div>
+      </section>
+
+      <!-- TAB: Errors -->
+      <section id="panel-errors" class="panel" aria-label="Error Tracker" hidden>
+        <div class="section-header">
+          <div>
+            <h2>Error Tracker</h2>
+            <p class="muted">Captured exceptions, command failures, and Discord client errors with stack traces.</p>
+          </div>
+          <div class="inline-controls">
+            <button type="button" class="btn btn-secondary" id="refresh-errors-btn">Refresh</button>
+            <button type="button" class="btn btn-danger" id="clear-errors-btn">Clear Errors</button>
+          </div>
+        </div>
+
+        <div id="errors-container" class="error-list">
+          <p class="empty-state">Loading errors...</p>
+        </div>
+      </section>
+
+      <!-- TAB: Admin Website Access -->
+      <section id="panel-access" class="panel" aria-label="Admin Website Access" hidden>
+        <div class="section-header">
+          <div>
+            <h2>Admin Website Access Control</h2>
+            <p class="muted">Choose who can sign into the Cloudflare Pages Admin Website to edit bot settings.</p>
+          </div>
+          <div class="inline-controls">
+            <button type="button" class="btn btn-primary" id="save-access-btn">Save Access Rules</button>
+          </div>
+        </div>
+
+        <div id="admin-url-banner" class="panel-card compact-card" hidden>
+          <span>Admin Website URL:</span>
+          <a id="admin-url-link" href="#" target="_blank" rel="noopener noreferrer"></a>
+        </div>
+
+        <form id="access-form" class="access-grid">
+          <section class="panel-card">
+            <h3>Owner &amp; User Allowlist</h3>
+            <label class="checkbox-row" for="allow-owner-checkbox">
+              <input type="checkbox" id="allow-owner-checkbox">
+              <span>Automatically allow the Discord Server Owner (<code id="guild-owner-id">unknown</code>)</span>
+            </label>
+
+            <div class="field-group">
+              <label for="allowed-users-input">Allowed Discord User IDs (one per line or comma-separated)</label>
+              <textarea id="allowed-users-input" class="input-control textarea-mono" rows="5" placeholder="123456789012345678"></textarea>
+              <p class="field-hint">Your developer ID is always allowed automatically.</p>
+            </div>
+          </section>
+
+          <section class="panel-card">
+            <h3>Allowed Discord Roles</h3>
+            <div class="field-group">
+              <label for="role-search-input">Filter server roles</label>
+              <input type="search" id="role-search-input" class="input-control" placeholder="Search role name or ID...">
+            </div>
+            <div id="roles-checklist" class="roles-checklist">
+              <p class="empty-state">Loading roles from Discord...</p>
+            </div>
+          </section>
+        </form>
+      </section>
+    </main>
+  </div>
+
+  <script src="/app.js" defer></script>
+</body>
+</html>

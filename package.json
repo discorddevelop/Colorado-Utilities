@@ -1,0 +1,19 @@
+{
+  "name": "texas-operations-bot",
+  "version": "1.0.0",
+  "description": "Texas Operations Discord bot and developer operations console for Texas State Roleplay (ER:LC)",
+  "type": "module",
+  "main": "index.js",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "start": "node index.js"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "discord.js": "^14.18.0",
+    "dotenv": "^16.4.7",
+    "express": "^5.1.0"
+  }
+}

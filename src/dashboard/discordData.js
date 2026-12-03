@@ -1,0 +1,115 @@
+import { ChannelType } from 'discord.js';
+import { getConfig, getDevUserId, getGuildId } from '../configStore.js';
+
+export function getTargetGuild(client) {
+  if (!client?.isReady()) return null;
+  return client.guilds.cache.get(getGuildId()) || null;
+}
+
+export function getGuildSnapshot(client) {
+  const guild = getTargetGuild(client);
+  if (!guild) {
+    return {
+      connected: false,
+      guildId: getGuildId(),
+      name: null,
+      iconUrl: null,
+      ownerId: null,
+      memberCount: 0,
+      roles: [],
+      channels: [],
+      categories: [],
+    };
+  }
+
+  const roles = guild.roles.cache
+    .filter((r) => r.id !== guild.id && !r.managed)
+    .sort((a, b) => b.position - a.position)
+    .map((r) => ({
+      id: r.id,
+      name: r.name,
+      color: r.hexColor,
+      position: r.position,
+    }));
+
+  const channels = guild.channels.cache
+    .filter((c) => c.type === ChannelType.GuildText || c.type === ChannelType.GuildAnnouncement)
+    .sort((a, b) => a.rawPosition - b.rawPosition)
+    .map((c) => ({
+      id: c.id,
+      name: c.name,
+      parentId: c.parentId,
+      type: c.type === ChannelType.GuildAnnouncement ? 'announcement' : 'text',
+    }));
+
+  const categories = guild.channels.cache
+    .filter((c) => c.type === ChannelType.GuildCategory)
+    .sort((a, b) => a.rawPosition - b.rawPosition)
+    .map((c) => ({
+      id: c.id,
+      name: c.name,
+    }));
+
+  return {
+    connected: true,
+    guildId: guild.id,
+    name: guild.name,
+    iconUrl: guild.iconURL({ size: 128 }),
+    ownerId: guild.ownerId,
+    memberCount: guild.memberCount,
+    roles,
+    channels,
+    categories,
+  };
+}
+
+export async function evaluateAdminAccess(client, userId) {
+  if (!userId) {
+    return { allowed: false, reason: 'Not signed in.' };
+  }
+
+  if (userId === getDevUserId()) {
+    return { allowed: true, reason: 'Bot Developer' };
+  }
+
+  const config = getConfig();
+  const access = config.adminAccess || {};
+
+  if (Array.isArray(access.allowedUserIds) && access.allowedUserIds.includes(userId)) {
+    return { allowed: true, reason: 'Allowed Admin User' };
+  }
+
+  const guild = getTargetGuild(client);
+  if (!guild) {
+    return {
+      allowed: false,
+      reason: 'Bot is currently offline or not connected to the target server.',
+    };
+  }
+
+  if (access.allowGuildOwner && guild.ownerId === userId) {
+    return { allowed: true, reason: 'Server Owner' };
+  }
+
+  if (Array.isArray(access.allowedRoleIds) && access.allowedRoleIds.length > 0) {
+    let member = guild.members.cache.get(userId);
+    if (!member) {
+      member = await guild.members.fetch(userId).catch(() => null);
+    }
+    if (member) {
+      const matchedRoleId = access.allowedRoleIds.find((roleId) => member.roles.cache.has(roleId));
+      if (matchedRoleId) {
+        const role = guild.roles.cache.get(matchedRoleId);
+        return {
+          allowed: true,
+          reason: role ? `Role: ${role.name}` : 'Allowed Admin Role',
+        };
+      }
+    }
+  }
+
+  return {
+    allowed: false,
+    reason: 'Your Discord account does not have an authorized admin role or allowlist entry.',
+  };
+}
