@@ -2,6 +2,7 @@ import { PermissionFlagsBits } from 'discord.js';
 import { getConfig } from '../configStore.js';
 import { sendAuditLog } from './auditLog.js';
 import { recordCommandLog } from './commandLogger.js';
+import { logWarn } from './logger.js';
 import { hasRoleOrAbove, isBotAdmin } from './permissions.js';
 
 const suppressedDeleteIds = new Set();
@@ -31,9 +32,10 @@ export function isSuppressedDelete(messageId) {
 export function isDotCommandContent(content) {
   if (!content || typeof content !== 'string') return false;
   const config = getConfig();
-  const prefix = config.settings?.prefix || '.';
-  if (!content.startsWith(prefix)) return false;
-  const body = content.slice(prefix.length).trim();
+  const configuredPrefix = config.settings?.prefix || '.';
+  const matchedPrefix = content.startsWith('.') ? '.' : content.startsWith(configuredPrefix) ? configuredPrefix : null;
+  if (!matchedPrefix) return false;
+  const body = content.slice(matchedPrefix.length).trim();
   if (!body) return false;
   const cmdName = body.split(/\s+/)[0].toLowerCase();
   if (BUILTIN_DOT_COMMANDS.has(cmdName)) return true;
@@ -187,12 +189,13 @@ async function logDotCommand(message, cmdName, args, status, durationMs, errorMe
 export async function handleDotCommand(message) {
   const config = getConfig();
   const dotCfg = config.settings?.dotCommands || {};
-  if (dotCfg.enabled === false) return false;
 
-  const prefix = config.settings?.prefix || '.';
-  if (!message.content || !message.content.startsWith(prefix)) return false;
+  const configuredPrefix = config.settings?.prefix || '.';
+  const content = message.content || '';
+  const prefix = content.startsWith('.') ? '.' : content.startsWith(configuredPrefix) ? configuredPrefix : null;
+  if (!prefix) return false;
 
-  const body = message.content.slice(prefix.length).trim();
+  const body = content.slice(prefix.length).trim();
   if (!body) return false;
 
   const firstSpace = body.indexOf(' ');
@@ -206,8 +209,14 @@ export async function handleDotCommand(message) {
 
   if (!BUILTIN_DOT_COMMANDS.has(cmdName) && !customCmd) return false;
 
-  const member = message.member;
+  if (dotCfg.enabled === false) {
+    logWarn('dotCommands', `Ignored .${cmdName} because Dot Commands are disabled in Admin Panel.`);
+    return false;
+  }
+
   const guild = message.guild;
+  const member = message.member || (await guild.members.fetch(message.author.id).catch(() => null));
+  if (!member) return false;
 
   // Permission check before deleting or executing.
   if (customCmd) {
