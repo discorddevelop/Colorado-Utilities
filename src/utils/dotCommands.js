@@ -182,7 +182,7 @@ async function logDotCommand(message, cmdName, args, status, durationMs, errorMe
       { name: 'Channel', value: `<#${message.channelId}>`, inline: true },
       { name: 'Command', value: (args ? `.${cmdName} ${args}` : `.${cmdName}`).slice(0, 1000), inline: false },
     ],
-    color: status === 'error' ? 0xb91c1c : 0x1d3557,
+    color: status === 'error' ? 0xb91c1c : 0x00a1d8,
   });
 }
 

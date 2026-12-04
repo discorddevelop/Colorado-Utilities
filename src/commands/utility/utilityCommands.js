@@ -56,7 +56,7 @@ export const commands = [
       .setDescription('Send a custom formatted embed in this channel')
       .addStringOption((o) => o.setName('title').setDescription('Embed title').setRequired(true))
       .addStringOption((o) => o.setName('description').setDescription('Embed body text').setRequired(true))
-      .addStringOption((o) => o.setName('color').setDescription('Optional hex color like #1d3557').setRequired(false)),
+      .addStringOption((o) => o.setName('color').setDescription('Optional hex color like #00a1d8').setRequired(false)),
     async execute(interaction) {
       const title = interaction.options.getString('title', true);
       const description = interaction.options.getString('description', true);

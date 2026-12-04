@@ -2,8 +2,8 @@ import { EmbedBuilder } from 'discord.js';
 import { getConfig, getGuildId } from '../configStore.js';
 
 export function getBrandColorInt() {
-  const hex = getConfig().settings?.brandColor || '#1d3557';
-  return parseInt(hex.replace('#', ''), 16) || 0x1d3557;
+  const hex = getConfig().settings?.brandColor || '#00a1d8';
+  return parseInt(hex.replace('#', ''), 16) || 0x00a1d8;
 }
 
 export async function sendAuditLog(client, channelKey, { title, description, fields = [], color = null, footer = null }) {

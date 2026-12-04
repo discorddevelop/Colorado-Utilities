@@ -19,7 +19,7 @@ export function sanitizeEmbedData(raw = {}) {
     : [];
 
   const colorRaw = String(raw.color || '').trim();
-  const color = /^#[0-9a-fA-F]{6}$/.test(colorRaw) ? colorRaw : '#1d3557';
+  const color = /^#[0-9a-fA-F]{6}$/.test(colorRaw) ? colorRaw : '#00a1d8';
 
   const attachments = Array.isArray(raw.attachments)
     ? raw.attachments
@@ -94,7 +94,7 @@ export function extractEmbedDataFromDiscord(discordEmbed, attachmentUrls = []) {
   const hex =
     typeof discordEmbed?.color === 'number'
       ? `#${discordEmbed.color.toString(16).padStart(6, '0')}`
-      : '#1d3557';
+      : '#00a1d8';
 
   return {
     title: discordEmbed?.title || '',

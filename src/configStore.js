@@ -61,7 +61,7 @@ export function createDefaultConfig() {
     },
     settings: {
       serverName: 'Texas State Roleplay',
-      brandColor: '#1d3557',
+      brandColor: '#00a1d8',
       prefix: '.',
       inviteUrl: '',
       channels: {
