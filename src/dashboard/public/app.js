@@ -110,8 +110,8 @@ async function loadMetrics() {
       : `<dt>Status</dt><dd>Bot is not connected to the target guild yet.</dd>`;
 
     el('storage-kv').innerHTML = `
-      <dt>Data Directory</dt><dd>${escapeHtml(data.storage.dataDir)}</dd>
-      <dt>Config File</dt><dd>${escapeHtml(data.storage.configFile)}</dd>
+      <dt>Backend</dt><dd>${escapeHtml(data.storage.backend || 'Unknown')}</dd>
+      <dt>Location</dt><dd>${escapeHtml(data.storage.configFile)}</dd>
       <dt>Last Saved</dt><dd>${data.storage.lastSavedAt ? new Date(data.storage.lastSavedAt).toLocaleString() : 'Never'}</dd>
       <dt>Host RAM Free</dt><dd>${data.process.hostMemory.freeMb} / ${data.process.hostMemory.totalMb} MB</dd>
     `;

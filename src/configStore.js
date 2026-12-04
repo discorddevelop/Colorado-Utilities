@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { APP_CONFIG } from './config.js';
+import { getPool, initDatabase, isDatabaseConnected } from './db.js';
 import { logError, logInfo, logWarn } from './utils/logger.js';
 
 export const DEFAULT_GUILD_ID = APP_CONFIG.guildId;
@@ -8,6 +9,7 @@ export const DEFAULT_DEV_USER_ID = APP_CONFIG.devUserId;
 
 const DATA_DIR = path.resolve(APP_CONFIG.dataDir);
 const CONFIG_FILE = path.join(DATA_DIR, 'config.json');
+const DB_CONFIG_KEY = 'main';
 
 function createDefaultConfig() {
   return {
@@ -46,7 +48,13 @@ function mergeDeep(base, patch) {
   }
   const output = { ...base };
   for (const [key, value] of Object.entries(patch)) {
-    if (value && typeof value === 'object' && !Array.isArray(value) && typeof output[key] === 'object' && !Array.isArray(output[key])) {
+    if (
+      value &&
+      typeof value === 'object' &&
+      !Array.isArray(value) &&
+      typeof output[key] === 'object' &&
+      !Array.isArray(output[key])
+    ) {
       output[key] = mergeDeep(output[key], value);
     } else if (value !== undefined) {
       output[key] = value;
@@ -68,6 +76,17 @@ function sanitizeIdList(list) {
 }
 
 async function persist() {
+  if (isDatabaseConnected()) {
+    await getPool().query(
+      `INSERT INTO bot_config (key, value, updated_at)
+       VALUES ($1, $2::jsonb, NOW())
+       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,
+      [DB_CONFIG_KEY, JSON.stringify(state)]
+    );
+    lastSavedAt = new Date().toISOString();
+    return;
+  }
+
   await fs.mkdir(DATA_DIR, { recursive: true });
   const tempFile = `${CONFIG_FILE}.tmp`;
   await fs.writeFile(tempFile, JSON.stringify(state, null, 2), 'utf8');
@@ -76,19 +95,44 @@ async function persist() {
 }
 
 export async function loadConfig() {
+  const usingDb = await initDatabase();
+
+  if (usingDb) {
+    try {
+      const res = await getPool().query(
+        'SELECT value, updated_at FROM bot_config WHERE key = $1',
+        [DB_CONFIG_KEY]
+      );
+      if (res.rows.length > 0) {
+        state = mergeDeep(createDefaultConfig(), res.rows[0].value);
+        state.guildId = DEFAULT_GUILD_ID;
+        state.devUserId = DEFAULT_DEV_USER_ID;
+        lastSavedAt = res.rows[0].updated_at ? new Date(res.rows[0].updated_at).toISOString() : null;
+        logInfo('configStore', 'Loaded bot config from PostgreSQL.');
+      } else {
+        state = createDefaultConfig();
+        await persist();
+        logInfo('configStore', 'Initialized default bot config in PostgreSQL.');
+      }
+      return state;
+    } catch (err) {
+      logError('configStore', err, { phase: 'loadConfigFromDb' });
+    }
+  }
+
   try {
     await fs.mkdir(DATA_DIR, { recursive: true });
     const raw = await fs.readFile(CONFIG_FILE, 'utf8');
     const parsed = JSON.parse(raw);
     state = mergeDeep(createDefaultConfig(), parsed);
-    state.guildId = process.env.GUILD_ID || state.guildId || DEFAULT_GUILD_ID;
-    state.devUserId = process.env.DEV_USER_ID || state.devUserId || DEFAULT_DEV_USER_ID;
-    logInfo('configStore', `Loaded persisted config from ${CONFIG_FILE}`);
+    state.guildId = DEFAULT_GUILD_ID;
+    state.devUserId = DEFAULT_DEV_USER_ID;
+    logInfo('configStore', `Loaded local config from ${CONFIG_FILE}`);
   } catch (err) {
     if (err?.code === 'ENOENT') {
       state = createDefaultConfig();
       await persist();
-      logInfo('configStore', `Initialized new config file at ${CONFIG_FILE}`);
+      logInfo('configStore', `Initialized local config file at ${CONFIG_FILE}`);
     } else {
       logWarn('configStore', `Failed to read config file, falling back to defaults: ${err.message}`);
       state = createDefaultConfig();
@@ -110,10 +154,13 @@ export function getDevUserId() {
 }
 
 export function getStorageInfo() {
+  const connected = isDatabaseConnected();
   return {
-    dataDir: DATA_DIR,
-    configFile: CONFIG_FILE,
-    isMountedVolumeHint: DATA_DIR.startsWith('/data'),
+    backend: connected ? 'PostgreSQL' : 'Local JSON (ephemeral)',
+    persistent: connected,
+    dataDir: connected ? 'Northflank PostgreSQL (bot_config)' : DATA_DIR,
+    configFile: connected ? 'table: bot_config' : CONFIG_FILE,
+    isMountedVolumeHint: connected,
     lastSavedAt,
   };
 }

@@ -55,7 +55,7 @@
         </div>
 
         <div id="storage-warning" class="alert alert-warn" hidden>
-          <strong>Ephemeral filesystem detected:</strong> Config is currently saved to <code id="storage-path-warn"></code>. Attach a Northflank Persistent Volume at <code>/data</code> and set <code>DATA_DIR=/data</code> so admin settings survive redeploys.
+          <strong>Ephemeral storage active:</strong> Database is not connected yet (<code id="storage-path-warn"></code>). Add <code>DATABASE_URL</code> from your Northflank PostgreSQL addon into <code>.env</code> so settings persist across redeploys.
         </div>
 
         <div class="metrics-grid">
