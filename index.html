@@ -35,6 +35,7 @@
     <nav class="nav-tabs" aria-label="Admin Panel sections">
       <button type="button" class="tab-btn active" data-tab="commands">Command Permissions</button>
       <button type="button" class="tab-btn" data-tab="dotcommands">Dot Commands</button>
+      <button type="button" class="tab-btn" data-tab="infractions">Infractions</button>
       <button type="button" class="tab-btn" data-tab="general">General &amp; Channels</button>
       <button type="button" class="tab-btn" data-tab="automod">Automod</button>
       <button type="button" class="tab-btn" data-tab="tickets">Tickets &amp; Role Requests</button>
@@ -114,6 +115,38 @@
             </div>
             <div id="custom-dot-list" class="custom-dot-list">
               <p class="empty-state">No custom dot commands added yet. Click Add Custom Command to create one.</p>
+            </div>
+          </section>
+        </div>
+      </section>
+
+      <!-- TAB: Infractions -->
+      <section id="tab-infractions" class="tab-panel" aria-label="Staff Infractions" hidden>
+        <div class="panel-stack">
+          <section class="section-block">
+            <h2>Staff Infraction Ladder (/infract)</h2>
+            <p class="subtitle">Automatic escalation: Warnings -> Strikes -> Under Investigation (UI). When placed Under Investigation, the bot saves and temporarily removes all roles at or above the configured threshold and opens a private UI ticket with Restore / Terminate controls.</p>
+            <label class="checkbox-row"><input type="checkbox" id="inf-enabled"><span>Enable Staff Infractions System</span></label>
+            <div class="form-grid">
+              <div class="field-group"><label for="inf-channel">Infractions Log Channel (#infractions)</label><select id="inf-channel" class="input-control"></select></div>
+              <div class="field-group"><label for="inf-ui-category">Under Investigation Ticket Category</label><select id="inf-ui-category" class="input-control"></select></div>
+              <div class="field-group"><label for="inf-investigator-role">Investigator / HR+ Minimum Role</label><select id="inf-investigator-role" class="input-control"></select></div>
+              <div class="field-group"><label for="inf-remove-above-role">Temporarily Remove All Roles At &amp; Above</label><select id="inf-remove-above-role" class="input-control"></select></div>
+              <div class="field-group"><label for="inf-ui-role">Under Investigation Role (optional, assigned during UI)</label><select id="inf-ui-role" class="input-control"></select></div>
+              <div class="field-group"><label for="inf-max-warns">Warnings Before Strikes</label><input type="number" id="inf-max-warns" class="input-control" min="1" max="10"></div>
+              <div class="field-group"><label for="inf-max-strikes">Strikes Before Under Investigation</label><input type="number" id="inf-max-strikes" class="input-control" min="1" max="10"></div>
+            </div>
+          </section>
+
+          <section class="section-block">
+            <h2>Under Investigation Ticket Embed</h2>
+            <div class="field-group">
+              <label for="inf-ui-title">UI Ticket Embed Title</label>
+              <input type="text" id="inf-ui-title" class="input-control" maxlength="120" placeholder="Under Investigation">
+            </div>
+            <div class="field-group">
+              <label for="inf-ui-message">UI Ticket Embed Message</label>
+              <textarea id="inf-ui-message" class="input-control" rows="4"></textarea>
             </div>
           </section>
         </div>

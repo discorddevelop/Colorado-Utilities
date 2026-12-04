@@ -520,6 +520,20 @@ function hydrateSettingsForm() {
   attachSearchSelectToNative(el('md-approvals-ch'), chOptions, md.approvalsChannelId || '');
   attachSearchSelectToNative(el('md-showcase-ch'), chOptions, md.showcaseChannelId || '');
 
+  const inf = s.infractions || {};
+  el('inf-enabled').checked = inf.enabled !== false;
+  attachSearchSelectToNative(el('inf-channel'), chOptions, inf.channelId || '');
+  attachSearchSelectToNative(el('inf-ui-category'), catOptions, inf.uiCategoryId || '');
+  attachSearchSelectToNative(el('inf-investigator-role'), buildRoleOptions('Not set', ' & Above'), inf.investigatorRoleId || '');
+  attachSearchSelectToNative(el('inf-remove-above-role'), buildRoleOptions('Staff Roles (default)', ' & Above'), inf.removeAboveRoleId || '');
+  attachSearchSelectToNative(el('inf-ui-role'), roleOptions, inf.uiRoleId || '');
+  el('inf-max-warns').value = inf.maxWarnings ?? 3;
+  el('inf-max-strikes').value = inf.maxStrikes ?? 3;
+  el('inf-ui-title').value = inf.uiTitle || 'Under Investigation';
+  el('inf-ui-message').value =
+    inf.uiMessage ||
+    'You have been placed under investigation. Your staff roles have been temporarily removed while leadership reviews this case. Please wait here for an investigator.';
+
   el('bk-auto-daily').checked = Boolean(s.backups?.autoDaily ?? true);
 }
 
@@ -636,6 +650,18 @@ async function saveSettings() {
         approvalsChannelId: el('md-approvals-ch').value,
         showcaseChannelId: el('md-showcase-ch').value,
       },
+      infractions: {
+        enabled: el('inf-enabled').checked,
+        channelId: el('inf-channel').value,
+        uiCategoryId: el('inf-ui-category').value,
+        investigatorRoleId: el('inf-investigator-role').value,
+        removeAboveRoleId: el('inf-remove-above-role').value,
+        uiRoleId: el('inf-ui-role').value,
+        maxWarnings: Number(el('inf-max-warns').value) || 3,
+        maxStrikes: Number(el('inf-max-strikes').value) || 3,
+        uiTitle: el('inf-ui-title').value.trim(),
+        uiMessage: el('inf-ui-message').value.trim(),
+      },
       backups: {
         autoDaily: el('bk-auto-daily').checked,
       },
@@ -673,7 +699,7 @@ function switchTab(name) {
   document.querySelectorAll('.tab-btn').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.tab === name);
   });
-  ['commands', 'dotcommands', 'general', 'automod', 'tickets', 'community'].forEach((id) => {
+  ['commands', 'dotcommands', 'infractions', 'general', 'automod', 'tickets', 'community'].forEach((id) => {
     el(`tab-${id}`).hidden = id !== name;
   });
 }
