@@ -1,11 +1,14 @@
 import { Events } from 'discord.js';
 import { sendAuditLog } from '../utils/auditLog.js';
+import { runMessageAutomod } from '../utils/automod.js';
 
 export default {
   name: Events.MessageUpdate,
   async execute(oldMessage, newMessage) {
     if (!newMessage.guild || newMessage.author?.bot) return;
     if (oldMessage.content === newMessage.content) return;
+
+    if (await runMessageAutomod(newMessage)) return;
 
     await sendAuditLog(newMessage.client, 'messageLogs', {
       title: 'Message Edited',

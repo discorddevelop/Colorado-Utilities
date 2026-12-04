@@ -21,20 +21,22 @@ export const commands = [
     category: 'Admin',
     defaultAccess: 'admin',
     data: new SlashCommandBuilder()
-      .setName('bot-config')
-      .setDescription('View current configuration summary or post interactive panels')
+      .setName('post-panel')
+      .setDescription('Post an interactive ticket or verification panel')
       .addStringOption((o) =>
         o
-          .setName('post_panel')
-          .setDescription('Post an interactive panel in this channel')
+          .setName('panel')
+          .setDescription('Which panel to post')
           .addChoices(
             { name: 'Ticket Panel', value: 'tickets' },
             { name: 'Verification Panel', value: 'verification' }
           )
-          .setRequired(false)
-      ),
+          .setRequired(true)
+      )
+      .addChannelOption((o) => o.setName('channel').setDescription('Optional target channel (defaults to here)').setRequired(false)),
     async execute(interaction) {
-      const panel = interaction.options.getString('post_panel');
+      const panel = interaction.options.getString('panel', true);
+      const targetChannel = interaction.options.getChannel('channel') || interaction.channel;
       const config = getConfig();
 
       if (panel === 'tickets') {
@@ -59,8 +61,8 @@ export const commands = [
                   .setStyle(ButtonStyle.Primary)
               );
 
-        await interaction.channel.send({ embeds: [embed], components: [row] });
-        return interaction.reply({ content: 'Ticket panel posted.', ephemeral: true });
+        await targetChannel.send({ embeds: [embed], components: [row] });
+        return interaction.reply({ content: `Ticket panel posted in <#${targetChannel.id}>.`, ephemeral: true });
       }
 
       if (panel === 'verification') {
@@ -71,13 +73,22 @@ export const commands = [
         const row = new ActionRowBuilder().addComponents(
           new ButtonBuilder().setCustomId('verify_start').setLabel('Verify Account').setStyle(ButtonStyle.Success)
         );
-        await interaction.channel.send({ embeds: [embed], components: [row] });
-        return interaction.reply({ content: 'Verification panel posted.', ephemeral: true });
+        await targetChannel.send({ embeds: [embed], components: [row] });
+        return interaction.reply({ content: `Verification panel posted in <#${targetChannel.id}>.`, ephemeral: true });
       }
-
+    },
+  },
+  {
+    category: 'Admin',
+    defaultAccess: 'admin',
+    data: new SlashCommandBuilder()
+      .setName('bot-config')
+      .setDescription('View current bot configuration summary and Admin Panel link'),
+    async execute(interaction) {
+      const config = getConfig();
       const adminUrl = APP_CONFIG.adminPagesUrls?.[0] || 'https://texas-operations.pages.dev';
       const embed = new EmbedBuilder()
-        .setTitle('Texas Operations Configuration')
+        .setTitle('Bot Configuration')
         .setDescription(`Edit all channels, roles, automod rules, and command permissions in the [Admin Panel](${adminUrl}).`)
         .setColor(getBrandColorInt())
         .addFields(

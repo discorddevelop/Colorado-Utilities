@@ -2,8 +2,7 @@ import { EmbedBuilder, Events } from 'discord.js';
 import { getConfig } from '../configStore.js';
 import { isDatabaseConnected, query } from '../db.js';
 import { getBrandColorInt, sendAuditLog } from '../utils/auditLog.js';
-
-const recentJoins = [];
+import { runRaidCheck } from '../utils/automod.js';
 
 export default {
   name: Events.GuildMemberAdd,
@@ -18,23 +17,7 @@ export default {
       ).catch(() => {});
     }
 
-    // Anti-raid join rate check.
-    const automod = settings.automod || {};
-    if (automod.enabled && automod.antiRaid) {
-      const now = Date.now();
-      const windowMs = (automod.raidWindowSec || 15) * 1000;
-      recentJoins.push(now);
-      while (recentJoins.length && now - recentJoins[0] > windowMs) {
-        recentJoins.shift();
-      }
-      if (recentJoins.length >= (automod.raidThreshold || 8)) {
-        await sendAuditLog(member.client, 'modLogs', {
-          title: 'Anti-Raid Alert',
-          description: `${recentJoins.length} accounts joined within ${automod.raidWindowSec || 15} seconds. Latest: ${member.user.tag} (${member.id}).`,
-          color: 0xb91c1c,
-        });
-      }
-    }
+    await runRaidCheck(member);
 
     const unverifiedRoleId = settings.roles?.unverified;
     if (unverifiedRoleId && member.guild.roles.cache.has(unverifiedRoleId)) {

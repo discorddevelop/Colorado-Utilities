@@ -105,7 +105,11 @@ export function createDefaultConfig() {
       },
       automod: {
         enabled: false,
+        action: 'delete_warn',
+        timeoutMinutes: 5,
+        bypassRoleId: '',
         antiSpam: false,
+        antiDuplicate: false,
         spamLimit: 6,
         spamWindowSec: 5,
         antiRaid: false,
@@ -447,9 +451,14 @@ export async function updateSettings(patch, actorLabel = 'admin') {
           .map((w) => w.trim().toLowerCase())
           .filter(Boolean);
 
+    const validActions = new Set(['delete_only', 'delete_warn', 'delete_timeout']);
     sanitized.automod = {
       enabled: Boolean(patch.automod.enabled),
+      action: validActions.has(patch.automod.action) ? patch.automod.action : 'delete_warn',
+      timeoutMinutes: Math.min(Math.max(Number(patch.automod.timeoutMinutes) || 5, 1), 1440),
+      bypassRoleId: sanitizeId(patch.automod.bypassRoleId),
       antiSpam: Boolean(patch.automod.antiSpam),
+      antiDuplicate: Boolean(patch.automod.antiDuplicate),
       spamLimit: Math.min(Math.max(Number(patch.automod.spamLimit) || 6, 3), 25),
       spamWindowSec: Math.min(Math.max(Number(patch.automod.spamWindowSec) || 5, 2), 60),
       antiRaid: Boolean(patch.automod.antiRaid),
