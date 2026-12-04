@@ -6,6 +6,9 @@ const state = {
   guildRoles: [],
   panelRoleIds: new Set(),
   botAdminRoleIds: new Set(),
+  panelSections: [],
+  panelPermissions: {},
+  activePermSection: 'commands',
 };
 
 const el = (id) => document.getElementById(id);
@@ -290,11 +293,123 @@ async function loadAccess() {
     state.guildRoles = data.guildRoles || [];
     state.panelRoleIds = new Set(data.adminAccess.allowedRoleIds || []);
     state.botAdminRoleIds = new Set(data.botAdmins?.roleIds || []);
+    state.panelSections = data.panelSections || [];
+    state.panelPermissions = data.panelPermissions || {};
+    if (state.panelSections.length && !state.panelSections.some((s) => s.id === state.activePermSection)) {
+      state.activePermSection = state.panelSections[0].id;
+    }
     renderRoleList('roles-checklist', 'role-search-input', state.panelRoleIds);
     renderRoleList('botadmin-roles-list', 'botadmin-role-search', state.botAdminRoleIds);
+    renderPanelPermissionsUI();
   } catch (err) {
     showToast(`Failed to load access config: ${err.message}`);
   }
+}
+
+function getSectionRule(secId) {
+  if (!state.panelPermissions[secId]) {
+    state.panelPermissions[secId] = {
+      restricted: false,
+      viewRoleIds: [],
+      viewUserIds: [],
+      editRoleIds: [],
+      editUserIds: [],
+    };
+  }
+  return state.panelPermissions[secId];
+}
+
+function renderPanelPermissionsUI() {
+  const tabsEl = el('panel-perm-tabs');
+  const editorEl = el('panel-perm-editor');
+  if (!state.panelSections.length) {
+    editorEl.innerHTML = '<p class="empty-state">No sections loaded.</p>';
+    return;
+  }
+
+  tabsEl.innerHTML = state.panelSections
+    .map((sec) => {
+      const rule = getSectionRule(sec.id);
+      const active = sec.id === state.activePermSection ? ' active' : '';
+      const tag = rule.restricted ? '<span class="perm-sec-tag">Restricted</span>' : '';
+      return `<button type="button" class="perm-sec-btn${active}" data-sec-id="${escapeHtml(sec.id)}"><span>${escapeHtml(sec.label)}</span>${tag}</button>`;
+    })
+    .join('');
+
+  tabsEl.querySelectorAll('.perm-sec-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.activePermSection = btn.dataset.secId;
+      renderPanelPermissionsUI();
+    });
+  });
+
+  const sec = state.panelSections.find((s) => s.id === state.activePermSection) || state.panelSections[0];
+  const rule = getSectionRule(sec.id);
+
+  editorEl.innerHTML = `
+    <label class="checkbox-row">
+      <input type="checkbox" id="perm-sec-restricted" ${rule.restricted ? 'checked' : ''}>
+      <span><strong>Restrict "${escapeHtml(sec.label)}"</strong> to the roles and users selected below</span>
+    </label>
+    <p class="subtitle">When unchecked, everyone who can open the Admin Panel can view and edit this section. Edit permission automatically includes View.</p>
+    <div class="perm-cols">
+      <div>
+        <div class="field-group">
+          <label for="perm-view-users">Can View: User IDs</label>
+          <textarea id="perm-view-users" class="input-control textarea-mono" rows="2" placeholder="123456789012345678">${escapeHtml((rule.viewUserIds || []).join('\n'))}</textarea>
+        </div>
+        <div class="field-group">
+          <label for="perm-view-role-search">Can View: Roles</label>
+          <input type="search" id="perm-view-role-search" class="input-control" placeholder="Filter roles...">
+        </div>
+        <div id="perm-view-roles" class="roles-checklist"></div>
+      </div>
+      <div>
+        <div class="field-group">
+          <label for="perm-edit-users">Can Edit: User IDs</label>
+          <textarea id="perm-edit-users" class="input-control textarea-mono" rows="2" placeholder="123456789012345678">${escapeHtml((rule.editUserIds || []).join('\n'))}</textarea>
+        </div>
+        <div class="field-group">
+          <label for="perm-edit-role-search">Can Edit: Roles</label>
+          <input type="search" id="perm-edit-role-search" class="input-control" placeholder="Filter roles...">
+        </div>
+        <div id="perm-edit-roles" class="roles-checklist"></div>
+      </div>
+    </div>
+  `;
+
+  const viewSet = new Set(rule.viewRoleIds || []);
+  const editSet = new Set(rule.editRoleIds || []);
+
+  const syncRoleChecklists = () => {
+    renderRoleList('perm-view-roles', 'perm-view-role-search', viewSet);
+    renderRoleList('perm-edit-roles', 'perm-edit-role-search', editSet);
+    el('perm-view-roles').addEventListener('change', () => {
+      rule.viewRoleIds = Array.from(viewSet);
+    });
+    el('perm-edit-roles').addEventListener('change', () => {
+      rule.editRoleIds = Array.from(editSet);
+    });
+  };
+
+  syncRoleChecklists();
+  el('perm-view-role-search').addEventListener('input', () =>
+    renderRoleList('perm-view-roles', 'perm-view-role-search', viewSet)
+  );
+  el('perm-edit-role-search').addEventListener('input', () =>
+    renderRoleList('perm-edit-roles', 'perm-edit-role-search', editSet)
+  );
+
+  el('perm-sec-restricted').addEventListener('change', (e) => {
+    rule.restricted = e.target.checked;
+    renderPanelPermissionsUI();
+  });
+  el('perm-view-users').addEventListener('input', (e) => {
+    rule.viewUserIds = e.target.value.split(/[\s,]+/).map((s) => s.trim()).filter(Boolean);
+  });
+  el('perm-edit-users').addEventListener('input', (e) => {
+    rule.editUserIds = e.target.value.split(/[\s,]+/).map((s) => s.trim()).filter(Boolean);
+  });
 }
 
 async function loadBackups() {
@@ -400,6 +515,14 @@ function bindEvents() {
       }),
     });
     showToast('Global Bot Admins saved.');
+  });
+
+  el('save-panelperms-btn').addEventListener('click', async () => {
+    await apiFetch('/api/dev/panel-permissions', {
+      method: 'PATCH',
+      body: JSON.stringify({ panelPermissions: state.panelPermissions }),
+    });
+    showToast('Admin Panel section permissions saved.');
   });
 
   el('toggle-maint-btn').addEventListener('click', async () => {

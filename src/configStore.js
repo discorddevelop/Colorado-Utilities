@@ -11,6 +11,30 @@ const DATA_DIR = path.resolve(APP_CONFIG.dataDir);
 const CONFIG_FILE = path.join(DATA_DIR, 'config.json');
 const DB_CONFIG_KEY = 'main';
 
+export const PANEL_SECTIONS = [
+  { id: 'commands', label: 'Command Permissions' },
+  { id: 'dotcommands', label: 'Dot Commands' },
+  { id: 'infractions', label: 'Infractions & UI' },
+  { id: 'general', label: 'General, Roles & Channels' },
+  { id: 'automod', label: 'Automod' },
+  { id: 'tickets', label: 'Tickets & Role Requests' },
+  { id: 'community', label: 'Welcome, Verify, Media & Staff' },
+];
+
+function createDefaultPanelPermissions() {
+  const map = {};
+  for (const sec of PANEL_SECTIONS) {
+    map[sec.id] = {
+      restricted: false,
+      viewRoleIds: [],
+      viewUserIds: [],
+      editRoleIds: [],
+      editUserIds: [],
+    };
+  }
+  return map;
+}
+
 export function createDefaultConfig() {
   return {
     guildId: DEFAULT_GUILD_ID,
@@ -24,6 +48,7 @@ export function createDefaultConfig() {
       roleIds: [],
       userIds: [],
     },
+    panelPermissions: createDefaultPanelPermissions(),
     commandPermissions: {},
     maintenance: {
       enabled: false,
@@ -297,6 +322,28 @@ export async function updateBotAdmins(patch) {
     users: next.userIds.length,
   });
   return state.botAdmins;
+}
+
+export async function updatePanelPermissions(patch) {
+  const current = state.panelPermissions || createDefaultPanelPermissions();
+  const next = { ...current };
+
+  for (const sec of PANEL_SECTIONS) {
+    const incoming = patch?.[sec.id];
+    if (!incoming || typeof incoming !== 'object') continue;
+    next[sec.id] = {
+      restricted: Boolean(incoming.restricted),
+      viewRoleIds: sanitizeIdList(incoming.viewRoleIds),
+      viewUserIds: sanitizeIdList(incoming.viewUserIds),
+      editRoleIds: sanitizeIdList(incoming.editRoleIds),
+      editUserIds: sanitizeIdList(incoming.editUserIds),
+    };
+  }
+
+  state = { ...state, panelPermissions: next };
+  await persist();
+  logInfo('configStore', 'Updated Admin Panel section permissions.');
+  return state.panelPermissions;
 }
 
 export async function updateMaintenance(enabled, reason = null) {

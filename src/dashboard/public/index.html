@@ -252,6 +252,23 @@
             </div>
           </section>
         </div>
+
+        <section class="surface-block" style="margin-top:18px">
+          <div class="block-head">
+            <div>
+              <h3>Admin Panel Section Permissions (View / Edit)</h3>
+              <p class="subtitle">Restrict which roles or user IDs can view or edit each tab on the Admin Panel. You and the Server Owner always keep full view and edit access.</p>
+            </div>
+            <button type="button" class="btn btn-primary" id="save-panelperms-btn">Save Section Permissions</button>
+          </div>
+
+          <div class="section-perm-picker">
+            <div class="section-perm-tabs" id="panel-perm-tabs" role="tablist" aria-label="Admin Panel sections"></div>
+            <div id="panel-perm-editor" class="section-perm-editor">
+              <p class="empty-state">Loading section permissions...</p>
+            </div>
+          </div>
+        </section>
       </section>
 
       <section id="panel-backups" class="panel" aria-label="Database Backups" hidden>

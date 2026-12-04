@@ -1,5 +1,5 @@
 import { ChannelType } from 'discord.js';
-import { getConfig, getDevUserId, getGuildId } from '../configStore.js';
+import { getConfig, getDevUserId, getGuildId, PANEL_SECTIONS } from '../configStore.js';
 
 export function getTargetGuild(client) {
   if (!client?.isReady()) return null;
@@ -112,4 +112,48 @@ export async function evaluateAdminAccess(client, userId) {
     allowed: false,
     reason: 'Your Discord account does not have an authorized admin role or allowlist entry.',
   };
+}
+
+export async function evaluatePanelSectionPermissions(client, userId) {
+  const result = {};
+  const config = getConfig();
+  const devId = getDevUserId();
+  const guild = getTargetGuild(client);
+
+  const isDev = userId === devId;
+  const isOwner = Boolean(config.adminAccess?.allowGuildOwner && guild && guild.ownerId === userId);
+
+  if (isDev || isOwner) {
+    for (const sec of PANEL_SECTIONS) {
+      result[sec.id] = { view: true, edit: true };
+    }
+    return result;
+  }
+
+  let member = guild?.members?.cache?.get(userId) || null;
+  if (!member && guild) {
+    member = await guild.members.fetch(userId).catch(() => null);
+  }
+
+  const permsMap = config.panelPermissions || {};
+  for (const sec of PANEL_SECTIONS) {
+    const rule = permsMap[sec.id];
+    if (!rule || !rule.restricted) {
+      result[sec.id] = { view: true, edit: true };
+      continue;
+    }
+
+    const canEdit =
+      (rule.editUserIds || []).includes(userId) ||
+      Boolean(member && (rule.editRoleIds || []).some((rId) => member.roles.cache.has(rId)));
+
+    const canView =
+      canEdit ||
+      (rule.viewUserIds || []).includes(userId) ||
+      Boolean(member && (rule.viewRoleIds || []).some((rId) => member.roles.cache.has(rId)));
+
+    result[sec.id] = { view: canView, edit: canEdit };
+  }
+
+  return result;
 }

@@ -659,7 +659,73 @@ button:disabled {
   margin: 0;
 }
 
+.section-perm-picker {
+  display: grid;
+  grid-template-columns: 230px 1fr;
+  gap: 16px;
+  align-items: start;
+}
+
+.section-perm-tabs {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.perm-sec-btn {
+  width: 100%;
+  min-height: 38px;
+  padding: 8px 10px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 13px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  text-align: left;
+}
+
+.perm-sec-btn:hover {
+  color: var(--text);
+}
+
+.perm-sec-btn.active {
+  color: var(--text);
+  border-color: var(--accent);
+  background: var(--surface-alt);
+}
+
+.perm-sec-tag {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  padding: 1px 5px;
+  border-radius: var(--radius-sm);
+  background: var(--warn-bg);
+  color: var(--warn-text);
+}
+
+.section-perm-editor {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 16px;
+}
+
+.perm-cols {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 16px;
+  margin-top: 12px;
+}
+
 @media (max-width: 860px) {
+  .section-perm-picker {
+    grid-template-columns: 1fr;
+  }
   .asymmetric-grid {
     grid-template-columns: 1fr;
   }

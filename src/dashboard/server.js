@@ -15,15 +15,17 @@ import {
   signSession,
   verifySession,
 } from './auth.js';
-import { evaluateAdminAccess, getGuildSnapshot } from './discordData.js';
+import { evaluateAdminAccess, evaluatePanelSectionPermissions, getGuildSnapshot } from './discordData.js';
 import {
   getConfig,
   getDevUserId,
   getStorageInfo,
+  PANEL_SECTIONS,
   updateAdminAccess,
   updateBotAdmins,
   updateCommandPermissions,
   updateMaintenance,
+  updatePanelPermissions,
   updateSettings,
 } from '../configStore.js';
 import { isDatabaseConnected, query } from '../db.js';
@@ -325,6 +327,8 @@ export function createDashboardApp(client) {
     res.json({
       adminAccess: config.adminAccess,
       botAdmins: config.botAdmins || { roleIds: [], userIds: [] },
+      panelPermissions: config.panelPermissions || {},
+      panelSections: PANEL_SECTIONS,
       guildRoles: guild.roles,
       guildConnected: guild.connected,
       guildName: guild.name,
@@ -351,6 +355,15 @@ export function createDashboardApp(client) {
     }
   });
 
+  app.patch('/api/dev/panel-permissions', requireDev, async (req, res) => {
+    try {
+      const updated = await updatePanelPermissions(req.body?.panelPermissions || req.body || {});
+      res.json({ ok: true, panelPermissions: updated });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
   app.use('/api/admin', adminCors);
 
   async function requireAdmin(req, res, next) {
@@ -363,12 +376,14 @@ export function createDashboardApp(client) {
     return next();
   }
 
-  app.get('/api/admin/me', requireAdmin, (req, res) => {
+  app.get('/api/admin/me', requireAdmin, async (req, res) => {
     const guild = getGuildSnapshot(client);
+    const sectionPermissions = await evaluatePanelSectionPermissions(client, req.adminUser.id);
     res.json({
       authenticated: true,
       user: req.adminUser,
       accessReason: req.adminAccessReason,
+      sectionPermissions,
       guild: {
         id: guild.guildId,
         name: guild.name,
@@ -393,8 +408,39 @@ export function createDashboardApp(client) {
 
   app.patch('/api/admin/config', requireAdmin, async (req, res) => {
     try {
+      const perms = await evaluatePanelSectionPermissions(client, req.adminUser.id);
+      const raw = req.body?.settings || req.body || {};
+      const filtered = {};
+
+      if (perms.general?.edit) {
+        if (raw.serverName !== undefined) filtered.serverName = raw.serverName;
+        if (raw.prefix !== undefined) filtered.prefix = raw.prefix;
+        if (raw.inviteUrl !== undefined) filtered.inviteUrl = raw.inviteUrl;
+        if (raw.brandColor !== undefined) filtered.brandColor = raw.brandColor;
+        if (raw.channels !== undefined) filtered.channels = raw.channels;
+        if (raw.roles !== undefined) filtered.roles = raw.roles;
+      }
+      if (perms.dotcommands?.edit && raw.dotCommands !== undefined) filtered.dotCommands = raw.dotCommands;
+      if (perms.infractions?.edit && raw.infractions !== undefined) filtered.infractions = raw.infractions;
+      if (perms.automod?.edit && raw.automod !== undefined) filtered.automod = raw.automod;
+      if (perms.tickets?.edit) {
+        if (raw.tickets !== undefined) filtered.tickets = raw.tickets;
+        if (raw.roleRequests !== undefined) filtered.roleRequests = raw.roleRequests;
+      }
+      if (perms.community?.edit) {
+        if (raw.welcome !== undefined) filtered.welcome = raw.welcome;
+        if (raw.verification !== undefined) filtered.verification = raw.verification;
+        if (raw.staff !== undefined) filtered.staff = raw.staff;
+        if (raw.media !== undefined) filtered.media = raw.media;
+        if (raw.backups !== undefined) filtered.backups = raw.backups;
+      }
+
+      if (!Object.keys(filtered).length) {
+        return res.status(403).json({ error: 'You only have view-only permission for these sections.' });
+      }
+
       const actor = `${req.adminUser.username} (${req.adminUser.id})`;
-      const settings = await updateSettings(req.body?.settings || req.body || {}, actor);
+      const settings = await updateSettings(filtered, actor);
       res.json({ ok: true, settings, storage: getStorageInfo() });
     } catch (err) {
       res.status(500).json({ error: err.message });
@@ -411,6 +457,10 @@ export function createDashboardApp(client) {
 
   app.patch('/api/admin/commands', requireAdmin, async (req, res) => {
     try {
+      const perms = await evaluatePanelSectionPermissions(client, req.adminUser.id);
+      if (!perms.commands?.edit) {
+        return res.status(403).json({ error: 'You do not have permission to edit Command Permissions.' });
+      }
       const blocked = getDevOnlyCommandNames(client);
       const updated = await updateCommandPermissions(req.body?.permissions || req.body || {}, blocked);
       res.json({ ok: true, permissions: updated });
