@@ -21,6 +21,13 @@ export function sanitizeEmbedData(raw = {}) {
   const colorRaw = String(raw.color || '').trim();
   const color = /^#[0-9a-fA-F]{6}$/.test(colorRaw) ? colorRaw : '#1d3557';
 
+  const attachments = Array.isArray(raw.attachments)
+    ? raw.attachments
+        .map((a) => (typeof a === 'string' ? a.trim() : String(a?.url || '').trim()))
+        .filter((u) => isHttpUrl(u))
+        .slice(0, 10)
+    : [];
+
   return {
     title: String(raw.title || '').trim().slice(0, 256),
     description: String(raw.description || '').trim().slice(0, 4096),
@@ -33,7 +40,21 @@ export function sanitizeEmbedData(raw = {}) {
     footerIcon: isHttpUrl(raw.footerIcon) ? raw.footerIcon.trim() : '',
     timestamp: Boolean(raw.timestamp),
     fields,
+    attachments,
   };
+}
+
+export function hasEmbedContent(data) {
+  const clean = sanitizeEmbedData(data);
+  return Boolean(
+    clean.title ||
+      clean.description ||
+      clean.authorName ||
+      clean.footerText ||
+      clean.thumbnailUrl ||
+      clean.imageUrl ||
+      clean.fields.length
+  );
 }
 
 export function buildDiscordEmbed(data) {
@@ -69,27 +90,28 @@ export function buildDiscordEmbed(data) {
   return embed;
 }
 
-export function extractEmbedDataFromDiscord(discordEmbed) {
+export function extractEmbedDataFromDiscord(discordEmbed, attachmentUrls = []) {
   const hex =
-    typeof discordEmbed.color === 'number'
+    typeof discordEmbed?.color === 'number'
       ? `#${discordEmbed.color.toString(16).padStart(6, '0')}`
       : '#1d3557';
 
   return {
-    title: discordEmbed.title || '',
-    description: discordEmbed.description || '',
+    title: discordEmbed?.title || '',
+    description: discordEmbed?.description || '',
     color: hex,
-    authorName: discordEmbed.author?.name || '',
-    authorIcon: discordEmbed.author?.iconURL || '',
-    thumbnailUrl: discordEmbed.thumbnail?.url || '',
-    imageUrl: discordEmbed.image?.url || '',
-    footerText: discordEmbed.footer?.text || '',
-    footerIcon: discordEmbed.footer?.iconURL || '',
-    timestamp: Boolean(discordEmbed.timestamp),
-    fields: (discordEmbed.fields || []).map((f) => ({
+    authorName: discordEmbed?.author?.name || '',
+    authorIcon: discordEmbed?.author?.iconURL || discordEmbed?.author?.proxyIconURL || '',
+    thumbnailUrl: discordEmbed?.thumbnail?.url || discordEmbed?.thumbnail?.proxyURL || '',
+    imageUrl: discordEmbed?.image?.url || discordEmbed?.image?.proxyURL || '',
+    footerText: discordEmbed?.footer?.text || '',
+    footerIcon: discordEmbed?.footer?.iconURL || discordEmbed?.footer?.proxyIconURL || '',
+    timestamp: Boolean(discordEmbed?.timestamp),
+    fields: (discordEmbed?.fields || []).map((f) => ({
       name: f.name || '',
       value: f.value || '',
       inline: Boolean(f.inline),
     })),
+    attachments: Array.isArray(attachmentUrls) ? attachmentUrls : [],
   };
 }

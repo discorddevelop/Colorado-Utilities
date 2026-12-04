@@ -19,6 +19,7 @@ import { evaluateAdminAccess, evaluatePanelSectionPermissions, getGuildSnapshot,
 import {
   buildDiscordEmbed,
   extractEmbedDataFromDiscord,
+  hasEmbedContent,
   sanitizeEmbedData,
 } from '../utils/embedBuilder.js';
 import {
@@ -482,10 +483,32 @@ export function createDashboardApp(client) {
     const ch = guild.channels.cache.get(row.channel_id) || (await guild.channels.fetch(row.channel_id).catch(() => null));
     if (!ch || !ch.isTextBased()) throw new Error('Target channel not found.');
 
+    const cleanData = sanitizeEmbedData(row.embed_data || {});
+    const files = [];
+    for (const url of cleanData.attachments || []) {
+      try {
+        const res = await fetch(url);
+        if (!res.ok) continue;
+        const buf = Buffer.from(await res.arrayBuffer());
+        const pathname = new URL(url).pathname;
+        const filename = pathname.split('/').pop() || 'file.png';
+        files.push({ attachment: buf, name: filename });
+      } catch {
+        // Fallback to URL if direct download fails.
+        files.push(url);
+      }
+    }
+
+    const embeds = hasEmbedContent(cleanData) ? [buildDiscordEmbed(cleanData)] : [];
     const payload = {
       content: row.content || undefined,
-      embeds: [buildDiscordEmbed(row.embed_data)],
+      embeds,
+      ...(files.length ? { files } : {}),
     };
+
+    if (!payload.content && !payload.embeds.length && !files.length) {
+      payload.embeds = [buildDiscordEmbed(cleanData)];
+    }
 
     if (row.message_id && !forceRepost) {
       const existing = await ch.messages.fetch(row.message_id).catch(() => null);
@@ -503,7 +526,17 @@ export function createDashboardApp(client) {
     }
 
     const sent = await ch.send(payload);
-    await query('UPDATE saved_embeds SET message_id = $1, updated_at = NOW() WHERE id = $2', [sent.id, row.id]);
+    // Refresh stored attachment URLs with the bot's newly uploaded Discord CDN URLs.
+    if (sent.attachments?.size) {
+      const refreshedUrls = Array.from(sent.attachments.values()).map((a) => a.url);
+      cleanData.attachments = refreshedUrls;
+      await query(
+        'UPDATE saved_embeds SET message_id = $1, embed_data = $2::jsonb, updated_at = NOW() WHERE id = $3',
+        [sent.id, JSON.stringify(cleanData), row.id]
+      );
+    } else {
+      await query('UPDATE saved_embeds SET message_id = $1, updated_at = NOW() WHERE id = $2', [sent.id, row.id]);
+    }
     return sent.id;
   }
 
@@ -623,17 +656,32 @@ export function createDashboardApp(client) {
       const messages = await ch.messages.fetch({ limit: 50 });
       const found = [];
       for (const msg of messages.values()) {
-        if (!msg.embeds?.length) continue;
-        msg.embeds.forEach((em, idx) => {
+        const attachmentUrls = Array.from(msg.attachments.values()).map((a) => a.url);
+        if (!msg.embeds?.length && !attachmentUrls.length) continue;
+
+        if (msg.embeds?.length) {
+          msg.embeds.forEach((em, idx) => {
+            found.push({
+              sourceMessageId: msg.id,
+              embedIndex: idx,
+              authorTag: msg.author?.tag || 'Webhook / Bot',
+              content: idx === 0 ? msg.content || '' : '',
+              attachmentCount: idx === 0 ? attachmentUrls.length : 0,
+              createdAt: msg.createdAt.toISOString(),
+              embedData: extractEmbedDataFromDiscord(em, idx === 0 ? attachmentUrls : []),
+            });
+          });
+        } else {
           found.push({
             sourceMessageId: msg.id,
-            embedIndex: idx,
+            embedIndex: 0,
             authorTag: msg.author?.tag || 'Webhook / Bot',
             content: msg.content || '',
+            attachmentCount: attachmentUrls.length,
             createdAt: msg.createdAt.toISOString(),
-            embedData: extractEmbedDataFromDiscord(em),
+            embedData: extractEmbedDataFromDiscord(null, attachmentUrls),
           });
-        });
+        }
       }
       res.json({ found });
     } catch (err) {
