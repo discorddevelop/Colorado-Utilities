@@ -246,6 +246,11 @@
 
                 <label class="checkbox-row" style="margin:6px 0 14px"><input type="checkbox" id="em-timestamp"><span>Include Timestamp in Footer</span></label>
 
+                <div class="field-group">
+                  <label for="em-attachments">Attached Images / File URLs (one per line, re-uploaded by bot)</label>
+                  <textarea id="em-attachments" class="input-control mono" rows="2" placeholder="https://..."></textarea>
+                </div>
+
                 <div class="section-top" style="margin-bottom:10px">
                   <h3 style="margin:0;font-size:14px">Fields</h3>
                   <button type="button" class="btn btn-secondary btn-sm" id="em-add-field-btn">Add Field</button>
@@ -263,6 +268,7 @@
                   </div>
                   <div id="dc-preview-content" class="dc-content" hidden></div>
                   <div id="dc-preview-embed" class="dc-embed"></div>
+                  <div id="dc-preview-attachments" style="margin:8px 0 0 36px" hidden></div>
                 </div>
               </div>
             </div>

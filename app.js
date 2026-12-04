@@ -793,6 +793,10 @@ function readEmbedFormData() {
       footerIcon: el('em-footer-icon').value,
       timestamp: el('em-timestamp').checked,
       fields: state.embedFields.map((f) => ({ ...f })),
+      attachments: el('em-attachments')
+        .value.split(/\n+/)
+        .map((u) => u.trim())
+        .filter(Boolean),
     },
   };
 }
@@ -843,10 +847,33 @@ function renderEmbedPreview() {
     ? `<div class="dc-footer">${embedData.footerIcon ? `<img src="${escapeHtml(embedData.footerIcon)}" alt="" width="18" height="18">` : ''}<span>${footerParts.join(' | ')}</span></div>`
     : '';
 
-  const emptyHint =
-    !authorHtml && !titleHtml && !descHtml && !fieldsHtml && !imageHtml
-      ? '<div class="dc-desc" style="color:#949ba4">Start typing on the left to preview your Discord embed live.</div>'
-      : '';
+  const hasAnyEmbed = Boolean(authorHtml || titleHtml || descHtml || fieldsHtml || imageHtml || thumbHtml || footerHtml);
+  const atts = embedData.attachments || [];
+  const attBox = el('dc-preview-attachments');
+
+  if (atts.length) {
+    attBox.hidden = false;
+    attBox.innerHTML = atts
+      .map((u) =>
+        /\.(png|jpe?g|gif|webp)(\?|$)/i.test(u)
+          ? `<img class="dc-image" src="${escapeHtml(u)}" alt="">`
+          : `<div class="subtitle mono" style="margin-top:4px">File: ${escapeHtml(u)}</div>`
+      )
+      .join('');
+  } else {
+    attBox.hidden = true;
+    attBox.innerHTML = '';
+  }
+
+  if (!hasAnyEmbed && atts.length) {
+    embedBox.hidden = true;
+    return;
+  }
+  embedBox.hidden = false;
+
+  const emptyHint = !hasAnyEmbed
+    ? '<div class="dc-desc" style="color:#949ba4">Start typing on the left to preview your Discord embed live.</div>'
+    : '';
 
   embedBox.innerHTML = `
     <div class="dc-embed-grid">
@@ -946,6 +973,7 @@ function loadEmbedIntoEditor(savedRow = null) {
     el('em-footer-text').value = '';
     el('em-footer-icon').value = '';
     el('em-timestamp').checked = false;
+    el('em-attachments').value = '';
     state.embedFields = [];
   } else {
     state.editingEmbedId = savedRow.id || null;
@@ -969,6 +997,7 @@ function loadEmbedIntoEditor(savedRow = null) {
     el('em-footer-text').value = d.footerText || '';
     el('em-footer-icon').value = d.footerIcon || '';
     el('em-timestamp').checked = Boolean(d.timestamp);
+    el('em-attachments').value = Array.isArray(d.attachments) ? d.attachments.join('\n') : '';
     state.embedFields = Array.isArray(d.fields) ? d.fields.map((f) => ({ ...f })) : [];
   }
 
@@ -1089,13 +1118,18 @@ async function scanChannelEmbeds() {
 
     box.innerHTML = '';
     found.forEach((item) => {
-      const title = item.embedData.title || item.embedData.description?.slice(0, 50) || 'Untitled Embed';
+      const attNote = item.attachmentCount ? ` | ${item.attachmentCount} file(s)` : '';
+      const title =
+        item.embedData.title ||
+        item.embedData.description?.slice(0, 50) ||
+        item.content?.slice(0, 50) ||
+        (item.attachmentCount ? `Image / File Message (${item.attachmentCount})` : 'Untitled Embed');
       const row = document.createElement('div');
       row.className = 'saved-embed-row';
       row.innerHTML = `
         <div>
           <strong>${escapeHtml(title)}</strong>
-          <div class="subtitle">From ${escapeHtml(item.authorTag)} | ${new Date(item.createdAt).toLocaleDateString()}</div>
+          <div class="subtitle">From ${escapeHtml(item.authorTag)} | ${new Date(item.createdAt).toLocaleDateString()}${attNote}</div>
         </div>
         <div class="action-row">
           <button type="button" class="btn btn-secondary btn-sm scan-load-btn">Load in Editor</button>
@@ -1191,6 +1225,7 @@ function bindEvents() {
     'em-image',
     'em-footer-text',
     'em-footer-icon',
+    'em-attachments',
   ].forEach((id) => el(id).addEventListener('input', renderEmbedPreview));
 
   el('em-timestamp').addEventListener('change', renderEmbedPreview);
