@@ -5,11 +5,14 @@ import { getBrandColorInt, sendAuditLog } from '../../utils/auditLog.js';
 import { sendMemberDm } from '../../utils/dmNotice.js';
 import { formatDuration, parseDurationMs } from '../../utils/duration.js';
 import {
-  determineNextStage,
+  buildInfractionActionButtons,
+  buildInfractionEmbed,
+  buildInfractionModal,
+  createInfractionDraft,
+  formatStageLabel,
   getActiveInfractionCounts,
-  postInfractionEmbed,
-  removeStaffRoles,
-  startUnderInvestigation,
+  getStageColor,
+  revokeInfractionById,
 } from '../../utils/infractionHelper.js';
 
 async function recordStaffAction(targetUser, actorUser, type, details) {
@@ -182,13 +185,12 @@ export const commands = [
     defaultAccess: 'admin',
     data: new SlashCommandBuilder()
       .setName('infract')
-      .setDescription('Issue a staff infraction (warn, strike, demotion, suspension, UI, termination, blacklist)')
+      .setDescription('Open the interactive staff infraction form for a member')
       .addUserOption((o) => o.setName('member').setDescription('Staff member to infract').setRequired(true))
-      .addStringOption((o) => o.setName('reason').setDescription('Reason for infraction').setRequired(true))
       .addStringOption((o) =>
         o
           .setName('action')
-          .setDescription('Punishment type (leave blank for automatic ladder)')
+          .setDescription('Pre-select punishment type (defaults to automatic ladder)')
           .addChoices(
             { name: 'Auto (3 Warns -> 3 Strikes -> UI)', value: 'auto' },
             { name: 'Warning', value: 'warn' },
@@ -201,9 +203,7 @@ export const commands = [
           )
           .setRequired(false)
       )
-      .addStringOption((o) => o.setName('duration').setDescription('Optional duration (e.g. 3d, 7d for suspension)').setRequired(false))
-      .addStringOption((o) => o.setName('notes').setDescription('Optional additional notes').setRequired(false))
-      .addAttachmentOption((o) => o.setName('proof').setDescription('Optional screenshot evidence').setRequired(false)),
+      .addAttachmentOption((o) => o.setName('proof').setDescription('Optional proof image to attach right away').setRequired(false)),
     async execute(interaction) {
       if (!isDatabaseConnected()) return interaction.reply({ content: 'Database unavailable.', ephemeral: true });
       const infCfg = getConfig().settings?.infractions || {};
@@ -212,114 +212,150 @@ export const commands = [
       }
 
       const user = interaction.options.getUser('member', true);
-      const reason = interaction.options.getString('reason', true);
       const override = interaction.options.getString('action') || 'auto';
-      const duration = interaction.options.getString('duration') || null;
-      const notes = interaction.options.getString('notes') || null;
       const proof = interaction.options.getAttachment('proof');
-      const proofUrl = proof?.contentType?.startsWith('image/') ? proof.url : null;
+      const proofUrl = proof?.url || null;
 
-      const member = await interaction.guild.members.fetch(user.id).catch(() => null);
-      if (!member) return interaction.reply({ content: 'Member not found in this server.', ephemeral: true });
-
-      await interaction.deferReply();
-
-      const counts = await getActiveInfractionCounts(user.id);
-      const next = determineNextStage(counts, infCfg, override);
-      const label = duration && next.stage === 'suspension' ? `${next.label} (${duration})` : next.label;
-
-      await query(
-        `INSERT INTO staff_infractions (user_id, user_tag, issuer_id, issuer_tag, stage, stage_number, reason)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-        [user.id, user.tag, interaction.user.id, interaction.user.tag, next.stage, next.stageNumber, reason]
-      );
-      await recordStaffAction(user, interaction.user, `infract:${next.stage}`, `${label}: ${reason}`);
-
-      let uiResult = null;
-      let removedCount = 0;
-
-      if (next.stage === 'under_investigation') {
-        uiResult = await startUnderInvestigation(interaction.guild, member, interaction.user, reason);
-        removedCount = uiResult.removedCount;
-      } else if (next.stage === 'termination' || next.stage === 'staff_blacklist' || next.stage === 'suspension') {
-        const removed = await removeStaffRoles(interaction.guild, member, `${label} by ${interaction.user.tag}`);
-        removedCount = removed.length;
-
-        if (next.stage === 'suspension') {
-          if (infCfg.suspensionRoleId && interaction.guild.roles.cache.has(infCfg.suspensionRoleId)) {
-            await member.roles.add(infCfg.suspensionRoleId, `Suspension by ${interaction.user.tag}`).catch(() => {});
-          }
-          const suspMs = duration ? parseDurationMs(duration) : null;
-          if (suspMs) {
-            const endsAt = new Date(Date.now() + suspMs);
-            await query(
-              `INSERT INTO staff_suspensions (user_id, user_tag, saved_role_ids, ends_at, issued_by, reason)
-               VALUES ($1, $2, $3::jsonb, $4, $5, $6)`,
-              [user.id, user.tag, JSON.stringify(removed), endsAt, interaction.user.tag, reason]
-            );
-          }
-        }
-
-        if (next.stage === 'termination' && infCfg.terminationRoleId && interaction.guild.roles.cache.has(infCfg.terminationRoleId)) {
-          await member.roles.add(infCfg.terminationRoleId, `Termination by ${interaction.user.tag}`).catch(() => {});
-        }
-
-        if (next.stage === 'staff_blacklist') {
-          if (infCfg.blacklistRoleId && interaction.guild.roles.cache.has(infCfg.blacklistRoleId)) {
-            await member.roles.add(infCfg.blacklistRoleId, `Staff Blacklist by ${interaction.user.tag}`).catch(() => {});
-          }
-          await query(
-            `INSERT INTO blacklist (user_id, reason, added_by) VALUES ($1, $2, $3)
-             ON CONFLICT (user_id) DO UPDATE SET reason = EXCLUDED.reason, added_by = EXCLUDED.added_by`,
-            [user.id, `Staff Blacklist: ${reason}`, interaction.user.id]
-          ).catch(() => {});
-        }
-      }
-
-      const updatedCounts = await getActiveInfractionCounts(user.id);
-
-      await postInfractionEmbed(interaction.guild, {
-        targetUser: user,
-        issuerUser: interaction.user,
-        label,
-        color: next.color,
-        reason,
-        notes,
-        duration,
+      const draft = createInfractionDraft({
+        guildId: interaction.guildId,
+        channelId: interaction.channelId,
+        issuerId: interaction.user.id,
+        issuerTag: interaction.user.tag,
+        targetId: user.id,
+        targetTag: user.tag,
+        targetAvatarUrl: user.displayAvatarURL({ size: 128 }),
+        stageOverride: override,
+        reason: '',
+        duration: '',
+        customMessage: '',
+        notes: '',
         proofUrl,
-        counts: updatedCounts,
-        uiChannel: uiResult?.uiChannel || null,
+        proofNote: '',
       });
 
-      const dmFields = [
-        { name: 'Action', value: label, inline: true },
-        { name: 'Issued By', value: interaction.user.tag, inline: true },
-      ];
-      if (duration) dmFields.push({ name: 'Duration', value: duration, inline: true });
-      dmFields.push({ name: 'Reason', value: reason, inline: false });
-      if (notes) dmFields.push({ name: 'Additional Notes', value: notes, inline: false });
-
-      await sendMemberDm(user, interaction.guild, {
-        title: `Staff Infraction Notice: ${label}`,
-        description: uiResult
-          ? `You have been placed under investigation. ${removedCount} staff role(s) have been temporarily suspended. Please check <#${uiResult.uiChannel.id}>.`
-          : next.stage === 'termination'
-          ? 'Your position on the staff team has been terminated.'
-          : next.stage === 'staff_blacklist'
-          ? 'You have been removed from the staff team and placed on the staff blacklist.'
-          : 'You have received a formal staff infraction from leadership.',
-        fields: dmFields,
-        color: next.color,
+      const modal = buildInfractionModal({
+        customId: `infract_draft_modal:${draft.id}`,
+        title: `Infract ${user.username}`.slice(0, 45),
+        punishment: override,
       });
 
-      if (uiResult) {
-        return interaction.editReply(
-          `Issued **${label}** to **${user.tag}**. Temporarily suspended ${removedCount} role(s) and opened <#${uiResult.uiChannel.id}>.`
-        );
+      return interaction.showModal(modal);
+    },
+  },
+  {
+    category: 'Staff',
+    defaultAccess: 'staff',
+    data: new SlashCommandBuilder()
+      .setName('history')
+      .setDescription('View full staff infraction history (active, ended, revoked, pending) or inspect a case')
+      .addUserOption((o) => o.setName('member').setDescription('Staff member to inspect').setRequired(false))
+      .addStringOption((o) =>
+        o
+          .setName('filter')
+          .setDescription('Filter which infractions to display')
+          .addChoices(
+            { name: 'All (Active + Ended + Revoked)', value: 'all' },
+            { name: 'Active Only', value: 'active' },
+            { name: 'Ended / Revoked Only', value: 'ended' }
+          )
+          .setRequired(false)
+      )
+      .addIntegerOption((o) => o.setName('case_id').setDescription('Inspect a specific infraction case ID in full detail').setRequired(false)),
+    async execute(interaction) {
+      if (!isDatabaseConnected()) return interaction.reply({ content: 'Database unavailable.', ephemeral: true });
+      const infCfg = getConfig().settings?.infractions || {};
+      const caseId = interaction.options.getInteger('case_id');
+
+      if (caseId) {
+        const res = await query('SELECT * FROM staff_infractions WHERE id = $1', [caseId]);
+        const row = res.rows[0];
+        if (!row) return interaction.reply({ content: `Infraction Case #${caseId} not found.`, ephemeral: true });
+
+        const counts = await getActiveInfractionCounts(row.user_id);
+        const label = formatStageLabel(row.stage, row.stage_number, infCfg, row.duration);
+        const targetUser = await interaction.client.users.fetch(row.user_id).catch(() => null);
+        const status = row.status || (row.active ? 'active' : 'revoked');
+
+        const embed = buildInfractionEmbed(interaction.guild, {
+          caseId: row.id,
+          targetId: row.user_id,
+          targetTag: row.user_tag,
+          targetAvatarUrl: targetUser?.displayAvatarURL?.({ size: 128 }) || null,
+          issuerId: row.issuer_id,
+          issuerTag: row.issuer_tag,
+          approvedBy: row.approved_by || null,
+          label,
+          color: getStageColor(row.stage),
+          status,
+          reason: row.reason,
+          duration: row.duration,
+          customMessage: row.custom_message,
+          notes: row.notes,
+          proofUrl: row.proof_url,
+          proofNote: row.proof_note,
+          counts,
+          revokedBy: row.revoked_by,
+          revokeReason: row.revoke_reason,
+          createdAt: row.created_at,
+        });
+
+        const components = buildInfractionActionButtons(row.id, status);
+        return interaction.reply({ embeds: [embed], components });
       }
 
-      const roleSummary = removedCount ? ` Removed ${removedCount} staff role(s).` : '';
-      return interaction.editReply(`Issued **${label}** to **${user.tag}**.${roleSummary}`);
+      const user = interaction.options.getUser('member') || interaction.user;
+      const filter = interaction.options.getString('filter') || 'all';
+
+      let where = 'user_id = $1';
+      if (filter === 'active') where += " AND active = TRUE AND (status IS NULL OR status = 'active')";
+      else if (filter === 'ended') where += " AND (active = FALSE OR status IN ('revoked', 'ended', 'denied'))";
+
+      const [res, counts, totalsRes] = await Promise.all([
+        query(`SELECT * FROM staff_infractions WHERE ${where} ORDER BY id DESC LIMIT 25`, [user.id]),
+        getActiveInfractionCounts(user.id),
+        query(
+          `SELECT
+             COUNT(*) FILTER (WHERE active = TRUE AND (status IS NULL OR status = 'active'))::int AS active_count,
+             COUNT(*) FILTER (WHERE active = FALSE OR status IN ('revoked', 'ended'))::int AS ended_count,
+             COUNT(*) FILTER (WHERE status = 'pending')::int AS pending_count,
+             COUNT(*)::int AS total_count
+           FROM staff_infractions WHERE user_id = $1`,
+          [user.id]
+        ),
+      ]);
+
+      const totals = totalsRes.rows[0] || { active_count: 0, ended_count: 0, pending_count: 0, total_count: 0 };
+
+      const lines = res.rows.map((r) => {
+        const effStatus = (r.status || (r.active ? 'active' : 'revoked')).toUpperCase();
+        const label = formatStageLabel(r.stage, r.stage_number, infCfg, r.duration);
+        const ts = Math.floor(new Date(r.created_at).getTime() / 1000);
+        const extras = [];
+        if (r.proof_url || r.proof_note) extras.push('Proof attached');
+        if (r.notes) extras.push('Has notes');
+        if (effStatus === 'REVOKED' && r.revoked_by) extras.push(`Revoked by ${r.revoked_by}`);
+        const extraStr = extras.length ? ` (${extras.join(', ')})` : '';
+        return `**Case #${r.id}** \`[${effStatus}]\` **${label}** (<t:${ts}:d>) by <@${r.issuer_id}>\n> ${r.reason}${extraStr}`;
+      });
+
+      const serverName = getConfig().settings?.serverName || interaction.guild.name;
+      const embed = new EmbedBuilder()
+        .setAuthor({ name: `${serverName} | Infraction History`, ...(interaction.guild.iconURL() ? { iconURL: interaction.guild.iconURL({ size: 128 }) } : {}) })
+        .setTitle(`Staff History: ${user.tag}`)
+        .setThumbnail(user.displayAvatarURL({ size: 128 }))
+        .setColor(getBrandColorInt())
+        .setDescription(
+          [
+            `**Active:** ${totals.active_count} | **Ended/Revoked:** ${totals.ended_count} | **Pending:** ${totals.pending_count} | **Total:** ${totals.total_count}`,
+            `**Ladder:** Warnings ${counts.warnings}/${infCfg.maxWarnings || 3} | Strikes ${counts.strikes}/${infCfg.maxStrikes || 3}`,
+            '',
+            lines.length ? lines.join('\n\n').slice(0, 3600) : 'No infractions found for this filter.',
+          ].join('\n')
+        )
+        .setFooter({ text: 'Tip: Use /history case_id:<id> to view full details, proof, or Edit/Revoke a case.' })
+        .setTimestamp();
+
+      return interaction.reply({ embeds: [embed] });
     },
   },
   {
@@ -368,11 +404,22 @@ export const commands = [
       const id = interaction.options.getInteger('id');
 
       if (id) {
-        await query('UPDATE staff_infractions SET active = FALSE WHERE id = $1 AND user_id = $2', [id, user.id]);
-        return interaction.reply({ content: `Cleared infraction #${id} for **${user.tag}**.`, ephemeral: true });
+        try {
+          const result = await revokeInfractionById(interaction.guild, id, interaction.user, 'Cleared via /infract-clear');
+          return interaction.reply({
+            content: `Revoked infraction Case #${id} for **${user.tag}**.${result.restoredCount ? ` Restored ${result.restoredCount} role(s).` : ''}`,
+            ephemeral: true,
+          });
+        } catch (err) {
+          return interaction.reply({ content: err.message, ephemeral: true });
+        }
       }
-      await query('UPDATE staff_infractions SET active = FALSE WHERE user_id = $1', [user.id]);
-      return interaction.reply({ content: `Cleared all active infractions for **${user.tag}**.`, ephemeral: true });
+      await query(
+        `UPDATE staff_infractions SET active = FALSE, status = 'revoked', revoked_by = $1, revoke_reason = 'Bulk cleared via /infract-clear', revoked_at = NOW(), updated_at = NOW()
+         WHERE user_id = $2 AND active = TRUE`,
+        [interaction.user.tag, user.id]
+      );
+      return interaction.reply({ content: `Revoked all active infractions for **${user.tag}**.`, ephemeral: true });
     },
   },
   {

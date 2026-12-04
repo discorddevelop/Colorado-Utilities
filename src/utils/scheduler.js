@@ -72,6 +72,11 @@ async function processExpiredSuspensions(client) {
 
   for (const row of res.rows) {
     await query('UPDATE staff_suspensions SET restored = TRUE WHERE id = $1', [row.id]);
+    await query(
+      `UPDATE staff_infractions SET active = FALSE, status = 'ended', updated_at = NOW()
+       WHERE user_id = $1 AND stage = 'suspension' AND active = TRUE`,
+      [row.user_id]
+    ).catch(() => {});
     if (!guild) continue;
 
     const member = await guild.members.fetch(row.user_id).catch(() => null);

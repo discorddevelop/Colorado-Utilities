@@ -178,6 +178,9 @@ export function createDefaultConfig() {
       infractions: {
         enabled: true,
         channelId: '',
+        approvalsChannelId: '',
+        approverMinRoleId: '',
+        proofExemptMinRoleId: '',
         uiCategoryId: '',
         investigatorRoleId: '',
         removeAboveRoleId: '',
@@ -610,6 +613,9 @@ export async function updateSettings(patch, actorLabel = 'admin') {
     sanitized.infractions = {
       enabled: Boolean(patch.infractions.enabled),
       channelId: sanitizeId(patch.infractions.channelId),
+      approvalsChannelId: sanitizeId(patch.infractions.approvalsChannelId),
+      approverMinRoleId: sanitizeId(patch.infractions.approverMinRoleId),
+      proofExemptMinRoleId: sanitizeId(patch.infractions.proofExemptMinRoleId),
       uiCategoryId: sanitizeId(patch.infractions.uiCategoryId),
       investigatorRoleId: sanitizeId(patch.infractions.investigatorRoleId),
       removeAboveRoleId: sanitizeId(patch.infractions.removeAboveRoleId),

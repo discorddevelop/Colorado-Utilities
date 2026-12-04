@@ -17,7 +17,26 @@ import {
   openTicketForUser,
   reopenTicketChannel,
 } from '../utils/ticketHelper.js';
-import { resolveInvestigation } from '../utils/infractionHelper.js';
+import {
+  buildDraftButtons,
+  buildInfractionEmbed,
+  buildInfractionModal,
+  canApproveInfraction,
+  canManageInfraction,
+  deleteInfractionDraft,
+  determineNextStage,
+  formatStageLabel,
+  getActiveInfractionCounts,
+  getInfractionDraft,
+  isProofExempt,
+  issueInfraction,
+  parsePunishmentInput,
+  resolveInvestigation,
+  revokeInfractionById,
+  submitInfractionForApproval,
+  updatePostedInfractionMessage,
+} from '../utils/infractionHelper.js';
+import { markSuppressedDelete } from '../utils/dotCommands.js';
 
 const pendingCaptchas = new Map();
 
@@ -54,8 +73,535 @@ async function completeVerification(interaction) {
   return interaction.reply({ content: 'You are now verified and have access to the server.', ephemeral: true });
 }
 
+async function buildDraftPreviewPayload(guild, member, draft) {
+  const infCfg = getConfig().settings?.infractions || {};
+  const counts = await getActiveInfractionCounts(draft.targetId);
+  const next = determineNextStage(counts, infCfg, draft.stageOverride);
+  const label = formatStageLabel(next.stage, next.stageNumber, infCfg, draft.duration);
+  const exempt = isProofExempt(member, guild);
+  const proofStatusText =
+    draft.proofUrl || draft.proofNote
+      ? null
+      : exempt
+      ? 'Optional (your rank is exempt from proof requirement)'
+      : 'Required before submitting (click Add Proof or Upload Image)';
+
+  const embed = buildInfractionEmbed(guild, {
+    targetId: draft.targetId,
+    targetTag: draft.targetTag,
+    targetAvatarUrl: draft.targetAvatarUrl,
+    issuerId: draft.issuerId,
+    issuerTag: draft.issuerTag,
+    label,
+    color: next.color,
+    status: 'draft',
+    reason: draft.reason,
+    duration: draft.duration || null,
+    customMessage: draft.customMessage || null,
+    notes: draft.notes || null,
+    proofUrl: draft.proofUrl || null,
+    proofNote: draft.proofNote || null,
+    counts,
+    isDraft: true,
+    proofStatusText,
+  });
+
+  const components = buildDraftButtons(draft, member, guild);
+  return { embeds: [embed], components };
+}
+
 export async function handleComponentInteraction(interaction) {
   const id = interaction.customId || '';
+
+  // Interactive /infract draft modal submit.
+  if (id.startsWith('infract_draft_modal:') && interaction.isModalSubmit()) {
+    const draftId = id.split(':')[1];
+    const draft = getInfractionDraft(draftId);
+    if (!draft) {
+      return interaction.reply({ content: 'This infraction draft expired. Run `/infract` again.', ephemeral: true });
+    }
+    if (draft.issuerId !== interaction.user.id) {
+      return interaction.reply({ content: 'Only the staff member who started this draft can edit it.', ephemeral: true });
+    }
+
+    draft.reason = interaction.fields.getTextInputValue('inf_reason').trim();
+    draft.stageOverride = parsePunishmentInput(interaction.fields.getTextInputValue('inf_punishment'));
+    draft.duration = interaction.fields.getTextInputValue('inf_duration').trim();
+    draft.customMessage = interaction.fields.getTextInputValue('inf_message').trim();
+    draft.notes = interaction.fields.getTextInputValue('inf_notes').trim();
+
+    const payload = await buildDraftPreviewPayload(interaction.guild, interaction.member, draft);
+    if (interaction.isFromMessage()) {
+      return interaction.update(payload);
+    }
+    return interaction.reply({ ...payload, ephemeral: true });
+  }
+
+  // Edit draft button -> reopen modal pre-filled.
+  if (id.startsWith('infract_draft_edit:')) {
+    const draftId = id.split(':')[1];
+    const draft = getInfractionDraft(draftId);
+    if (!draft) {
+      return interaction.reply({ content: 'This infraction draft expired. Run `/infract` again.', ephemeral: true });
+    }
+    if (draft.issuerId !== interaction.user.id) {
+      return interaction.reply({ content: 'Only the staff member who started this draft can edit it.', ephemeral: true });
+    }
+    const modal = buildInfractionModal({
+      customId: `infract_draft_modal:${draft.id}`,
+      title: 'Edit Infraction Draft',
+      reason: draft.reason,
+      punishment: draft.stageOverride,
+      duration: draft.duration,
+      customMessage: draft.customMessage,
+      notes: draft.notes,
+    });
+    return interaction.showModal(modal);
+  }
+
+  // Add/Edit proof button -> modal for URL + note.
+  if (id.startsWith('infract_draft_proof:')) {
+    const draftId = id.split(':')[1];
+    const draft = getInfractionDraft(draftId);
+    if (!draft) {
+      return interaction.reply({ content: 'This infraction draft expired. Run `/infract` again.', ephemeral: true });
+    }
+    if (draft.issuerId !== interaction.user.id) {
+      return interaction.reply({ content: 'Only the staff member who started this draft can attach proof.', ephemeral: true });
+    }
+
+    const modal = new ModalBuilder()
+      .setCustomId(`infract_draft_proof_modal:${draft.id}`)
+      .setTitle('Attach Proof / Evidence');
+
+    const urlInput = new TextInputBuilder()
+      .setCustomId('proof_url')
+      .setLabel('Proof Image or Evidence Link (https://...)')
+      .setStyle(TextInputStyle.Short)
+      .setPlaceholder('https://... (leave blank if using description only)')
+      .setRequired(false)
+      .setMaxLength(1000);
+    if (draft.proofUrl) urlInput.setValue(draft.proofUrl.slice(0, 1000));
+
+    const noteInput = new TextInputBuilder()
+      .setCustomId('proof_note')
+      .setLabel('Proof Context / Evidence Notes')
+      .setStyle(TextInputStyle.Paragraph)
+      .setPlaceholder('Optional description of the proof or log excerpt...')
+      .setRequired(false)
+      .setMaxLength(1000);
+    if (draft.proofNote) noteInput.setValue(draft.proofNote.slice(0, 1000));
+
+    modal.addComponents(
+      new ActionRowBuilder().addComponents(urlInput),
+      new ActionRowBuilder().addComponents(noteInput)
+    );
+    return interaction.showModal(modal);
+  }
+
+  if (id.startsWith('infract_draft_proof_modal:') && interaction.isModalSubmit()) {
+    const draftId = id.split(':')[1];
+    const draft = getInfractionDraft(draftId);
+    if (!draft) {
+      return interaction.reply({ content: 'This infraction draft expired. Run `/infract` again.', ephemeral: true });
+    }
+    const rawUrl = interaction.fields.getTextInputValue('proof_url').trim();
+    const rawNote = interaction.fields.getTextInputValue('proof_note').trim();
+    if (rawUrl && !/^https?:\/\/.+/i.test(rawUrl)) {
+      return interaction.reply({ content: 'Proof URL must start with `http://` or `https://`.', ephemeral: true });
+    }
+    draft.proofUrl = rawUrl || null;
+    draft.proofNote = rawNote || '';
+
+    const payload = await buildDraftPreviewPayload(interaction.guild, interaction.member, draft);
+    if (interaction.isFromMessage()) {
+      return interaction.update(payload);
+    }
+    return interaction.reply({ ...payload, ephemeral: true });
+  }
+
+  // Upload proof image directly in channel (auto-deleted silently).
+  if (id.startsWith('infract_draft_upload:')) {
+    const draftId = id.split(':')[1];
+    const draft = getInfractionDraft(draftId);
+    if (!draft) {
+      return interaction.reply({ content: 'This infraction draft expired. Run `/infract` again.', ephemeral: true });
+    }
+    if (draft.issuerId !== interaction.user.id) {
+      return interaction.reply({ content: 'Only the staff member who started this draft can upload proof.', ephemeral: true });
+    }
+
+    await interaction.reply({
+      content: 'Upload your proof image in this channel within **45 seconds**. The bot will attach it to your draft and delete your message automatically.',
+      ephemeral: true,
+    });
+
+    try {
+      const collected = await interaction.channel.awaitMessages({
+        filter: (m) => m.author.id === interaction.user.id && m.attachments.size > 0,
+        max: 1,
+        time: 45_000,
+      });
+      const msg = collected.first();
+      const att = msg?.attachments?.first();
+      if (!msg || !att) {
+        return interaction.editReply('Timed out waiting for an image upload. Click **Upload Image** again to retry.');
+      }
+
+      draft.proofUrl = att.url;
+      markSuppressedDelete(msg.id);
+      await msg.delete().catch(() => {});
+
+      const payload = await buildDraftPreviewPayload(interaction.guild, interaction.member, draft);
+      return interaction.editReply({
+        content: 'Proof image attached! Review your updated draft below:',
+        ...payload,
+      });
+    } catch {
+      return interaction.editReply('Timed out waiting for an image upload.').catch(() => {});
+    }
+  }
+
+  // Cancel draft.
+  if (id.startsWith('infract_draft_cancel:')) {
+    const draftId = id.split(':')[1];
+    const draft = getInfractionDraft(draftId);
+    if (draft && draft.issuerId !== interaction.user.id) {
+      return interaction.reply({ content: 'Only the staff member who started this draft can cancel it.', ephemeral: true });
+    }
+    deleteInfractionDraft(draftId);
+    return interaction.update({ content: 'Infraction draft cancelled.', embeds: [], components: [] });
+  }
+
+  // Submit draft (for approval or direct publish).
+  if (id.startsWith('infract_draft_submit:')) {
+    const draftId = id.split(':')[1];
+    const draft = getInfractionDraft(draftId);
+    if (!draft) {
+      return interaction.reply({ content: 'This infraction draft expired. Run `/infract` again.', ephemeral: true });
+    }
+    if (draft.issuerId !== interaction.user.id) {
+      return interaction.reply({ content: 'Only the staff member who started this draft can submit it.', ephemeral: true });
+    }
+
+    const exempt = isProofExempt(interaction.member, interaction.guild);
+    if (!exempt && !draft.proofUrl && !draft.proofNote) {
+      return interaction.reply({
+        content: 'Your rank requires proof before submitting an infraction. Click **Add Proof** or **Upload Image** first.',
+        ephemeral: true,
+      });
+    }
+
+    await interaction.deferUpdate();
+
+    const infCfg = getConfig().settings?.infractions || {};
+    const needsApproval = Boolean(infCfg.approvalsChannelId && !canApproveInfraction(interaction.member, interaction.guild));
+
+    try {
+      if (needsApproval) {
+        const submitted = await submitInfractionForApproval(interaction.guild, draft, interaction.user);
+        deleteInfractionDraft(draftId);
+        return interaction.editReply({
+          content: `Submitted **Case #${submitted.caseId} (${submitted.label})** for approval in <#${submitted.channelId}>.`,
+          embeds: [],
+          components: [],
+        });
+      }
+
+      const targetUser = await interaction.client.users.fetch(draft.targetId);
+      const issued = await issueInfraction(interaction.guild, {
+        targetUser,
+        issuerUser: interaction.user,
+        stageOverride: draft.stageOverride,
+        reason: draft.reason,
+        duration: draft.duration || null,
+        notes: draft.notes || null,
+        customMessage: draft.customMessage || null,
+        proofUrl: draft.proofUrl || null,
+        proofNote: draft.proofNote || null,
+      });
+      deleteInfractionDraft(draftId);
+
+      const extra = issued.uiResult
+        ? ` Temporarily suspended ${issued.removedCount} role(s) and opened <#${issued.uiResult.uiChannel.id}>.`
+        : issued.removedCount
+        ? ` Removed ${issued.removedCount} staff role(s).`
+        : '';
+
+      return interaction.editReply({
+        content: `Issued **Case #${issued.caseId} (${issued.label})** to **${targetUser.tag}**.${extra}`,
+        embeds: [],
+        components: [],
+      });
+    } catch (err) {
+      return interaction.followUp({ content: `Failed to submit infraction: ${err.message}`, ephemeral: true });
+    }
+  }
+
+  // Approve pending infraction.
+  if (id.startsWith('infract_approve:')) {
+    if (!canApproveInfraction(interaction.member, interaction.guild)) {
+      return interaction.reply({ content: 'You do not have permission to approve infractions.', ephemeral: true });
+    }
+    const caseId = Number(id.split(':')[1]);
+    if (!isDatabaseConnected()) return interaction.reply({ content: 'Database unavailable.', ephemeral: true });
+
+    const res = await query('SELECT * FROM staff_infractions WHERE id = $1', [caseId]);
+    const row = res.rows[0];
+    if (!row) return interaction.reply({ content: `Case #${caseId} not found.`, ephemeral: true });
+    if (row.status !== 'pending') {
+      return interaction.reply({ content: `Case #${caseId} is already marked as \`${row.status}\`.`, ephemeral: true });
+    }
+
+    await interaction.deferUpdate();
+    const targetUser = await interaction.client.users.fetch(row.user_id);
+    const issuerUser = await interaction.client.users.fetch(row.issuer_id).catch(() => ({
+      id: row.issuer_id,
+      tag: row.issuer_tag,
+    }));
+
+    const issued = await issueInfraction(interaction.guild, {
+      existingId: row.id,
+      targetUser,
+      issuerUser,
+      approverUser: interaction.user,
+      stageOverride: row.stage,
+      reason: row.reason,
+      duration: row.duration,
+      notes: row.notes,
+      customMessage: row.custom_message,
+      proofUrl: row.proof_url,
+      proofNote: row.proof_note,
+    });
+
+    const approvedEmbed = EmbedBuilder.from(interaction.message.embeds[0])
+      .setColor(0x10b981)
+      .setFooter({ text: `Approved & Issued by ${interaction.user.tag} | Case #${caseId}` });
+
+    await interaction.editReply({
+      content: `Approved & Issued **Case #${caseId} (${issued.label})** by <@${interaction.user.id}>.`,
+      embeds: [approvedEmbed],
+      components: [],
+    });
+
+    if (issuerUser?.send) {
+      await sendMemberDm(issuerUser, interaction.guild, {
+        title: `Infraction Approved | Case #${caseId}`,
+        description: `Your submitted infraction for **${targetUser.tag}** (${issued.label}) was approved and issued by **${interaction.user.tag}**.`,
+        color: 0x10b981,
+      });
+    }
+    return;
+  }
+
+  // Deny pending infraction -> modal for reason.
+  if (id.startsWith('infract_deny:')) {
+    if (!canApproveInfraction(interaction.member, interaction.guild)) {
+      return interaction.reply({ content: 'You do not have permission to deny infractions.', ephemeral: true });
+    }
+    const caseId = Number(id.split(':')[1]);
+    const modal = new ModalBuilder()
+      .setCustomId(`infract_deny_modal:${caseId}`)
+      .setTitle(`Deny Infraction Case #${caseId}`);
+
+    const reasonInput = new TextInputBuilder()
+      .setCustomId('deny_reason')
+      .setLabel('Reason for Denial')
+      .setStyle(TextInputStyle.Paragraph)
+      .setPlaceholder('Explain why this infraction was denied...')
+      .setRequired(false)
+      .setMaxLength(500);
+
+    modal.addComponents(new ActionRowBuilder().addComponents(reasonInput));
+    return interaction.showModal(modal);
+  }
+
+  if (id.startsWith('infract_deny_modal:') && interaction.isModalSubmit()) {
+    if (!canApproveInfraction(interaction.member, interaction.guild)) {
+      return interaction.reply({ content: 'You do not have permission to deny infractions.', ephemeral: true });
+    }
+    const caseId = Number(id.split(':')[1]);
+    const denyReason = interaction.fields.getTextInputValue('deny_reason').trim() || 'Denied by leadership';
+    const res = await query(
+      `UPDATE staff_infractions SET active = FALSE, status = 'denied', revoked_by = $1, revoke_reason = $2, updated_at = NOW()
+       WHERE id = $3 AND status = 'pending' RETURNING *`,
+      [interaction.user.tag, denyReason, caseId]
+    );
+    const row = res.rows[0];
+    if (!row) return interaction.reply({ content: `Case #${caseId} is no longer pending.`, ephemeral: true });
+
+    const deniedEmbed = interaction.message?.embeds?.[0]
+      ? EmbedBuilder.from(interaction.message.embeds[0])
+          .setColor(0xb91c1c)
+          .addFields({ name: 'Denied By', value: `${interaction.user.tag}: ${denyReason}`, inline: false })
+      : null;
+
+    if (interaction.isFromMessage() && deniedEmbed) {
+      await interaction.update({
+        content: `Denied **Case #${caseId}** by <@${interaction.user.id}>.`,
+        embeds: [deniedEmbed],
+        components: [],
+      });
+    } else {
+      await interaction.reply({ content: `Denied Case #${caseId}.`, ephemeral: true });
+    }
+
+    const issuerUser = await interaction.client.users.fetch(row.issuer_id).catch(() => null);
+    if (issuerUser) {
+      await sendMemberDm(issuerUser, interaction.guild, {
+        title: `Infraction Denied | Case #${caseId}`,
+        description: `Your submitted infraction for **${row.user_tag}** was denied by **${interaction.user.tag}**.`,
+        fields: [{ name: 'Reason', value: denyReason, inline: false }],
+        color: 0xb91c1c,
+      });
+    }
+    return;
+  }
+
+  // Edit posted infraction button -> modal.
+  if (id.startsWith('infract_edit:')) {
+    const caseId = Number(id.split(':')[1]);
+    if (!isDatabaseConnected()) return interaction.reply({ content: 'Database unavailable.', ephemeral: true });
+    const res = await query('SELECT * FROM staff_infractions WHERE id = $1', [caseId]);
+    const row = res.rows[0];
+    if (!row) return interaction.reply({ content: `Case #${caseId} not found.`, ephemeral: true });
+    if (!canManageInfraction(interaction.member, interaction.guild, row.issuer_id)) {
+      return interaction.reply({ content: 'You do not have permission to edit this infraction.', ephemeral: true });
+    }
+
+    const modal = new ModalBuilder()
+      .setCustomId(`infract_edit_modal:${caseId}`)
+      .setTitle(`Edit Infraction Case #${caseId}`);
+
+    const reasonInput = new TextInputBuilder()
+      .setCustomId('edit_reason')
+      .setLabel('Reason')
+      .setStyle(TextInputStyle.Paragraph)
+      .setRequired(true)
+      .setMaxLength(1000)
+      .setValue((row.reason || '').slice(0, 1000));
+
+    const durationInput = new TextInputBuilder()
+      .setCustomId('edit_duration')
+      .setLabel('Duration (optional)')
+      .setStyle(TextInputStyle.Short)
+      .setRequired(false)
+      .setMaxLength(40);
+    if (row.duration) durationInput.setValue(row.duration.slice(0, 40));
+
+    const msgInput = new TextInputBuilder()
+      .setCustomId('edit_message')
+      .setLabel('Message to Staff Member (optional)')
+      .setStyle(TextInputStyle.Paragraph)
+      .setRequired(false)
+      .setMaxLength(1000);
+    if (row.custom_message) msgInput.setValue(row.custom_message.slice(0, 1000));
+
+    const notesInput = new TextInputBuilder()
+      .setCustomId('edit_notes')
+      .setLabel('Internal Notes (optional)')
+      .setStyle(TextInputStyle.Paragraph)
+      .setRequired(false)
+      .setMaxLength(1000);
+    if (row.notes) notesInput.setValue(row.notes.slice(0, 1000));
+
+    const proofInput = new TextInputBuilder()
+      .setCustomId('edit_proof_url')
+      .setLabel('Proof URL (optional, https://...)')
+      .setStyle(TextInputStyle.Short)
+      .setRequired(false)
+      .setMaxLength(1000);
+    if (row.proof_url) proofInput.setValue(row.proof_url.slice(0, 1000));
+
+    modal.addComponents(
+      new ActionRowBuilder().addComponents(reasonInput),
+      new ActionRowBuilder().addComponents(durationInput),
+      new ActionRowBuilder().addComponents(msgInput),
+      new ActionRowBuilder().addComponents(notesInput),
+      new ActionRowBuilder().addComponents(proofInput)
+    );
+    return interaction.showModal(modal);
+  }
+
+  if (id.startsWith('infract_edit_modal:') && interaction.isModalSubmit()) {
+    const caseId = Number(id.split(':')[1]);
+    const existing = await query('SELECT * FROM staff_infractions WHERE id = $1', [caseId]);
+    const row = existing.rows[0];
+    if (!row) return interaction.reply({ content: `Case #${caseId} not found.`, ephemeral: true });
+    if (!canManageInfraction(interaction.member, interaction.guild, row.issuer_id)) {
+      return interaction.reply({ content: 'You do not have permission to edit this infraction.', ephemeral: true });
+    }
+
+    const reason = interaction.fields.getTextInputValue('edit_reason').trim();
+    const duration = interaction.fields.getTextInputValue('edit_duration').trim() || null;
+    const customMessage = interaction.fields.getTextInputValue('edit_message').trim() || null;
+    const notes = interaction.fields.getTextInputValue('edit_notes').trim() || null;
+    const proofUrl = interaction.fields.getTextInputValue('edit_proof_url').trim() || null;
+
+    if (proofUrl && !/^https?:\/\/.+/i.test(proofUrl)) {
+      return interaction.reply({ content: 'Proof URL must start with `http://` or `https://`.', ephemeral: true });
+    }
+
+    const updated = await query(
+      `UPDATE staff_infractions
+       SET reason = $1, duration = $2, custom_message = $3, notes = $4, proof_url = $5, updated_at = NOW()
+       WHERE id = $6 RETURNING *`,
+      [reason, duration, customMessage, notes, proofUrl, caseId]
+    );
+    const updatedRow = updated.rows[0];
+
+    await updatePostedInfractionMessage(interaction.guild, updatedRow);
+    await sendAuditLog(interaction.client, 'staffLogs', {
+      title: `Staff Infraction Edited | Case #${caseId}`,
+      color: 0x00a1d8,
+      fields: [
+        { name: 'Staff Member', value: `${updatedRow.user_tag} (${updatedRow.user_id})`, inline: true },
+        { name: 'Edited By', value: interaction.user.tag, inline: true },
+        { name: 'Updated Reason', value: reason, inline: false },
+      ],
+    });
+
+    return interaction.reply({ content: `Updated **Case #${caseId}** and refreshed the infraction embed.`, ephemeral: true });
+  }
+
+  // Revoke posted infraction button -> modal.
+  if (id.startsWith('infract_revoke:')) {
+    const caseId = Number(id.split(':')[1]);
+    if (!canApproveInfraction(interaction.member, interaction.guild)) {
+      return interaction.reply({ content: 'You do not have permission to revoke infractions.', ephemeral: true });
+    }
+    const modal = new ModalBuilder()
+      .setCustomId(`infract_revoke_modal:${caseId}`)
+      .setTitle(`Revoke Infraction Case #${caseId}`);
+
+    const reasonInput = new TextInputBuilder()
+      .setCustomId('revoke_reason')
+      .setLabel('Reason for Revocation')
+      .setStyle(TextInputStyle.Paragraph)
+      .setPlaceholder('Why is this infraction being revoked?')
+      .setRequired(true)
+      .setMaxLength(500);
+
+    modal.addComponents(new ActionRowBuilder().addComponents(reasonInput));
+    return interaction.showModal(modal);
+  }
+
+  if (id.startsWith('infract_revoke_modal:') && interaction.isModalSubmit()) {
+    const caseId = Number(id.split(':')[1]);
+    if (!canApproveInfraction(interaction.member, interaction.guild)) {
+      return interaction.reply({ content: 'You do not have permission to revoke infractions.', ephemeral: true });
+    }
+    const revokeReason = interaction.fields.getTextInputValue('revoke_reason').trim();
+    try {
+      const result = await revokeInfractionById(interaction.guild, caseId, interaction.user, revokeReason);
+      return interaction.reply({
+        content: `Revoked **Case #${caseId}**.${result.restoredCount ? ` Restored ${result.restoredCount} role(s).` : ''}`,
+        ephemeral: true,
+      });
+    } catch (err) {
+      return interaction.reply({ content: err.message, ephemeral: true });
+    }
+  }
 
   // Under Investigation (UI) restore roles / terminate buttons.
   if (id.startsWith('ui_restore:') || id.startsWith('ui_terminate:')) {

@@ -210,6 +210,22 @@ CREATE TABLE IF NOT EXISTS staff_infractions (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+ALTER TABLE staff_infractions ADD COLUMN IF NOT EXISTS notes TEXT;
+ALTER TABLE staff_infractions ADD COLUMN IF NOT EXISTS duration TEXT;
+ALTER TABLE staff_infractions ADD COLUMN IF NOT EXISTS custom_message TEXT;
+ALTER TABLE staff_infractions ADD COLUMN IF NOT EXISTS proof_url TEXT;
+ALTER TABLE staff_infractions ADD COLUMN IF NOT EXISTS proof_note TEXT;
+ALTER TABLE staff_infractions ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'active';
+ALTER TABLE staff_infractions ADD COLUMN IF NOT EXISTS channel_id TEXT;
+ALTER TABLE staff_infractions ADD COLUMN IF NOT EXISTS message_id TEXT;
+ALTER TABLE staff_infractions ADD COLUMN IF NOT EXISTS approval_channel_id TEXT;
+ALTER TABLE staff_infractions ADD COLUMN IF NOT EXISTS approval_message_id TEXT;
+ALTER TABLE staff_infractions ADD COLUMN IF NOT EXISTS approved_by TEXT;
+ALTER TABLE staff_infractions ADD COLUMN IF NOT EXISTS revoked_by TEXT;
+ALTER TABLE staff_infractions ADD COLUMN IF NOT EXISTS revoke_reason TEXT;
+ALTER TABLE staff_infractions ADD COLUMN IF NOT EXISTS revoked_at TIMESTAMPTZ;
+ALTER TABLE staff_infractions ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ;
+
 CREATE TABLE IF NOT EXISTS investigations (
   id BIGSERIAL PRIMARY KEY,
   user_id TEXT UNIQUE NOT NULL,
