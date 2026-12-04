@@ -7,6 +7,7 @@ import {
   determineNextStage,
   getActiveInfractionCounts,
   postInfractionEmbed,
+  removeStaffRoles,
   startUnderInvestigation,
 } from '../../utils/infractionHelper.js';
 
@@ -180,21 +181,28 @@ export const commands = [
     defaultAccess: 'admin',
     data: new SlashCommandBuilder()
       .setName('infract')
-      .setDescription('Issue a staff infraction (auto-escalates 3 warns -> 3 strikes -> Under Investigation)')
+      .setDescription('Issue a staff infraction (warn, strike, demotion, suspension, UI, termination, blacklist)')
       .addUserOption((o) => o.setName('member').setDescription('Staff member to infract').setRequired(true))
       .addStringOption((o) => o.setName('reason').setDescription('Reason for infraction').setRequired(true))
       .addStringOption((o) =>
         o
-          .setName('stage')
-          .setDescription('Leave blank for automatic ladder, or override stage')
+          .setName('action')
+          .setDescription('Punishment type (leave blank for automatic ladder)')
           .addChoices(
-            { name: 'Auto (Next Step)', value: 'auto' },
+            { name: 'Auto (3 Warns -> 3 Strikes -> UI)', value: 'auto' },
             { name: 'Warning', value: 'warn' },
             { name: 'Strike', value: 'strike' },
-            { name: 'Under Investigation', value: 'under_investigation' }
+            { name: 'Demotion', value: 'demotion' },
+            { name: 'Suspension', value: 'suspension' },
+            { name: 'Under Investigation', value: 'under_investigation' },
+            { name: 'Termination', value: 'termination' },
+            { name: 'Staff Blacklist', value: 'staff_blacklist' }
           )
           .setRequired(false)
-      ),
+      )
+      .addStringOption((o) => o.setName('duration').setDescription('Optional duration (e.g. 3d, 7d for suspension)').setRequired(false))
+      .addStringOption((o) => o.setName('notes').setDescription('Optional additional notes').setRequired(false))
+      .addAttachmentOption((o) => o.setName('proof').setDescription('Optional screenshot evidence').setRequired(false)),
     async execute(interaction) {
       if (!isDatabaseConnected()) return interaction.reply({ content: 'Database unavailable.', ephemeral: true });
       const infCfg = getConfig().settings?.infractions || {};
@@ -204,7 +212,12 @@ export const commands = [
 
       const user = interaction.options.getUser('member', true);
       const reason = interaction.options.getString('reason', true);
-      const override = interaction.options.getString('stage') || 'auto';
+      const override = interaction.options.getString('action') || 'auto';
+      const duration = interaction.options.getString('duration') || null;
+      const notes = interaction.options.getString('notes') || null;
+      const proof = interaction.options.getAttachment('proof');
+      const proofUrl = proof?.contentType?.startsWith('image/') ? proof.url : null;
+
       const member = await interaction.guild.members.fetch(user.id).catch(() => null);
       if (!member) return interaction.reply({ content: 'Member not found in this server.', ephemeral: true });
 
@@ -212,47 +225,81 @@ export const commands = [
 
       const counts = await getActiveInfractionCounts(user.id);
       const next = determineNextStage(counts, infCfg, override);
+      const label = duration && next.stage === 'suspension' ? `${next.label} (${duration})` : next.label;
 
       await query(
         `INSERT INTO staff_infractions (user_id, user_tag, issuer_id, issuer_tag, stage, stage_number, reason)
          VALUES ($1, $2, $3, $4, $5, $6, $7)`,
         [user.id, user.tag, interaction.user.id, interaction.user.tag, next.stage, next.stageNumber, reason]
       );
-      await recordStaffAction(user, interaction.user, `infract:${next.stage}`, `${next.label}: ${reason}`);
+      await recordStaffAction(user, interaction.user, `infract:${next.stage}`, `${label}: ${reason}`);
 
       let uiResult = null;
+      let removedCount = 0;
+
       if (next.stage === 'under_investigation') {
         uiResult = await startUnderInvestigation(interaction.guild, member, interaction.user, reason);
+        removedCount = uiResult.removedCount;
+      } else if (next.stage === 'termination' || next.stage === 'staff_blacklist' || next.stage === 'suspension') {
+        const removed = await removeStaffRoles(interaction.guild, member, `${label} by ${interaction.user.tag}`);
+        removedCount = removed.length;
+
+        if (next.stage === 'staff_blacklist') {
+          if (infCfg.blacklistRoleId && interaction.guild.roles.cache.has(infCfg.blacklistRoleId)) {
+            await member.roles.add(infCfg.blacklistRoleId, `Staff Blacklist by ${interaction.user.tag}`).catch(() => {});
+          }
+          await query(
+            `INSERT INTO blacklist (user_id, reason, added_by) VALUES ($1, $2, $3)
+             ON CONFLICT (user_id) DO UPDATE SET reason = EXCLUDED.reason, added_by = EXCLUDED.added_by`,
+            [user.id, `Staff Blacklist: ${reason}`, interaction.user.id]
+          ).catch(() => {});
+        }
       }
+
+      const updatedCounts = await getActiveInfractionCounts(user.id);
 
       await postInfractionEmbed(interaction.guild, {
         targetUser: user,
         issuerUser: interaction.user,
-        label: next.label,
+        label,
+        color: next.color,
         reason,
+        notes,
+        duration,
+        proofUrl,
+        counts: updatedCounts,
         uiChannel: uiResult?.uiChannel || null,
       });
 
+      const dmFields = [
+        { name: 'Action', value: label, inline: true },
+        { name: 'Issued By', value: interaction.user.tag, inline: true },
+      ];
+      if (duration) dmFields.push({ name: 'Duration', value: duration, inline: true });
+      dmFields.push({ name: 'Reason', value: reason, inline: false });
+      if (notes) dmFields.push({ name: 'Additional Notes', value: notes, inline: false });
+
       await sendMemberDm(user, interaction.guild, {
-        title: `Staff Infraction: ${next.label}`,
+        title: `Staff Infraction Notice: ${label}`,
         description: uiResult
-          ? `You have been placed under investigation. Your staff roles have been temporarily suspended. Please check <#${uiResult.uiChannel.id}>.`
+          ? `You have been placed under investigation. ${removedCount} staff role(s) have been temporarily suspended. Please check <#${uiResult.uiChannel.id}>.`
+          : next.stage === 'termination'
+          ? 'Your position on the staff team has been terminated.'
+          : next.stage === 'staff_blacklist'
+          ? 'You have been removed from the staff team and placed on the staff blacklist.'
           : 'You have received a formal staff infraction from leadership.',
-        fields: [
-          { name: 'Action', value: next.label, inline: true },
-          { name: 'Issued By', value: interaction.user.tag, inline: true },
-          { name: 'Reason', value: reason, inline: false },
-        ],
-        color: next.stage === 'under_investigation' ? 0xb91c1c : 0xd97706,
+        fields: dmFields,
+        color: next.color,
       });
 
       if (uiResult) {
         return interaction.editReply(
-          `Issued **${next.label}** to **${user.tag}**. Temporarily suspended ${uiResult.removedCount} role(s) and opened <#${uiResult.uiChannel.id}>.`
+          `Issued **${label}** to **${user.tag}**. Temporarily suspended ${removedCount} role(s) and opened <#${uiResult.uiChannel.id}>.`
         );
       }
 
-      return interaction.editReply(`Issued **${next.label}** to **${user.tag}**. Reason: ${reason}`);
+      const roleSummary = removedCount ? ` Removed ${removedCount} staff role(s).` : '';
+      return interaction.editReply(`Issued **${label}** to **${user.tag}**.${roleSummary}`);
     },
   },
   {
