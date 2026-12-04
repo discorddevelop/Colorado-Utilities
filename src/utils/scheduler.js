@@ -2,6 +2,7 @@ import { EmbedBuilder } from 'discord.js';
 import { getConfig, getGuildId } from '../configStore.js';
 import { isDatabaseConnected, query } from '../db.js';
 import { getBrandColorInt, sendAuditLog } from './auditLog.js';
+import { sendMemberDm } from './dmNotice.js';
 import { logError, logInfo } from './logger.js';
 
 let intervalHandle = null;
@@ -57,6 +58,58 @@ async function processExpiredPunishments(client) {
       });
     }
     await query('UPDATE mod_cases SET active = FALSE WHERE id = $1', [row.id]);
+  }
+}
+
+async function processExpiredSuspensions(client) {
+  const res = await query(
+    `SELECT * FROM staff_suspensions WHERE restored = FALSE AND ends_at <= NOW() LIMIT 20`
+  );
+  if (!res.rows.length) return;
+
+  const guild = client.guilds.cache.get(getGuildId());
+  const infCfg = getConfig().settings?.infractions || {};
+
+  for (const row of res.rows) {
+    await query('UPDATE staff_suspensions SET restored = TRUE WHERE id = $1', [row.id]);
+    if (!guild) continue;
+
+    const member = await guild.members.fetch(row.user_id).catch(() => null);
+    let restoredCount = 0;
+
+    if (member) {
+      if (infCfg.suspensionRoleId && member.roles.cache.has(infCfg.suspensionRoleId)) {
+        await member.roles.remove(infCfg.suspensionRoleId, 'Staff suspension expired').catch(() => {});
+      }
+
+      const savedRoles = Array.isArray(row.saved_role_ids) ? row.saved_role_ids : [];
+      const botHighestPos = guild.members.me?.roles?.highest?.position ?? 0;
+      const valid = savedRoles.filter((rId) => {
+        const role = guild.roles.cache.get(rId);
+        return role && !role.managed && role.position < botHighestPos;
+      });
+      if (valid.length) {
+        await member.roles.add(valid, 'Staff suspension expired').catch(() => {});
+        restoredCount = valid.length;
+      }
+
+      await sendMemberDm(member, guild, {
+        title: 'Staff Suspension Ended',
+        description: `Your staff suspension has expired and ${restoredCount} saved role(s) have been automatically restored.`,
+        fields: [{ name: 'Original Reason', value: row.reason, inline: false }],
+        color: 0x10b981,
+      });
+    }
+
+    await sendAuditLog(client, 'staffLogs', {
+      title: 'Staff Suspension Expired (Roles Restored)',
+      fields: [
+        { name: 'Staff Member', value: `${row.user_tag} (${row.user_id})`, inline: true },
+        { name: 'Roles Restored', value: String(restoredCount), inline: true },
+        { name: 'Original Reason', value: row.reason, inline: false },
+      ],
+      color: 0x10b981,
+    });
   }
 }
 
@@ -205,6 +258,7 @@ export function startScheduler(client) {
     if (!client?.isReady() || !isDatabaseConnected()) return;
     try {
       await processExpiredPunishments(client);
+      await processExpiredSuspensions(client);
       await processGiveaways(client);
       await processPolls(client);
       await processReminders(client);

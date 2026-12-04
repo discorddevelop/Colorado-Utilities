@@ -233,6 +233,18 @@ CREATE TABLE IF NOT EXISTS saved_embeds (
   updated_by TEXT,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+CREATE TABLE IF NOT EXISTS staff_suspensions (
+  id BIGSERIAL PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  user_tag TEXT NOT NULL,
+  saved_role_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
+  ends_at TIMESTAMPTZ NOT NULL,
+  restored BOOLEAN NOT NULL DEFAULT FALSE,
+  issued_by TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
 `;
 
 export async function initDatabase() {

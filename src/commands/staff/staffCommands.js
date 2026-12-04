@@ -3,6 +3,7 @@ import { getConfig } from '../../configStore.js';
 import { isDatabaseConnected, query } from '../../db.js';
 import { getBrandColorInt, sendAuditLog } from '../../utils/auditLog.js';
 import { sendMemberDm } from '../../utils/dmNotice.js';
+import { formatDuration, parseDurationMs } from '../../utils/duration.js';
 import {
   determineNextStage,
   getActiveInfractionCounts,
@@ -244,8 +245,19 @@ export const commands = [
         const removed = await removeStaffRoles(interaction.guild, member, `${label} by ${interaction.user.tag}`);
         removedCount = removed.length;
 
-        if (next.stage === 'suspension' && infCfg.suspensionRoleId && interaction.guild.roles.cache.has(infCfg.suspensionRoleId)) {
-          await member.roles.add(infCfg.suspensionRoleId, `Suspension by ${interaction.user.tag}`).catch(() => {});
+        if (next.stage === 'suspension') {
+          if (infCfg.suspensionRoleId && interaction.guild.roles.cache.has(infCfg.suspensionRoleId)) {
+            await member.roles.add(infCfg.suspensionRoleId, `Suspension by ${interaction.user.tag}`).catch(() => {});
+          }
+          const suspMs = duration ? parseDurationMs(duration) : null;
+          if (suspMs) {
+            const endsAt = new Date(Date.now() + suspMs);
+            await query(
+              `INSERT INTO staff_suspensions (user_id, user_tag, saved_role_ids, ends_at, issued_by, reason)
+               VALUES ($1, $2, $3::jsonb, $4, $5, $6)`,
+              [user.id, user.tag, JSON.stringify(removed), endsAt, interaction.user.tag, reason]
+            );
+          }
         }
 
         if (next.stage === 'termination' && infCfg.terminationRoleId && interaction.guild.roles.cache.has(infCfg.terminationRoleId)) {
