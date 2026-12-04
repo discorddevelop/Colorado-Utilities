@@ -1,4 +1,12 @@
-import { EmbedBuilder, PermissionFlagsBits, SlashCommandBuilder } from 'discord.js';
+import {
+  ActionRowBuilder,
+  ButtonBuilder,
+  ButtonStyle,
+  ChannelType,
+  EmbedBuilder,
+  PermissionFlagsBits,
+  SlashCommandBuilder,
+} from 'discord.js';
 import { isDatabaseConnected, query } from '../../db.js';
 import { getBrandColorInt, sendAuditLog } from '../../utils/auditLog.js';
 import { sendMemberDm } from '../../utils/dmNotice.js';
@@ -362,6 +370,105 @@ export const commands = [
         [PermissionFlagsBits.SendMessages]: null,
       });
       return interaction.reply('Channel unlocked.');
+    },
+  },
+  {
+    category: 'Moderation',
+    defaultAccess: 'admin',
+    data: new SlashCommandBuilder()
+      .setName('nuke')
+      .setDescription('Clone a channel with all settings and permissions, then delete the old one to wipe it')
+      .addChannelOption((o) =>
+        o
+          .setName('channel')
+          .setDescription('Channel to wipe (defaults to current channel)')
+          .addChannelTypes(
+            ChannelType.GuildText,
+            ChannelType.GuildAnnouncement,
+            ChannelType.GuildForum,
+            ChannelType.GuildVoice,
+            ChannelType.GuildStageVoice
+          )
+          .setRequired(false)
+      )
+      .addStringOption((o) => o.setName('reason').setDescription('Optional reason for wiping this channel').setRequired(false)),
+    async execute(interaction) {
+      const target = interaction.options.getChannel('channel') || interaction.channel;
+      const reason = interaction.options.getString('reason') || 'Channel wiped via /nuke';
+
+      if (!target || typeof target.clone !== 'function' || target.isThread?.()) {
+        return interaction.reply({ content: 'This channel type cannot be nuked.', ephemeral: true });
+      }
+
+      const nonce = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      const confirmId = `nuke_confirm:${nonce}`;
+      const cancelId = `nuke_cancel:${nonce}`;
+
+      const row = new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setCustomId(confirmId).setLabel('Confirm Nuke').setStyle(ButtonStyle.Danger),
+        new ButtonBuilder().setCustomId(cancelId).setLabel('Cancel').setStyle(ButtonStyle.Secondary)
+      );
+
+      const promptMsg = await interaction.reply({
+        content: `Are you sure you want to wipe <#${target.id}>? This will clone its name, category, roles, permissions, topic, and slowmode, then permanently delete the old channel and all its messages.`,
+        components: [row],
+        ephemeral: true,
+        fetchReply: true,
+      });
+
+      let btn;
+      try {
+        btn = await promptMsg.awaitMessageComponent({
+          filter: (i) => i.user.id === interaction.user.id && (i.customId === confirmId || i.customId === cancelId),
+          time: 30_000,
+        });
+      } catch {
+        await interaction.editReply({ content: 'Nuke cancelled (timed out).', components: [] }).catch(() => {});
+        return;
+      }
+
+      if (btn.customId === cancelId) {
+        return btn.update({ content: 'Nuke cancelled.', components: [] });
+      }
+
+      await btn.update({ content: `Wiping **#${target.name}**...`, components: [] }).catch(() => {});
+
+      const originalPosition = target.rawPosition;
+      const originalName = target.name;
+      const originalId = target.id;
+      const isSameChannel = originalId === interaction.channelId;
+
+      const cloned = await target.clone({
+        reason: `Nuked by ${interaction.user.tag}: ${reason}`,
+      });
+      await cloned.setPosition(originalPosition).catch(() => {});
+      await target.delete(`Nuked by ${interaction.user.tag}: ${reason}`);
+
+      if (cloned.isTextBased()) {
+        const embed = new EmbedBuilder()
+          .setTitle('Channel Nuked')
+          .setDescription(`This channel was wiped by <@${interaction.user.id}>.`)
+          .setColor(getBrandColorInt())
+          .setTimestamp();
+        if (interaction.options.getString('reason')) {
+          embed.addFields({ name: 'Reason', value: reason });
+        }
+        await cloned.send({ embeds: [embed] }).catch(() => {});
+      }
+
+      await sendAuditLog(interaction.client, 'modLogs', {
+        title: 'Channel Nuked',
+        color: 0xb91c1c,
+        fields: [
+          { name: 'Channel', value: `#${originalName} (Old ID: ${originalId} -> New: <#${cloned.id}>)`, inline: false },
+          { name: 'Moderator', value: `${interaction.user.tag} (${interaction.user.id})`, inline: true },
+          { name: 'Reason', value: reason, inline: true },
+        ],
+      });
+
+      if (!isSameChannel) {
+        await interaction.editReply({ content: `Wiped **#${originalName}** -> <#${cloned.id}>.`, components: [] }).catch(() => {});
+      }
     },
   },
   {
