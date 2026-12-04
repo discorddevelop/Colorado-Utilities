@@ -12,7 +12,17 @@ export function markSuppressedDelete(messageId) {
   setTimeout(() => suppressedDeleteIds.delete(messageId), 15_000);
 }
 
-const BUILTIN_DOT_COMMANDS = new Set(['topic', 'purge', 'lock', 'unlock', 'slowmode', 'say', 'dotcommands']);
+const BUILTIN_DOT_COMMANDS = new Set([
+  'topic',
+  'purge',
+  'lock',
+  'unlock',
+  'slowmode',
+  'say',
+  'role',
+  'unrole',
+  'dotcommands',
+]);
 
 export function isSuppressedDelete(messageId) {
   return suppressedDeleteIds.has(messageId);
@@ -57,6 +67,84 @@ function isStaffOrAdmin(member, guild) {
   const staffRoleId = getConfig().settings?.roles?.staff;
   if (staffRoleId && hasRoleOrAbove(member, staffRoleId)) return true;
   return Boolean(member?.permissions?.has(PermissionFlagsBits.ManageMessages));
+}
+
+async function resolveMemberFromQuery(guild, rawToken) {
+  const token = String(rawToken || '').trim();
+  if (!token) return { error: 'Missing member.' };
+
+  const mentionMatch = token.match(/^<@!?(\d{17,22})>$/) || token.match(/^(\d{17,22})$/);
+  if (mentionMatch) {
+    const m = guild.members.cache.get(mentionMatch[1]) || (await guild.members.fetch(mentionMatch[1]).catch(() => null));
+    if (!m) return { error: `No member found with ID \`${mentionMatch[1]}\`.` };
+    return { member: m };
+  }
+
+  if (guild.members.cache.size < guild.memberCount) {
+    await guild.members.fetch().catch(() => {});
+  }
+
+  const q = token.toLowerCase();
+  const all = Array.from(guild.members.cache.values());
+
+  const exact = all.filter(
+    (m) =>
+      m.user.username.toLowerCase() === q ||
+      (m.user.globalName && m.user.globalName.toLowerCase() === q) ||
+      m.displayName.toLowerCase() === q
+  );
+  if (exact.length === 1) return { member: exact[0] };
+  if (exact.length > 1) {
+    const names = exact.slice(0, 6).map((m) => `${m.displayName} (${m.user.username})`).join(', ');
+    return { error: `Multiple members match "${token}": ${names}. Ping them or use their Discord ID.` };
+  }
+
+  const partial = all.filter(
+    (m) =>
+      m.user.username.toLowerCase().includes(q) ||
+      (m.user.globalName && m.user.globalName.toLowerCase().includes(q)) ||
+      m.displayName.toLowerCase().includes(q)
+  );
+  if (partial.length === 1) return { member: partial[0] };
+  if (partial.length > 1) {
+    const names = partial.slice(0, 6).map((m) => `${m.displayName} (${m.user.username})`).join(', ');
+    return { error: `Multiple members match "${token}": ${names}. Type their full username or ping them.` };
+  }
+
+  return { error: `No member found matching "${token}".` };
+}
+
+function resolveRoleFromQuery(guild, rawToken) {
+  const token = String(rawToken || '').trim();
+  if (!token) return { error: 'Empty role name.' };
+
+  const idMatch = token.match(/^<@&(\d{17,22})>$/) || token.match(/^(\d{17,22})$/);
+  if (idMatch) {
+    const role = guild.roles.cache.get(idMatch[1]);
+    if (!role) return { error: `Role ID \`${idMatch[1]}\` not found.` };
+    return { role };
+  }
+
+  const q = token.toLowerCase();
+  const selectable = Array.from(guild.roles.cache.values()).filter((r) => r.id !== guild.id && !r.managed);
+
+  const exact = selectable.filter((r) => r.name.toLowerCase() === q);
+  if (exact.length === 1) return { role: exact[0] };
+  if (exact.length > 1) {
+    return { error: `Multiple roles are named "${token}". Use the role mention or ID.` };
+  }
+
+  const startsWith = selectable.filter((r) => r.name.toLowerCase().startsWith(q));
+  if (startsWith.length === 1) return { role: startsWith[0] };
+
+  const partial = selectable.filter((r) => r.name.toLowerCase().includes(q));
+  if (partial.length === 1) return { role: partial[0] };
+  if (partial.length > 1) {
+    const names = partial.slice(0, 6).map((r) => r.name).join(', ');
+    return { error: `Multiple roles match "${token}": ${names}. Type the full role name.` };
+  }
+
+  return { error: `No role found matching "${token}".` };
 }
 
 function formatPlaceholders(template, { member, guild, channel, args, target }) {
@@ -191,9 +279,103 @@ export async function handleDotCommand(message) {
         }
         await message.channel.send(payload);
       }
+    } else if (cmdName === 'role' || cmdName === 'unrole') {
+      const isAdd = cmdName === 'role';
+      let targetMember = null;
+      let rolesRaw = '';
+
+      if (message.reference?.messageId && args) {
+        const refMsg = await message.channel.messages.fetch(message.reference.messageId).catch(() => null);
+        if (refMsg?.member) {
+          targetMember = refMsg.member;
+          rolesRaw = args;
+        }
+      }
+
+      if (!targetMember) {
+        const spaceIdx = args.indexOf(' ');
+        if (spaceIdx === -1) {
+          await message.channel.send(`Usage: \`.${cmdName} <user> <role1>, <role2>\``);
+          await deletePromise;
+          await logDotCommand(message, cmdName, args, 'error', Date.now() - startedAt, 'Missing arguments');
+          return true;
+        }
+        const userToken = args.slice(0, spaceIdx).trim();
+        rolesRaw = args.slice(spaceIdx + 1).trim();
+
+        const resolvedMember = await resolveMemberFromQuery(guild, userToken);
+        if (resolvedMember.error) {
+          await message.channel.send(resolvedMember.error);
+          await deletePromise;
+          await logDotCommand(message, cmdName, args, 'error', Date.now() - startedAt, resolvedMember.error);
+          return true;
+        }
+        targetMember = resolvedMember.member;
+      }
+
+      const roleTokens = rolesRaw
+        .split(',')
+        .map((t) => t.trim())
+        .filter(Boolean);
+
+      if (!roleTokens.length) {
+        await message.channel.send(`Usage: \`.${cmdName} <user> <role1>, <role2>\``);
+        await deletePromise;
+        await logDotCommand(message, cmdName, args, 'error', Date.now() - startedAt, 'No roles provided');
+        return true;
+      }
+
+      const botTop = guild.members.me?.roles?.highest?.position ?? 0;
+      const actorIsTop = isBotAdmin(member, guild);
+      const actorTop = member.roles.highest.position;
+
+      const applied = [];
+      const warnings = [];
+
+      for (const token of roleTokens) {
+        const res = resolveRoleFromQuery(guild, token);
+        if (res.error) {
+          warnings.push(res.error);
+          continue;
+        }
+        const role = res.role;
+        if (role.position >= botTop) {
+          warnings.push(`Cannot modify **${role.name}** (role is above or equal to bot).`);
+          continue;
+        }
+        if (!actorIsTop && role.position >= actorTop) {
+          warnings.push(`Cannot modify **${role.name}** (role is above or equal to your highest role).`);
+          continue;
+        }
+
+        if (isAdd) {
+          if (!targetMember.roles.cache.has(role.id)) {
+            await targetMember.roles.add(role.id, `.role by ${message.author.tag}`);
+          }
+          applied.push(role.name);
+        } else {
+          if (targetMember.roles.cache.has(role.id)) {
+            await targetMember.roles.remove(role.id, `.unrole by ${message.author.tag}`);
+          }
+          applied.push(role.name);
+        }
+      }
+
+      const lines = [];
+      if (applied.length) {
+        lines.push(
+          isAdd
+            ? `Added **${applied.join('**, **')}** to **${targetMember.displayName}**.`
+            : `Removed **${applied.join('**, **')}** from **${targetMember.displayName}**.`
+        );
+      }
+      if (warnings.length) {
+        lines.push(warnings.join('\n'));
+      }
+      await message.channel.send({ content: lines.join('\n') || 'No role changes made.', allowedMentions: { parse: [] } });
     } else if (cmdName === 'dotcommands') {
       const customNames = customList.map((c) => `${prefix}${c.name}`).join(', ');
-      const listText = `Built-in: \`${prefix}topic\`, \`${prefix}purge\`, \`${prefix}lock\`, \`${prefix}unlock\`, \`${prefix}slowmode\`, \`${prefix}say\`${customNames ? `\nCustom: ${customNames}` : ''}`;
+      const listText = `Built-in: \`${prefix}topic\`, \`${prefix}purge\`, \`${prefix}lock\`, \`${prefix}unlock\`, \`${prefix}slowmode\`, \`${prefix}say\`, \`${prefix}role\`, \`${prefix}unrole\`${customNames ? `\nCustom: ${customNames}` : ''}`;
       const note = await message.channel.send(listText);
       setTimeout(() => note.delete().catch(() => {}), 15_000);
     } else if (customCmd) {
