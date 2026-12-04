@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { APP_CONFIG } from '../config.js';
 import { logWarn } from '../utils/logger.js';
 
 export const DEV_COOKIE_NAME = 'txops_dev_session';
@@ -140,7 +141,7 @@ export function consumeOAuthState(state) {
 }
 
 export function getCallbackUrl(req) {
-  const base = (process.env.DASHBOARD_BASE_URL || '').trim().replace(/\/+$/, '');
+  const base = (APP_CONFIG.dashboardBaseUrl || '').trim().replace(/\/+$/, '');
   if (base) {
     return `${base}/auth/discord/callback`;
   }

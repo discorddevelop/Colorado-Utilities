@@ -1,11 +1,12 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { APP_CONFIG } from './config.js';
 import { logError, logInfo, logWarn } from './utils/logger.js';
 
-export const DEFAULT_GUILD_ID = process.env.GUILD_ID || '1495137429039087696';
-export const DEFAULT_DEV_USER_ID = process.env.DEV_USER_ID || '1229353018017841172';
+export const DEFAULT_GUILD_ID = APP_CONFIG.guildId;
+export const DEFAULT_DEV_USER_ID = APP_CONFIG.devUserId;
 
-const DATA_DIR = path.resolve(process.env.DATA_DIR || './data');
+const DATA_DIR = path.resolve(APP_CONFIG.dataDir);
 const CONFIG_FILE = path.join(DATA_DIR, 'config.json');
 
 function createDefaultConfig() {

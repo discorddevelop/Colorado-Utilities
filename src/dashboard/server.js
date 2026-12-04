@@ -2,6 +2,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import cors from 'cors';
+import { APP_CONFIG } from '../config.js';
 import {
   buildDiscordAuthorizeUrl,
   clearDevSessionCookie,
@@ -38,9 +39,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(__dirname, 'public');
 
 function getAllowedAdminOrigins() {
-  const raw = process.env.ADMIN_PAGES_URL || '';
-  return raw
-    .split(',')
+  return (APP_CONFIG.adminPagesUrls || [])
     .map((s) => s.trim().replace(/\/+$/, ''))
     .filter(Boolean);
 }
@@ -357,7 +356,7 @@ export function createDashboardApp(client) {
 
 export function startDashboardServer(client) {
   const app = createDashboardApp(client);
-  const port = Number(process.env.PORT) || 10000;
+  const port = Number(process.env.PORT) || APP_CONFIG.port;
   const server = app.listen(port, '0.0.0.0', () => {
     logInfo('dashboard', `Developer Console & Admin API listening on port ${port}`);
   });
