@@ -12,8 +12,23 @@ export function markSuppressedDelete(messageId) {
   setTimeout(() => suppressedDeleteIds.delete(messageId), 15_000);
 }
 
+const BUILTIN_DOT_COMMANDS = new Set(['topic', 'purge', 'lock', 'unlock', 'slowmode', 'say', 'dotcommands']);
+
 export function isSuppressedDelete(messageId) {
   return suppressedDeleteIds.has(messageId);
+}
+
+export function isDotCommandContent(content) {
+  if (!content || typeof content !== 'string') return false;
+  const config = getConfig();
+  const prefix = config.settings?.prefix || '.';
+  if (!content.startsWith(prefix)) return false;
+  const body = content.slice(prefix.length).trim();
+  if (!body) return false;
+  const cmdName = body.split(/\s+/)[0].toLowerCase();
+  if (BUILTIN_DOT_COMMANDS.has(cmdName)) return true;
+  const customList = Array.isArray(config.settings?.dotCommands?.custom) ? config.settings.dotCommands.custom : [];
+  return customList.some((c) => c.name?.toLowerCase() === cmdName);
 }
 
 export function resolveMemberRank(member, guild) {
@@ -71,11 +86,11 @@ async function logDotCommand(message, cmdName, args, status, durationMs, errorMe
   });
 
   await sendAuditLog(message.client, 'dotCommandLogs', {
-    title: `Dot Command: .${cmdName}`,
+    title: 'Dot Command Executed',
     fields: [
       { name: 'Author', value: `${message.author.tag} (${message.author.id})`, inline: true },
       { name: 'Channel', value: `<#${message.channelId}>`, inline: true },
-      { name: 'Input', value: (args ? `.${cmdName} ${args}` : `.${cmdName}`).slice(0, 1000), inline: false },
+      { name: 'Command', value: (args ? `.${cmdName} ${args}` : `.${cmdName}`).slice(0, 1000), inline: false },
     ],
     color: status === 'error' ? 0xb91c1c : 0x1d3557,
   });
@@ -100,9 +115,8 @@ export async function handleDotCommand(message) {
 
   const customList = Array.isArray(dotCfg.custom) ? dotCfg.custom : [];
   const customCmd = customList.find((c) => c.name?.toLowerCase() === cmdName);
-  const builtIns = new Set(['topic', 'purge', 'lock', 'unlock', 'slowmode', 'say', 'dotcommands']);
 
-  if (!builtIns.has(cmdName) && !customCmd) return false;
+  if (!BUILTIN_DOT_COMMANDS.has(cmdName) && !customCmd) return false;
 
   const member = message.member;
   const guild = message.guild;
