@@ -394,11 +394,15 @@
             <div class="form-grid">
               <div class="field-group"><label for="tk-category">Open Tickets Category</label><select id="tk-category" class="input-control"></select></div>
               <div class="field-group"><label for="tk-closed-category">Closed Tickets Category</label><select id="tk-closed-category" class="input-control"></select></div>
-              <div class="field-group"><label for="tk-staff-role">Ticket Support Role</label><select id="tk-staff-role" class="input-control"></select></div>
             </div>
             <div class="field-group">
               <label for="tk-categories">Ticket Categories (one per line)</label>
-              <textarea id="tk-categories" class="input-control" rows="3" placeholder="General Support"></textarea>
+              <textarea id="tk-categories" class="input-control" rows="4" placeholder="General Support"></textarea>
+            </div>
+            <div class="field-group">
+              <label>Category Access Roles (Minimum Role &amp; Above)</label>
+              <p class="subtitle" style="margin-bottom:8px">Updates automatically as you add or remove ticket categories above.</p>
+              <div id="tk-category-roles-grid" class="form-grid"></div>
             </div>
           </section>
 

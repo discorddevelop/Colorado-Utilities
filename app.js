@@ -13,6 +13,7 @@ const state = {
   savedEmbeds: [],
   editingEmbedId: null,
   embedFields: [],
+  ticketCategoryRoles: {},
 };
 
 const el = (id) => document.getElementById(id);
@@ -489,8 +490,9 @@ function hydrateSettingsForm() {
   const catOptions = buildCategoryOptions('Not set');
   attachSearchSelectToNative(el('tk-category'), catOptions, tk.categoryId || '');
   attachSearchSelectToNative(el('tk-closed-category'), catOptions, tk.closedCategoryId || '');
-  attachSearchSelectToNative(el('tk-staff-role'), roleOptions, tk.staffRoleId || '');
   el('tk-categories').value = (tk.categories || ['General Support']).join('\n');
+  state.ticketCategoryRoles = { ...(tk.categoryRoles || {}) };
+  renderTicketCategoryRoles();
 
   const rr = s.roleRequests || {};
   el('rr-enabled').checked = Boolean(rr.enabled);
@@ -542,6 +544,46 @@ function hydrateSettingsForm() {
     'You have been placed under investigation. Your staff roles have been temporarily removed while leadership reviews this case. Please wait here for an investigator.';
 
   el('bk-auto-daily').checked = Boolean(s.backups?.autoDaily ?? true);
+}
+
+function renderTicketCategoryRoles() {
+  const grid = el('tk-category-roles-grid');
+  const categories = el('tk-categories')
+    .value.split(/\n+/)
+    .map((c) => c.trim())
+    .filter(Boolean)
+    .slice(0, 15);
+
+  // Drop roles for removed categories so deleted lines clean up immediately.
+  const catSet = new Set(categories);
+  for (const key of Object.keys(state.ticketCategoryRoles)) {
+    if (!catSet.has(key)) delete state.ticketCategoryRoles[key];
+  }
+
+  if (!categories.length) {
+    grid.innerHTML = '<p class="subtitle">Add at least one ticket category above.</p>';
+    return;
+  }
+
+  grid.innerHTML = '';
+  const opts = buildRoleOptions('Default Staff Role', ' & Above');
+  for (const cat of categories) {
+    const group = document.createElement('div');
+    group.className = 'field-group';
+    const lbl = document.createElement('label');
+    lbl.textContent = cat;
+    const combo = createSearchSelect({
+      options: opts,
+      value: state.ticketCategoryRoles[cat] || '',
+      onChange(val) {
+        if (val) state.ticketCategoryRoles[cat] = val;
+        else delete state.ticketCategoryRoles[cat];
+      },
+    });
+    group.appendChild(lbl);
+    group.appendChild(combo.element);
+    grid.appendChild(group);
+  }
 }
 
 async function loadAllData() {
@@ -673,8 +715,8 @@ async function saveSettings() {
         enabled: el('tk-enabled').checked,
         categoryId: el('tk-category').value,
         closedCategoryId: el('tk-closed-category').value,
-        staffRoleId: el('tk-staff-role').value,
         categories: el('tk-categories').value,
+        categoryRoles: state.ticketCategoryRoles,
       },
       roleRequests: {
         enabled: el('rr-enabled').checked,
@@ -1213,6 +1255,7 @@ function bindEvents() {
   el('st-role-search').addEventListener('input', () =>
     renderRoleChecklist('st-roles-list', 'st-role-search', state.staffHierarchyIds)
   );
+  el('tk-categories').addEventListener('input', renderTicketCategoryRoles);
 
   el('add-dot-cmd-btn').addEventListener('click', () => {
     state.customDotCommands.push({ name: '', response: '', minRoleId: '' });
