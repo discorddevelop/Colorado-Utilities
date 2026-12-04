@@ -38,6 +38,7 @@ export const commands = [
         });
       }
 
+      await interaction.deferReply();
       await interaction.guild.members.fetch().catch(() => {});
       const sections = [];
       for (const rId of roleIds) {
@@ -51,7 +52,7 @@ export const commands = [
         .setTitle(`${config.settings?.serverName || interaction.guild.name} Staff Roster`)
         .setDescription(sections.join('\n\n') || 'No staff members found.')
         .setColor(getBrandColorInt());
-      return interaction.reply({ embeds: [embed] });
+      return interaction.editReply({ embeds: [embed] });
     },
   },
   {

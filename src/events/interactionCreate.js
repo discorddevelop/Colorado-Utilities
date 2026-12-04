@@ -1,7 +1,7 @@
 import { Events } from 'discord.js';
 import { getConfig } from '../configStore.js';
 import { isDatabaseConnected, query } from '../db.js';
-import { logError } from '../utils/logger.js';
+import { logError, logWarn } from '../utils/logger.js';
 import { recordCommandLog } from '../utils/commandLogger.js';
 import { checkCommandAccess } from '../utils/permissions.js';
 import { handleComponentInteraction } from '../handlers/buttonHandler.js';
@@ -29,6 +29,10 @@ export default {
       try {
         await handleComponentInteraction(interaction);
       } catch (err) {
+        if (err?.code === 10062 || err?.code === 40060) {
+          logWarn(`component:${interaction.customId}`, `Skipped expired/duplicate interaction (${err.code}).`);
+          return;
+        }
         logError(`component:${interaction.customId}`, err, { userId: interaction.user?.id });
         const payload = { content: 'That action failed. The error has been logged.', ephemeral: true };
         if (interaction.replied || interaction.deferred) {
@@ -82,6 +86,12 @@ export default {
         ).catch(() => {});
       }
     } catch (err) {
+      // 10062 (Unknown interaction) and 40060 (Already acknowledged) happen briefly during Northflank rolling deploys.
+      if (err?.code === 10062 || err?.code === 40060) {
+        logWarn(`command:${interaction.commandName}`, `Skipped expired/duplicate interaction (${err.code}).`);
+        return;
+      }
+
       logError(`command:${interaction.commandName}`, err, {
         userId: interaction.user?.id,
         guildId: interaction.guildId,
