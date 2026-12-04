@@ -196,6 +196,32 @@ CREATE TABLE IF NOT EXISTS media_submissions (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   reviewed_at TIMESTAMPTZ
 );
+
+CREATE TABLE IF NOT EXISTS staff_infractions (
+  id BIGSERIAL PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  user_tag TEXT NOT NULL,
+  issuer_id TEXT NOT NULL,
+  issuer_tag TEXT NOT NULL,
+  stage TEXT NOT NULL,
+  stage_number INTEGER NOT NULL DEFAULT 1,
+  reason TEXT NOT NULL,
+  active BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS investigations (
+  id BIGSERIAL PRIMARY KEY,
+  user_id TEXT UNIQUE NOT NULL,
+  user_tag TEXT NOT NULL,
+  channel_id TEXT,
+  saved_role_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
+  status TEXT NOT NULL DEFAULT 'active',
+  started_by TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  resolved_at TIMESTAMPTZ
+);
 `;
 
 export async function initDatabase() {

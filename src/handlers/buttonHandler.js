@@ -16,6 +16,7 @@ import {
   openTicketForUser,
   reopenTicketChannel,
 } from '../utils/ticketHelper.js';
+import { resolveInvestigation } from '../utils/infractionHelper.js';
 
 const pendingCaptchas = new Map();
 
@@ -54,6 +55,54 @@ async function completeVerification(interaction) {
 
 export async function handleComponentInteraction(interaction) {
   const id = interaction.customId || '';
+
+  // Under Investigation (UI) restore roles / terminate buttons.
+  if (id.startsWith('ui_restore:') || id.startsWith('ui_terminate:')) {
+    const infCfg = getConfig().settings?.infractions || {};
+    const canResolve =
+      isBotAdmin(interaction.member, interaction.guild) ||
+      Boolean(infCfg.investigatorRoleId && hasRoleOrAbove(interaction.member, infCfg.investigatorRoleId));
+
+    if (!canResolve) {
+      return interaction.reply({
+        content: 'Only Investigators / HR+ can resolve an Under Investigation case.',
+        ephemeral: true,
+      });
+    }
+
+    const restore = id.startsWith('ui_restore:');
+    const targetUserId = id.split(':')[1];
+    await interaction.deferReply();
+
+    try {
+      const result = await resolveInvestigation(interaction.guild, targetUserId, interaction.user, restore);
+      const updatedEmbed = EmbedBuilder.from(interaction.message.embeds[0])
+        .setColor(restore ? 0x10b981 : 0xb91c1c)
+        .addFields({
+          name: restore ? 'Investigation Cleared' : 'Staff Terminated',
+          value: `Resolved by ${interaction.user.tag}${restore ? ` (${result.restoredCount}/${result.savedCount} roles restored)` : ''}`,
+          inline: false,
+        });
+
+      await interaction.message.edit({ embeds: [updatedEmbed], components: [] }).catch(() => {});
+
+      const closeRow = new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+          .setCustomId(`ticket_delete:${interaction.channelId}`)
+          .setLabel('Delete Investigation Channel')
+          .setStyle(ButtonStyle.Danger)
+      );
+
+      return interaction.editReply({
+        content: restore
+          ? `Investigation cleared for <@${targetUserId}>. Restored ${result.restoredCount} saved role(s).`
+          : `Investigation concluded. <@${targetUserId}> has been terminated and suspended roles were not restored.`,
+        components: [closeRow],
+      });
+    } catch (err) {
+      return interaction.editReply(`Could not resolve investigation: ${err.message}`);
+    }
+  }
 
   // Media submission approve / deny buttons (Executive Management+ only).
   if (id.startsWith('media_approve:') || id.startsWith('media_deny:')) {

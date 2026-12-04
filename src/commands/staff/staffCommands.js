@@ -2,6 +2,12 @@ import { EmbedBuilder, SlashCommandBuilder } from 'discord.js';
 import { getConfig } from '../../configStore.js';
 import { isDatabaseConnected, query } from '../../db.js';
 import { getBrandColorInt, sendAuditLog } from '../../utils/auditLog.js';
+import {
+  determineNextStage,
+  getActiveInfractionCounts,
+  postInfractionEmbed,
+  startUnderInvestigation,
+} from '../../utils/infractionHelper.js';
 
 async function recordStaffAction(targetUser, actorUser, type, details) {
   if (!isDatabaseConnected()) return;
@@ -171,26 +177,126 @@ export const commands = [
     category: 'Staff',
     defaultAccess: 'admin',
     data: new SlashCommandBuilder()
-      .setName('staff-warn')
-      .setDescription('Issue an internal staff warning')
-      .addUserOption((o) => o.setName('member').setDescription('Staff member').setRequired(true))
-      .addStringOption((o) => o.setName('reason').setDescription('Warning details').setRequired(true)),
+      .setName('infract')
+      .setDescription('Issue a staff infraction (auto-escalates 3 warns -> 3 strikes -> Under Investigation)')
+      .addUserOption((o) => o.setName('member').setDescription('Staff member to infract').setRequired(true))
+      .addStringOption((o) => o.setName('reason').setDescription('Reason for infraction').setRequired(true))
+      .addStringOption((o) =>
+        o
+          .setName('stage')
+          .setDescription('Leave blank for automatic ladder, or override stage')
+          .addChoices(
+            { name: 'Auto (Next Step)', value: 'auto' },
+            { name: 'Warning', value: 'warn' },
+            { name: 'Strike', value: 'strike' },
+            { name: 'Under Investigation', value: 'under_investigation' }
+          )
+          .setRequired(false)
+      ),
     async execute(interaction) {
+      if (!isDatabaseConnected()) return interaction.reply({ content: 'Database unavailable.', ephemeral: true });
+      const infCfg = getConfig().settings?.infractions || {};
+      if (infCfg.enabled === false) {
+        return interaction.reply({ content: 'Staff infractions are currently disabled.', ephemeral: true });
+      }
+
       const user = interaction.options.getUser('member', true);
       const reason = interaction.options.getString('reason', true);
-      await recordStaffAction(user, interaction.user, 'warn', reason);
-      await user.send(`You received a staff warning in **${interaction.guild.name}**: ${reason}`).catch(() => {});
+      const override = interaction.options.getString('stage') || 'auto';
+      const member = await interaction.guild.members.fetch(user.id).catch(() => null);
+      if (!member) return interaction.reply({ content: 'Member not found in this server.', ephemeral: true });
 
-      await sendAuditLog(interaction.client, 'staffLogs', {
-        title: 'Staff Warning',
-        fields: [
-          { name: 'Staff Member', value: `${user.tag} (${user.id})`, inline: true },
-          { name: 'Issued By', value: interaction.user.tag, inline: true },
-          { name: 'Reason', value: reason, inline: false },
-        ],
-        color: 0xd97706,
+      await interaction.deferReply();
+
+      const counts = await getActiveInfractionCounts(user.id);
+      const next = determineNextStage(counts, infCfg, override);
+
+      await query(
+        `INSERT INTO staff_infractions (user_id, user_tag, issuer_id, issuer_tag, stage, stage_number, reason)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+        [user.id, user.tag, interaction.user.id, interaction.user.tag, next.stage, next.stageNumber, reason]
+      );
+      await recordStaffAction(user, interaction.user, `infract:${next.stage}`, `${next.label}: ${reason}`);
+
+      let uiResult = null;
+      if (next.stage === 'under_investigation') {
+        uiResult = await startUnderInvestigation(interaction.guild, member, interaction.user, reason);
+      }
+
+      await postInfractionEmbed(interaction.guild, {
+        targetUser: user,
+        issuerUser: interaction.user,
+        label: next.label,
+        reason,
+        uiChannel: uiResult?.uiChannel || null,
       });
-      return interaction.reply(`Staff warning recorded for **${user.tag}**.`);
+
+      await user
+        .send(
+          `You received a staff infraction in **${interaction.guild.name}**: **${next.label}**\nReason: ${reason}`
+        )
+        .catch(() => {});
+
+      if (uiResult) {
+        return interaction.editReply(
+          `Issued **${next.label}** to **${user.tag}**. Temporarily suspended ${uiResult.removedCount} role(s) and opened <#${uiResult.uiChannel.id}>.`
+        );
+      }
+
+      return interaction.editReply(`Issued **${next.label}** to **${user.tag}**. Reason: ${reason}`);
+    },
+  },
+  {
+    category: 'Staff',
+    defaultAccess: 'staff',
+    data: new SlashCommandBuilder()
+      .setName('infractions')
+      .setDescription('View active staff infractions for a member')
+      .addUserOption((o) => o.setName('member').setDescription('Staff member to check').setRequired(true)),
+    async execute(interaction) {
+      if (!isDatabaseConnected()) return interaction.reply({ content: 'Database unavailable.', ephemeral: true });
+      const user = interaction.options.getUser('member', true);
+      const counts = await getActiveInfractionCounts(user.id);
+      const infCfg = getConfig().settings?.infractions || {};
+      const res = await query(
+        `SELECT id, stage, stage_number, issuer_tag, reason, active, created_at
+         FROM staff_infractions WHERE user_id = $1 ORDER BY id DESC LIMIT 15`,
+        [user.id]
+      );
+
+      const lines = res.rows.map(
+        (r) =>
+          `**#${r.id}** [${r.stage.toUpperCase()} ${r.stage_number}]${r.active ? '' : ' (cleared)'} (<t:${Math.floor(new Date(r.created_at).getTime() / 1000)}:d>) by ${r.issuer_tag}: ${r.reason}`
+      );
+
+      const embed = new EmbedBuilder()
+        .setTitle(`Staff Infractions: ${user.tag}`)
+        .setDescription(
+          `**Active Warnings:** ${counts.warnings}/${infCfg.maxWarnings || 3} | **Active Strikes:** ${counts.strikes}/${infCfg.maxStrikes || 3}\n\n${lines.join('\n') || 'No infractions on record.'}`
+        )
+        .setColor(getBrandColorInt());
+      return interaction.reply({ embeds: [embed] });
+    },
+  },
+  {
+    category: 'Staff',
+    defaultAccess: 'admin',
+    data: new SlashCommandBuilder()
+      .setName('infract-clear')
+      .setDescription('Void a specific staff infraction or clear all active infractions for a member')
+      .addUserOption((o) => o.setName('member').setDescription('Staff member').setRequired(true))
+      .addIntegerOption((o) => o.setName('id').setDescription('Optional specific infraction ID (omit to clear all)').setRequired(false)),
+    async execute(interaction) {
+      if (!isDatabaseConnected()) return interaction.reply({ content: 'Database unavailable.', ephemeral: true });
+      const user = interaction.options.getUser('member', true);
+      const id = interaction.options.getInteger('id');
+
+      if (id) {
+        await query('UPDATE staff_infractions SET active = FALSE WHERE id = $1 AND user_id = $2', [id, user.id]);
+        return interaction.reply({ content: `Cleared infraction #${id} for **${user.tag}**.`, ephemeral: true });
+      }
+      await query('UPDATE staff_infractions SET active = FALSE WHERE user_id = $1', [user.id]);
+      return interaction.reply({ content: `Cleared all active infractions for **${user.tag}**.`, ephemeral: true });
     },
   },
   {

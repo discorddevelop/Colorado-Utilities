@@ -121,6 +121,18 @@ export function createDefaultConfig() {
         approvalsChannelId: '',
         showcaseChannelId: '',
       },
+      infractions: {
+        enabled: true,
+        channelId: '',
+        uiCategoryId: '',
+        investigatorRoleId: '',
+        removeAboveRoleId: '',
+        uiRoleId: '',
+        maxWarnings: 3,
+        maxStrikes: 3,
+        uiTitle: 'Under Investigation',
+        uiMessage: 'You have been placed under investigation. Your staff roles have been temporarily removed while leadership reviews this case. Please wait here for an investigator.',
+      },
     },
   };
 }
@@ -467,6 +479,21 @@ export async function updateSettings(patch, actorLabel = 'admin') {
       approverMinRoleId: sanitizeId(patch.media.approverMinRoleId),
       approvalsChannelId: sanitizeId(patch.media.approvalsChannelId),
       showcaseChannelId: sanitizeId(patch.media.showcaseChannelId),
+    };
+  }
+
+  if (patch.infractions && typeof patch.infractions === 'object') {
+    sanitized.infractions = {
+      enabled: Boolean(patch.infractions.enabled),
+      channelId: sanitizeId(patch.infractions.channelId),
+      uiCategoryId: sanitizeId(patch.infractions.uiCategoryId),
+      investigatorRoleId: sanitizeId(patch.infractions.investigatorRoleId),
+      removeAboveRoleId: sanitizeId(patch.infractions.removeAboveRoleId),
+      uiRoleId: sanitizeId(patch.infractions.uiRoleId),
+      maxWarnings: Math.min(Math.max(Number(patch.infractions.maxWarnings) || 3, 1), 10),
+      maxStrikes: Math.min(Math.max(Number(patch.infractions.maxStrikes) || 3, 1), 10),
+      uiTitle: String(patch.infractions.uiTitle || 'Under Investigation').trim().slice(0, 120),
+      uiMessage: String(patch.infractions.uiMessage || '').trim().slice(0, 1500),
     };
   }
 
