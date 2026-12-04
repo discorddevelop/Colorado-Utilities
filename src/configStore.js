@@ -142,6 +142,24 @@ export function createDefaultConfig() {
       backups: {
         autoDaily: true,
       },
+      panels: {
+        verification: {
+          title: 'Verification',
+          description: 'Click the button below to review the rules and verify your account.',
+          buttonLabel: 'Verify Account',
+          color: '',
+          imageUrl: '',
+          footerText: '',
+        },
+        tickets: {
+          title: 'Support Tickets',
+          description: 'Select a category below to open a private support ticket with staff.',
+          buttonLabel: 'Choose a ticket category',
+          color: '',
+          imageUrl: '',
+          footerText: '',
+        },
+      },
       dotCommands: {
         enabled: true,
         topicTemplate: '{rank} has initiated a topic change. Please move on to a new conversation.',
@@ -517,6 +535,23 @@ export async function updateSettings(patch, actorLabel = 'admin') {
     sanitized.backups = {
       autoDaily: Boolean(patch.backups.autoDaily),
     };
+  }
+
+  if (patch.panels && typeof patch.panels === 'object') {
+    sanitized.panels = {};
+    for (const [key, rawPanel] of Object.entries(patch.panels)) {
+      if (!/^[a-z0-9_-]{1,32}$/i.test(key) || !rawPanel || typeof rawPanel !== 'object') continue;
+      const colorRaw = String(rawPanel.color || '').trim();
+      const imgRaw = String(rawPanel.imageUrl || '').trim();
+      sanitized.panels[key] = {
+        title: String(rawPanel.title || '').trim().slice(0, 256),
+        description: String(rawPanel.description || '').trim().slice(0, 4000),
+        buttonLabel: String(rawPanel.buttonLabel || '').trim().slice(0, 80),
+        color: /^#[0-9a-fA-F]{6}$/.test(colorRaw) ? colorRaw : '',
+        imageUrl: /^https?:\/\/.+/i.test(imgRaw) ? imgRaw.slice(0, 500) : '',
+        footerText: String(rawPanel.footerText || '').trim().slice(0, 256),
+      };
+    }
   }
 
   if (patch.dotCommands && typeof patch.dotCommands === 'object') {

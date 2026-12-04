@@ -41,23 +41,28 @@ export const commands = [
 
       if (panel === 'tickets') {
         const categories = config.settings?.tickets?.categories || ['General Support'];
+        const p = config.settings?.panels?.tickets || {};
+        const color = p.color && /^#[0-9a-fA-F]{6}$/.test(p.color) ? parseInt(p.color.slice(1), 16) : getBrandColorInt();
         const embed = new EmbedBuilder()
-          .setTitle(`${config.settings?.serverName || 'Support'} Tickets`)
-          .setDescription('Select a category below to open a private support ticket with staff.')
-          .setColor(getBrandColorInt());
+          .setTitle(p.title || 'Support Tickets')
+          .setDescription(p.description || 'Select a category below to open a private support ticket with staff.')
+          .setColor(color);
+        if (p.imageUrl) embed.setImage(p.imageUrl);
+        if (p.footerText) embed.setFooter({ text: p.footerText });
 
+        const label = p.buttonLabel || (categories.length > 1 ? 'Choose a ticket category' : 'Open Ticket');
         const row =
           categories.length > 1
             ? new ActionRowBuilder().addComponents(
                 new StringSelectMenuBuilder()
                   .setCustomId('ticket_category_select')
-                  .setPlaceholder('Choose a ticket category')
+                  .setPlaceholder(label.slice(0, 80))
                   .addOptions(categories.slice(0, 25).map((c) => ({ label: c, value: c })))
               )
             : new ActionRowBuilder().addComponents(
                 new ButtonBuilder()
                   .setCustomId('ticket_open_panel')
-                  .setLabel('Open Ticket')
+                  .setLabel(label.slice(0, 80))
                   .setStyle(ButtonStyle.Primary)
               );
 
@@ -66,12 +71,20 @@ export const commands = [
       }
 
       if (panel === 'verification') {
+        const p = config.settings?.panels?.verification || {};
+        const color = p.color && /^#[0-9a-fA-F]{6}$/.test(p.color) ? parseInt(p.color.slice(1), 16) : getBrandColorInt();
         const embed = new EmbedBuilder()
-          .setTitle('Verification')
-          .setDescription('Click the button below to review the rules and verify your account.')
-          .setColor(getBrandColorInt());
+          .setTitle(p.title || 'Verification')
+          .setDescription(p.description || 'Click the button below to review the rules and verify your account.')
+          .setColor(color);
+        if (p.imageUrl) embed.setImage(p.imageUrl);
+        if (p.footerText) embed.setFooter({ text: p.footerText });
+
         const row = new ActionRowBuilder().addComponents(
-          new ButtonBuilder().setCustomId('verify_start').setLabel('Verify Account').setStyle(ButtonStyle.Success)
+          new ButtonBuilder()
+            .setCustomId('verify_start')
+            .setLabel((p.buttonLabel || 'Verify Account').slice(0, 80))
+            .setStyle(ButtonStyle.Success)
         );
         await targetChannel.send({ embeds: [embed], components: [row] });
         return interaction.reply({ content: `Verification panel posted in <#${targetChannel.id}>.`, ephemeral: true });

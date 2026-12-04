@@ -428,6 +428,7 @@ export function createDashboardApp(client) {
       }
       if (perms.dotcommands?.edit && raw.dotCommands !== undefined) filtered.dotCommands = raw.dotCommands;
       if (perms.infractions?.edit && raw.infractions !== undefined) filtered.infractions = raw.infractions;
+      if (perms.embeds?.edit && raw.panels !== undefined) filtered.panels = raw.panels;
       if (perms.automod?.edit && raw.automod !== undefined) filtered.automod = raw.automod;
       if (perms.tickets?.edit) {
         if (raw.tickets !== undefined) filtered.tickets = raw.tickets;
