@@ -531,6 +531,8 @@ function hydrateSettingsForm() {
   attachSearchSelectToNative(el('inf-investigator-role'), buildRoleOptions('Not set', ' & Above'), inf.investigatorRoleId || '');
   attachSearchSelectToNative(el('inf-remove-above-role'), buildRoleOptions('Staff Roles (default)', ' & Above'), inf.removeAboveRoleId || '');
   attachSearchSelectToNative(el('inf-ui-role'), roleOptions, inf.uiRoleId || '');
+  attachSearchSelectToNative(el('inf-suspension-role'), roleOptions, inf.suspensionRoleId || '');
+  attachSearchSelectToNative(el('inf-termination-role'), roleOptions, inf.terminationRoleId || '');
   attachSearchSelectToNative(el('inf-blacklist-role'), roleOptions, inf.blacklistRoleId || '');
   el('inf-max-warns').value = inf.maxWarnings ?? 3;
   el('inf-max-strikes').value = inf.maxStrikes ?? 3;
@@ -711,6 +713,8 @@ async function saveSettings() {
         investigatorRoleId: el('inf-investigator-role').value,
         removeAboveRoleId: el('inf-remove-above-role').value,
         uiRoleId: el('inf-ui-role').value,
+        suspensionRoleId: el('inf-suspension-role').value,
+        terminationRoleId: el('inf-termination-role').value,
         blacklistRoleId: el('inf-blacklist-role').value,
         maxWarnings: Number(el('inf-max-warns').value) || 3,
         maxStrikes: Number(el('inf-max-strikes').value) || 3,
