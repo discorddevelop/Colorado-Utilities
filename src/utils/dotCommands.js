@@ -165,8 +165,17 @@ export async function handleDotCommand(message) {
       await message.channel.setRateLimitPerUser(sec);
       await message.channel.send(sec === 0 ? 'Slowmode disabled.' : `Slowmode set to ${sec} second(s).`);
     } else if (cmdName === 'say') {
-      if (args) {
-        await message.channel.send({ content: args, allowedMentions: { parse: [] } });
+      const files = Array.from(message.attachments.values()).map((a) => a.url);
+      if (args || files.length) {
+        const payload = {
+          content: args || undefined,
+          files: files.length ? files : undefined,
+          allowedMentions: { parse: ['users'] },
+        };
+        if (message.reference?.messageId) {
+          payload.reply = { messageReference: message.reference.messageId, failIfNotExists: false };
+        }
+        await message.channel.send(payload);
       }
     } else if (cmdName === 'dotcommands') {
       const customNames = customList.map((c) => `${prefix}${c.name}`).join(', ');
