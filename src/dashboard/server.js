@@ -15,7 +15,12 @@ import {
   signSession,
   verifySession,
 } from './auth.js';
-import { evaluateAdminAccess, evaluatePanelSectionPermissions, getGuildSnapshot } from './discordData.js';
+import { evaluateAdminAccess, evaluatePanelSectionPermissions, getGuildSnapshot, getTargetGuild } from './discordData.js';
+import {
+  buildDiscordEmbed,
+  extractEmbedDataFromDiscord,
+  sanitizeEmbedData,
+} from '../utils/embedBuilder.js';
 import {
   getConfig,
   getDevUserId,
@@ -91,7 +96,7 @@ export function createDashboardApp(client) {
       if (!allowed.length) return callback(null, false);
       return callback(null, allowed.includes(origin.replace(/\/+$/, '')));
     },
-    methods: ['GET', 'POST', 'PATCH', 'OPTIONS'],
+    methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization'],
   });
 
@@ -464,6 +469,173 @@ export function createDashboardApp(client) {
       const blocked = getDevOnlyCommandNames(client);
       const updated = await updateCommandPermissions(req.body?.permissions || req.body || {}, blocked);
       res.json({ ok: true, permissions: updated });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // --- Embed Studio API ---
+
+  async function publishSavedEmbed(row, forceRepost = false) {
+    const guild = getTargetGuild(client);
+    if (!guild) throw new Error('Bot is not connected to the server.');
+    const ch = guild.channels.cache.get(row.channel_id) || (await guild.channels.fetch(row.channel_id).catch(() => null));
+    if (!ch || !ch.isTextBased()) throw new Error('Target channel not found.');
+
+    const payload = {
+      content: row.content || undefined,
+      embeds: [buildDiscordEmbed(row.embed_data)],
+    };
+
+    if (row.message_id && !forceRepost) {
+      const existing = await ch.messages.fetch(row.message_id).catch(() => null);
+      if (existing && existing.author?.id === client.user?.id) {
+        await existing.edit(payload);
+        return existing.id;
+      }
+    }
+
+    if (row.message_id && forceRepost) {
+      const oldMsg = await ch.messages.fetch(row.message_id).catch(() => null);
+      if (oldMsg && oldMsg.author?.id === client.user?.id) {
+        await oldMsg.delete().catch(() => {});
+      }
+    }
+
+    const sent = await ch.send(payload);
+    await query('UPDATE saved_embeds SET message_id = $1, updated_at = NOW() WHERE id = $2', [sent.id, row.id]);
+    return sent.id;
+  }
+
+  app.get('/api/admin/embeds', requireAdmin, async (req, res) => {
+    const perms = await evaluatePanelSectionPermissions(client, req.adminUser.id);
+    if (!perms.embeds?.view) return res.status(403).json({ error: 'No view permission for Embed Studio.' });
+    if (!isDatabaseConnected()) return res.json({ embeds: [] });
+    const rows = await query('SELECT * FROM saved_embeds ORDER BY id DESC');
+    res.json({ embeds: rows.rows });
+  });
+
+  app.post('/api/admin/embeds', requireAdmin, async (req, res) => {
+    const perms = await evaluatePanelSectionPermissions(client, req.adminUser.id);
+    if (!perms.embeds?.edit) return res.status(403).json({ error: 'No edit permission for Embed Studio.' });
+    if (!isDatabaseConnected()) return res.status(503).json({ error: 'Database unavailable.' });
+
+    try {
+      const id = req.body?.id ? Number(req.body.id) : null;
+      const name = String(req.body?.name || 'Untitled Embed').trim().slice(0, 80) || 'Untitled Embed';
+      const channelId = String(req.body?.channel_id || req.body?.channelId || '').trim();
+      if (!/^\d{17,22}$/.test(channelId)) {
+        return res.status(400).json({ error: 'Select a valid Discord channel.' });
+      }
+      const content = String(req.body?.content || '').slice(0, 1800);
+      const embedData = sanitizeEmbedData(req.body?.embed_data || req.body?.embedData || {});
+      const actor = req.adminUser.username;
+
+      let row;
+      if (id) {
+        const updated = await query(
+          `UPDATE saved_embeds
+           SET name = $1, channel_id = $2, content = $3, embed_data = $4::jsonb, updated_by = $5, updated_at = NOW()
+           WHERE id = $6 RETURNING *`,
+          [name, channelId, content, JSON.stringify(embedData), actor, id]
+        );
+        row = updated.rows[0];
+      } else {
+        const inserted = await query(
+          `INSERT INTO saved_embeds (name, channel_id, content, embed_data, updated_by)
+           VALUES ($1, $2, $3, $4::jsonb, $5) RETURNING *`,
+          [name, channelId, content, JSON.stringify(embedData), actor]
+        );
+        row = inserted.rows[0];
+      }
+
+      if (req.body?.postNow && row) {
+        const msgId = await publishSavedEmbed(row, Boolean(req.body?.repost));
+        row.message_id = msgId;
+      }
+
+      res.json({ ok: true, embed: row });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.post('/api/admin/embeds/repost-all', requireAdmin, async (req, res) => {
+    const perms = await evaluatePanelSectionPermissions(client, req.adminUser.id);
+    if (!perms.embeds?.edit) return res.status(403).json({ error: 'No edit permission for Embed Studio.' });
+    if (!isDatabaseConnected()) return res.status(503).json({ error: 'Database unavailable.' });
+
+    try {
+      const rows = await query('SELECT * FROM saved_embeds ORDER BY id ASC');
+      let posted = 0;
+      const failed = [];
+      for (const row of rows.rows) {
+        try {
+          await publishSavedEmbed(row, true);
+          posted++;
+        } catch (err) {
+          failed.push({ id: row.id, name: row.name, error: err.message });
+        }
+      }
+      res.json({ ok: true, posted, total: rows.rows.length, failed });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.post('/api/admin/embeds/:id/post', requireAdmin, async (req, res) => {
+    const perms = await evaluatePanelSectionPermissions(client, req.adminUser.id);
+    if (!perms.embeds?.edit) return res.status(403).json({ error: 'No edit permission for Embed Studio.' });
+    if (!isDatabaseConnected()) return res.status(503).json({ error: 'Database unavailable.' });
+
+    try {
+      const rows = await query('SELECT * FROM saved_embeds WHERE id = $1', [Number(req.params.id)]);
+      const row = rows.rows[0];
+      if (!row) return res.status(404).json({ error: 'Saved embed not found.' });
+      const messageId = await publishSavedEmbed(row, Boolean(req.body?.repost));
+      res.json({ ok: true, messageId });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.delete('/api/admin/embeds/:id', requireAdmin, async (req, res) => {
+    const perms = await evaluatePanelSectionPermissions(client, req.adminUser.id);
+    if (!perms.embeds?.edit) return res.status(403).json({ error: 'No edit permission for Embed Studio.' });
+    if (!isDatabaseConnected()) return res.status(503).json({ error: 'Database unavailable.' });
+
+    await query('DELETE FROM saved_embeds WHERE id = $1', [Number(req.params.id)]);
+    res.json({ ok: true });
+  });
+
+  app.get('/api/admin/embeds/channel/:channelId', requireAdmin, async (req, res) => {
+    const perms = await evaluatePanelSectionPermissions(client, req.adminUser.id);
+    if (!perms.embeds?.view) return res.status(403).json({ error: 'No view permission for Embed Studio.' });
+
+    try {
+      const guild = getTargetGuild(client);
+      if (!guild) return res.status(503).json({ error: 'Bot is not connected.' });
+      const ch =
+        guild.channels.cache.get(req.params.channelId) ||
+        (await guild.channels.fetch(req.params.channelId).catch(() => null));
+      if (!ch || !ch.isTextBased()) return res.status(404).json({ error: 'Channel not found.' });
+
+      const messages = await ch.messages.fetch({ limit: 50 });
+      const found = [];
+      for (const msg of messages.values()) {
+        if (!msg.embeds?.length) continue;
+        msg.embeds.forEach((em, idx) => {
+          found.push({
+            sourceMessageId: msg.id,
+            embedIndex: idx,
+            authorTag: msg.author?.tag || 'Webhook / Bot',
+            content: msg.content || '',
+            createdAt: msg.createdAt.toISOString(),
+            embedData: extractEmbedDataFromDiscord(em),
+          });
+        });
+      }
+      res.json({ found });
     } catch (err) {
       res.status(500).json({ error: err.message });
     }

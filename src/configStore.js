@@ -15,6 +15,7 @@ export const PANEL_SECTIONS = [
   { id: 'commands', label: 'Command Permissions' },
   { id: 'dotcommands', label: 'Dot Commands' },
   { id: 'infractions', label: 'Infractions & UI' },
+  { id: 'embeds', label: 'Embed Studio' },
   { id: 'general', label: 'General, Roles & Channels' },
   { id: 'automod', label: 'Automod' },
   { id: 'tickets', label: 'Tickets & Role Requests' },

@@ -222,6 +222,17 @@ CREATE TABLE IF NOT EXISTS investigations (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   resolved_at TIMESTAMPTZ
 );
+
+CREATE TABLE IF NOT EXISTS saved_embeds (
+  id BIGSERIAL PRIMARY KEY,
+  name TEXT NOT NULL,
+  channel_id TEXT NOT NULL,
+  message_id TEXT,
+  content TEXT NOT NULL DEFAULT '',
+  embed_data JSONB NOT NULL,
+  updated_by TEXT,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
 `;
 
 export async function initDatabase() {
