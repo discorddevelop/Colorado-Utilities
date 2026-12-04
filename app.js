@@ -1058,6 +1058,8 @@ function loadEmbedIntoEditor(savedRow = null) {
   if (!savedRow) {
     state.editingEmbedId = null;
     el('embed-editor-heading').textContent = 'Visual Embed Builder (New)';
+    el('embed-save-draft-btn').hidden = false;
+    el('embed-post-btn').textContent = 'Save & Post';
     el('embed-repost-one-btn').hidden = true;
     el('em-name').value = '';
     attachSearchSelectToNative(el('em-channel'), chOptions, '');
@@ -1078,9 +1080,12 @@ function loadEmbedIntoEditor(savedRow = null) {
     state.embedFields = [];
   } else {
     state.editingEmbedId = savedRow.id || null;
+    const isPosted = Boolean(savedRow.id && savedRow.message_id);
     el('embed-editor-heading').textContent = savedRow.id
       ? `Editing Saved Embed #${savedRow.id}: ${savedRow.name}`
       : 'Imported Embed (Unsaved)';
+    el('embed-save-draft-btn').hidden = isPosted;
+    el('embed-post-btn').textContent = isPosted ? 'Save & Edit Embed' : 'Save & Post';
     el('embed-repost-one-btn').hidden = !savedRow.id;
     el('em-name').value = savedRow.name || '';
     attachSearchSelectToNative(el('em-channel'), chOptions, savedRow.channel_id || '');
