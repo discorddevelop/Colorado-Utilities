@@ -309,22 +309,27 @@
 
           <section class="section-block">
             <h2>Core Server Roles</h2>
+            <p class="subtitle">Base roles used across verification, staff activity tracking, and default command permissions.</p>
             <div class="form-grid">
               <div class="field-group">
                 <label for="role-staff">Staff Role</label>
                 <select id="role-staff" class="input-control" data-role-key="staff"></select>
+                <p class="subtitle">Tracks messages/commands/voice activity and serves as the default Staff permission tier.</p>
               </div>
               <div class="field-group">
                 <label for="role-moderator">Moderator Role</label>
                 <select id="role-moderator" class="input-control" data-role-key="moderator"></select>
+                <p class="subtitle">Default minimum role (and above) for moderation commands unless overridden in Command Permissions.</p>
               </div>
               <div class="field-group">
                 <label for="role-verified">Verified Role</label>
                 <select id="role-verified" class="input-control" data-role-key="verified"></select>
+                <p class="subtitle">Assigned automatically when a member finishes verification.</p>
               </div>
               <div class="field-group">
-                <label for="role-unverified">Unverified Role (assigned on join)</label>
+                <label for="role-unverified">Unverified Role</label>
                 <select id="role-unverified" class="input-control" data-role-key="unverified"></select>
+                <p class="subtitle">Assigned automatically when a member joins and removed once they verify.</p>
               </div>
             </div>
           </section>
@@ -419,15 +424,18 @@
 
           <section class="section-block">
             <h2>Role Requests</h2>
+            <p class="subtitle">Controls the /request command and which roles members are allowed to ask for.</p>
             <label class="checkbox-row"><input type="checkbox" id="rr-enabled"><span>Enable /request Command</span></label>
             <div class="form-grid">
               <div class="field-group">
                 <label for="rr-cooldown">Cooldown Between Requests (seconds)</label>
                 <input type="number" id="rr-cooldown" class="input-control" min="10" max="86400">
+                <p class="subtitle">Minimum wait time before the same member can submit another role request.</p>
               </div>
               <div class="field-group">
-                <label for="rr-role-search">Filter Requestable Roles</label>
-                <input type="search" id="rr-role-search" class="input-control" placeholder="Search server roles...">
+                <label for="rr-role-search">Requestable Roles Checklist</label>
+                <input type="search" id="rr-role-search" class="input-control" placeholder="Filter roles to check/uncheck...">
+                <p class="subtitle">Only checked roles can be requested via /request (leave all unchecked to allow any normal role).</p>
               </div>
             </div>
             <div id="rr-roles-list" class="roles-checklist">
@@ -489,20 +497,23 @@
 
           <section class="section-block">
             <h2>Staff Roster &amp; Backups</h2>
+            <p class="subtitle">Controls staff roster display, inactivity alerts, and automated PostgreSQL snapshots.</p>
             <div class="form-grid">
               <div class="field-group">
                 <label for="st-inactivity-days">Staff Inactivity Alert Threshold (days)</label>
                 <input type="number" id="st-inactivity-days" class="input-control" min="1" max="90">
+                <p class="subtitle">Posts an inactivity notice in Staff Action Logs if a staff member has no tracked messages, commands, or voice time for this many days.</p>
               </div>
               <div class="field-group">
-                <label for="st-role-search">Filter Staff Hierarchy Roles</label>
-                <input type="search" id="st-role-search" class="input-control" placeholder="Search roles...">
+                <label for="st-role-search">Staff Hierarchy Roles</label>
+                <input type="search" id="st-role-search" class="input-control" placeholder="Filter roles to include in staff hierarchy...">
+                <p class="subtitle">Checked roles are grouped on /staff-list, used as your {rank} title in .topic, and stripped when running /staff-remove.</p>
               </div>
             </div>
             <div id="st-roles-list" class="roles-checklist">
               <p class="empty-state">Loading server roles...</p>
             </div>
-            <label class="checkbox-row" style="margin-top:14px"><input type="checkbox" id="bk-auto-daily"><span>Automatic Daily PostgreSQL Database Backups</span></label>
+            <label class="checkbox-row" style="margin-top:14px"><input type="checkbox" id="bk-auto-daily"><span>Automatic Daily PostgreSQL Database Backups (keeps latest 14 snapshots)</span></label>
           </section>
         </div>
       </section>
