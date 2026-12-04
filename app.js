@@ -448,7 +448,7 @@ function hydrateSettingsForm() {
   el('setting-server-name').value = s.serverName || 'Texas State Roleplay';
   el('setting-prefix').value = s.prefix || '.';
   el('setting-invite-url').value = s.inviteUrl || '';
-  const color = s.brandColor || '#1d3557';
+  const color = s.brandColor || '#00a1d8';
   el('setting-brand-color').value = color;
   el('setting-brand-color-picker').value = color;
 
@@ -885,7 +885,7 @@ function readEmbedFormData() {
     embedData: {
       title: el('em-title').value,
       description: el('em-description').value,
-      color: el('em-color').value.trim() || '#1d3557',
+      color: el('em-color').value.trim() || '#00a1d8',
       authorName: el('em-author-name').value,
       authorIcon: el('em-author-icon').value,
       thumbnailUrl: el('em-thumb').value,
@@ -913,7 +913,7 @@ function renderEmbedPreview() {
   }
 
   const embedBox = el('dc-preview-embed');
-  const color = /^#[0-9a-fA-F]{6}$/.test(embedData.color) ? embedData.color : '#1d3557';
+  const color = /^#[0-9a-fA-F]{6}$/.test(embedData.color) ? embedData.color : '#00a1d8';
   embedBox.style.borderLeftColor = color;
 
   const authorHtml = embedData.authorName
@@ -1066,7 +1066,7 @@ function loadEmbedIntoEditor(savedRow = null) {
     el('em-content').value = '';
     el('em-title').value = '';
     el('em-description').value = '';
-    const defaultColor = state.settings?.brandColor || '#1d3557';
+    const defaultColor = state.settings?.brandColor || '#00a1d8';
     el('em-color').value = defaultColor;
     el('em-color-picker').value = defaultColor;
     el('em-author-name').value = '';
@@ -1093,7 +1093,7 @@ function loadEmbedIntoEditor(savedRow = null) {
     const d = savedRow.embed_data || {};
     el('em-title').value = d.title || '';
     el('em-description').value = d.description || '';
-    const c = /^#[0-9a-fA-F]{6}$/.test(d.color || '') ? d.color : '#1d3557';
+    const c = /^#[0-9a-fA-F]{6}$/.test(d.color || '') ? d.color : '#00a1d8';
     el('em-color').value = c;
     el('em-color-picker').value = c;
     el('em-author-name').value = d.authorName || '';
