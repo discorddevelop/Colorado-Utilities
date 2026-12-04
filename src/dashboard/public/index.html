@@ -34,6 +34,7 @@
 
     <nav class="tab-bar" aria-label="Console sections">
       <button type="button" class="tab-btn active" data-tab="overview">Resources &amp; Status</button>
+      <button type="button" class="tab-btn" data-tab="commands">Command Logs <span class="count-pill" id="tab-cmd-count">0</span></button>
       <button type="button" class="tab-btn" data-tab="logs">Live Logs <span class="count-pill" id="tab-log-count">0</span></button>
       <button type="button" class="tab-btn" data-tab="errors">Errors <span class="count-pill count-error" id="tab-error-count">0</span></button>
       <button type="button" class="tab-btn" data-tab="access">Admin Website Access</button>
@@ -95,6 +96,47 @@
               <dt>Status</dt><dd>Loading...</dd>
             </dl>
           </section>
+        </div>
+      </section>
+
+      <!-- TAB: Command Logs -->
+      <section id="panel-commands" class="panel" aria-label="Command Logs" hidden>
+        <div class="section-header">
+          <div>
+            <h2>Command Logs</h2>
+            <p class="muted">Persistent audit trail of every command executed on the bot.</p>
+          </div>
+          <div class="inline-controls">
+            <label class="sr-only" for="cmd-status-filter">Filter by status</label>
+            <select id="cmd-status-filter" class="input-control">
+              <option value="all">All statuses</option>
+              <option value="ok">Success</option>
+              <option value="error">Failed</option>
+            </select>
+            <label class="sr-only" for="cmd-search-input">Search command logs</label>
+            <input type="search" id="cmd-search-input" class="input-control" placeholder="Search command, user, channel...">
+            <button type="button" class="btn btn-secondary" id="refresh-cmds-btn">Refresh</button>
+            <button type="button" class="btn btn-danger" id="clear-cmds-btn">Clear Command Logs</button>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Time</th>
+                <th>Command</th>
+                <th>User</th>
+                <th>Channel</th>
+                <th>Arguments</th>
+                <th>Duration</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody id="cmd-logs-body">
+              <tr><td colspan="7" class="empty-state">Loading command logs...</td></tr>
+            </tbody>
+          </table>
         </div>
       </section>
 

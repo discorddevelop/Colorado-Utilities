@@ -1,5 +1,6 @@
 import os from 'node:os';
 import { getErrorCount, getLogCount } from './logger.js';
+import { getCommandLogCount } from './commandLogger.js';
 import { getGuildId, getStorageInfo } from '../configStore.js';
 
 let lastCpuUsage = process.cpuUsage();
@@ -22,10 +23,11 @@ function sampleCpuPercent() {
   return cachedCpuPercent;
 }
 
-export function getSystemMetrics(client) {
+export async function getSystemMetrics(client) {
   const mem = process.memoryUsage();
   const guildId = getGuildId();
   const guild = client?.isReady() ? client.guilds.cache.get(guildId) : null;
+  const commandLogCount = await getCommandLogCount();
 
   return {
     timestamp: new Date().toISOString(),
@@ -67,6 +69,7 @@ export function getSystemMetrics(client) {
     telemetry: {
       logCount: getLogCount(),
       errorCount: getErrorCount(),
+      commandLogCount,
     },
     storage: getStorageInfo(),
   };

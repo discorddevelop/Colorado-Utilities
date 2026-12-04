@@ -59,11 +59,12 @@ function switchTab(tabName) {
   document.querySelectorAll('.tab-btn').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.tab === tabName);
   });
-  ['overview', 'logs', 'errors', 'access'].forEach((name) => {
+  ['overview', 'commands', 'logs', 'errors', 'access'].forEach((name) => {
     el(`panel-${name}`).hidden = name !== tabName;
   });
 
   if (tabName === 'overview') loadMetrics();
+  if (tabName === 'commands') loadCommandLogs();
   if (tabName === 'logs') loadLogs();
   if (tabName === 'errors') loadErrors();
   if (tabName === 'access') loadAccess();
@@ -86,6 +87,7 @@ async function loadMetrics() {
     el('metric-ping').textContent = data.discord.wsPingMs !== null ? `${data.discord.wsPingMs} ms` : 'Offline';
     el('metric-bot-tag').textContent = data.discord.userTag || 'Not connected';
 
+    el('tab-cmd-count').textContent = String(data.telemetry.commandLogCount ?? 0);
     el('tab-log-count').textContent = String(data.telemetry.logCount);
     el('tab-error-count').textContent = String(data.telemetry.errorCount);
 
@@ -117,6 +119,49 @@ async function loadMetrics() {
     `;
   } catch (err) {
     el('metrics-updated').textContent = `Failed to load telemetry: ${err.message}`;
+  }
+}
+
+async function loadCommandLogs() {
+  const tbody = el('cmd-logs-body');
+  try {
+    const status = el('cmd-status-filter').value;
+    const search = el('cmd-search-input').value.trim();
+    const params = new URLSearchParams({ status, search, limit: '150' });
+    const data = await apiFetch(`/api/dev/command-logs?${params.toString()}`);
+
+    if (!data.commandLogs.length) {
+      tbody.innerHTML = '<tr><td colspan="7" class="empty-state">No commands recorded yet. Run a slash command in Discord to see it here.</td></tr>';
+      return;
+    }
+
+    tbody.innerHTML = data.commandLogs
+      .map((item) => {
+        const optsEntries = Object.entries(item.options || {}).filter(([k]) => k !== '_subcommand');
+        const optsText = optsEntries.length
+          ? optsEntries.map(([k, v]) => `${k}=${v}`).join(', ')
+          : '-';
+        const channelLabel = item.channelName ? `#${item.channelName}` : item.channelId || '-';
+        const statusHtml =
+          item.status === 'error'
+            ? `<span class="cmd-badge error" title="${escapeHtml(item.errorMessage || 'Failed')}">error</span>`
+            : `<span class="cmd-badge ok">ok</span>`;
+
+        return `
+          <tr>
+            <td class="mono-cell">${new Date(item.executedAt).toLocaleString()}</td>
+            <td class="mono-cell">${escapeHtml(item.commandName)}</td>
+            <td>${escapeHtml(item.userTag)} <span class="muted">(${escapeHtml(item.userId)})</span></td>
+            <td class="mono-cell">${escapeHtml(channelLabel)}</td>
+            <td class="mono-cell">${escapeHtml(optsText)}</td>
+            <td class="mono-cell">${item.durationMs} ms</td>
+            <td>${statusHtml}${item.errorMessage ? `<div class="muted">${escapeHtml(item.errorMessage)}</div>` : ''}</td>
+          </tr>
+        `;
+      })
+      .join('');
+  } catch (err) {
+    tbody.innerHTML = `<tr><td colspan="7" class="empty-state">Failed to load command logs: ${escapeHtml(err.message)}</td></tr>`;
   }
 }
 
@@ -275,6 +320,7 @@ function startPolling() {
   state.pollTimer = setInterval(() => {
     if (!state.autoRefresh) return;
     if (state.activeTab === 'overview') loadMetrics();
+    if (state.activeTab === 'commands') loadCommandLogs();
     if (state.activeTab === 'logs') loadLogs();
     if (state.activeTab === 'errors') loadErrors();
   }, 5000);
@@ -286,6 +332,15 @@ function bindEvents() {
   });
 
   el('refresh-metrics-btn').addEventListener('click', loadMetrics);
+  el('cmd-status-filter').addEventListener('change', loadCommandLogs);
+  el('cmd-search-input').addEventListener('input', loadCommandLogs);
+  el('refresh-cmds-btn').addEventListener('click', loadCommandLogs);
+  el('clear-cmds-btn').addEventListener('click', async () => {
+    await apiFetch('/api/dev/command-logs/clear', { method: 'POST' });
+    showToast('Command logs cleared.');
+    loadCommandLogs();
+    loadMetrics();
+  });
   el('log-level-filter').addEventListener('change', loadLogs);
   el('log-search-input').addEventListener('input', loadLogs);
   el('role-search-input').addEventListener('input', renderRoleChecklist);

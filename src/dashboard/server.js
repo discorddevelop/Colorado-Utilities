@@ -33,6 +33,7 @@ import {
   logWarn,
 } from '../utils/logger.js';
 import { getSystemMetrics } from '../utils/metrics.js';
+import { clearCommandLogs, getCommandLogs } from '../utils/commandLogger.js';
 import { loadCommands, registerGuildCommands } from '../handlers/commandHandler.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -223,8 +224,36 @@ export function createDashboardApp(client) {
     });
   });
 
-  app.get('/api/dev/metrics', requireDev, (_req, res) => {
-    res.json(getSystemMetrics(client));
+  app.get('/api/dev/metrics', requireDev, async (_req, res) => {
+    try {
+      res.json(await getSystemMetrics(client));
+    } catch (err) {
+      logError('devApi', err, { route: '/api/dev/metrics' });
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.get('/api/dev/command-logs', requireDev, async (req, res) => {
+    try {
+      const status = typeof req.query.status === 'string' ? req.query.status : 'all';
+      const search = typeof req.query.search === 'string' ? req.query.search : '';
+      const limit = Number(req.query.limit) || 150;
+      const commandLogs = await getCommandLogs({ status, search, limit });
+      res.json({ commandLogs });
+    } catch (err) {
+      logError('devApi', err, { route: '/api/dev/command-logs' });
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.post('/api/dev/command-logs/clear', requireDev, async (_req, res) => {
+    try {
+      await clearCommandLogs();
+      res.json({ ok: true });
+    } catch (err) {
+      logError('devApi', err, { route: '/api/dev/command-logs/clear' });
+      res.status(500).json({ error: err.message });
+    }
   });
 
   app.get('/api/dev/logs', requireDev, (req, res) => {
