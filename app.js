@@ -14,6 +14,8 @@ const state = {
   editingEmbedId: null,
   embedFields: [],
   ticketCategoryRoles: {},
+  panels: {},
+  activePanelKey: 'verification',
 };
 
 const el = (id) => document.getElementById(id);
@@ -548,6 +550,48 @@ function hydrateSettingsForm() {
     'You have been placed under investigation. Your staff roles have been temporarily removed while leadership reviews this case. Please wait here for an investigator.';
 
   el('bk-auto-daily').checked = Boolean(s.backups?.autoDaily ?? true);
+
+  state.panels = {
+    verification: {
+      title: 'Verification',
+      description: 'Click the button below to review the rules and verify your account.',
+      buttonLabel: 'Verify Account',
+      color: '',
+      imageUrl: '',
+      footerText: '',
+      ...(s.panels?.verification || {}),
+    },
+    tickets: {
+      title: 'Support Tickets',
+      description: 'Select a category below to open a private support ticket with staff.',
+      buttonLabel: 'Choose a ticket category',
+      color: '',
+      imageUrl: '',
+      footerText: '',
+      ...(s.panels?.tickets || {}),
+    },
+    ...(s.panels || {}),
+  };
+  renderPanelTemplateEditor();
+}
+
+function renderPanelTemplateEditor() {
+  const select = el('panel-tpl-select');
+  const keys = Object.keys(state.panels);
+  if (!keys.includes(state.activePanelKey)) state.activePanelKey = keys[0] || 'verification';
+
+  const labels = { verification: 'Verification Panel', tickets: 'Ticket Panel' };
+  select.innerHTML = keys
+    .map((k) => `<option value="${escapeHtml(k)}" ${k === state.activePanelKey ? 'selected' : ''}>${escapeHtml(labels[k] || k)}</option>`)
+    .join('');
+
+  const p = state.panels[state.activePanelKey] || {};
+  el('pt-title').value = p.title || '';
+  el('pt-btn-label').value = p.buttonLabel || '';
+  el('pt-color').value = p.color || '';
+  el('pt-image').value = p.imageUrl || '';
+  el('pt-footer').value = p.footerText || '';
+  el('pt-desc').value = p.description || '';
 }
 
 function renderTicketCategoryRoles() {
@@ -774,6 +818,7 @@ async function saveSettings() {
       backups: {
         autoDaily: el('bk-auto-daily').checked,
       },
+      panels: state.panels,
     };
 
     await apiFetch('/api/admin/config', {
@@ -1264,6 +1309,27 @@ function bindEvents() {
     renderRoleChecklist('st-roles-list', 'st-role-search', state.staffHierarchyIds)
   );
   el('tk-categories').addEventListener('input', renderTicketCategoryRoles);
+
+  el('panel-tpl-select').addEventListener('change', (e) => {
+    state.activePanelKey = e.target.value;
+    renderPanelTemplateEditor();
+  });
+
+  const syncActivePanel = () => {
+    const key = state.activePanelKey;
+    if (!state.panels[key]) state.panels[key] = {};
+    state.panels[key] = {
+      title: el('pt-title').value,
+      buttonLabel: el('pt-btn-label').value,
+      color: el('pt-color').value,
+      imageUrl: el('pt-image').value,
+      footerText: el('pt-footer').value,
+      description: el('pt-desc').value,
+    };
+  };
+  ['pt-title', 'pt-btn-label', 'pt-color', 'pt-image', 'pt-footer', 'pt-desc'].forEach((id) =>
+    el(id).addEventListener('input', syncActivePanel)
+  );
 
   el('add-dot-cmd-btn').addEventListener('click', () => {
     state.customDotCommands.push({ name: '', response: '', minRoleId: '' });

@@ -176,6 +176,30 @@
           </section>
 
           <section class="section-block">
+            <div class="section-top">
+              <div>
+                <h2>Post-Panel Embeds (/post-panel)</h2>
+                <p class="subtitle">Customize the embeds posted by /post-panel (Verification, Tickets, and any future panels). Click Save Settings at the top to apply.</p>
+              </div>
+              <div class="action-row">
+                <label class="sr-only" for="panel-tpl-select">Select panel to edit</label>
+                <select id="panel-tpl-select" class="input-control"></select>
+              </div>
+            </div>
+            <div class="form-grid">
+              <div class="field-group"><label for="pt-title">Embed Title</label><input type="text" id="pt-title" class="input-control" maxlength="256"></div>
+              <div class="field-group"><label for="pt-btn-label">Button / Dropdown Label</label><input type="text" id="pt-btn-label" class="input-control" maxlength="80"></div>
+              <div class="field-group"><label for="pt-color">Custom Hex Color (blank = server brand color)</label><input type="text" id="pt-color" class="input-control mono" maxlength="7" placeholder="#1d3557"></div>
+              <div class="field-group"><label for="pt-image">Banner Image URL (optional)</label><input type="url" id="pt-image" class="input-control" placeholder="https://..."></div>
+              <div class="field-group"><label for="pt-footer">Footer Text (optional)</label><input type="text" id="pt-footer" class="input-control" maxlength="256"></div>
+            </div>
+            <div class="field-group">
+              <label for="pt-desc">Embed Description</label>
+              <textarea id="pt-desc" class="input-control" rows="3"></textarea>
+            </div>
+          </section>
+
+          <section class="section-block">
             <h2>Copy Embeds From a Channel</h2>
             <p class="subtitle">Scan recent messages in any channel to copy existing embeds (including embeds from other bots) and repost them under your bot.</p>
             <div class="import-bar">
