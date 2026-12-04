@@ -67,7 +67,7 @@ export const commands = [
 
       if (panel === 'verification') {
         const embed = new EmbedBuilder()
-          .setTitle(`Verify for ${config.settings?.serverName || interaction.guild.name}`)
+          .setTitle('Verification')
           .setDescription('Click the button below to review the rules and verify your account.')
           .setColor(getBrandColorInt());
         const row = new ActionRowBuilder().addComponents(
