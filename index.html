@@ -36,6 +36,7 @@
       <button type="button" class="tab-btn active" data-tab="commands">Command Permissions</button>
       <button type="button" class="tab-btn" data-tab="dotcommands">Dot Commands</button>
       <button type="button" class="tab-btn" data-tab="infractions">Infractions</button>
+      <button type="button" class="tab-btn" data-tab="embeds">Embeds</button>
       <button type="button" class="tab-btn" data-tab="general">General &amp; Channels</button>
       <button type="button" class="tab-btn" data-tab="automod">Automod</button>
       <button type="button" class="tab-btn" data-tab="tickets">Tickets &amp; Role Requests</button>
@@ -147,6 +148,123 @@
             <div class="field-group">
               <label for="inf-ui-message">UI Ticket Embed Message</label>
               <textarea id="inf-ui-message" class="input-control" rows="4"></textarea>
+            </div>
+          </section>
+        </div>
+      </section>
+
+      <!-- TAB: Embed Studio -->
+      <section id="tab-embeds" class="tab-panel" aria-label="Embed Studio" hidden>
+        <div class="panel-stack">
+          <section class="section-block">
+            <div class="section-top">
+              <div>
+                <h2>Saved Embeds</h2>
+                <p class="subtitle">Create, visually preview, edit, copy from channels, or repost all saved embeds in one click.</p>
+              </div>
+              <div class="action-row">
+                <button type="button" class="btn btn-secondary btn-sm" id="embed-new-btn">New Embed</button>
+                <button type="button" class="btn btn-primary btn-sm" id="embed-repost-all-btn">Repost All Embeds</button>
+              </div>
+            </div>
+            <div id="saved-embeds-list" class="saved-embeds-list">
+              <p class="empty-state">No saved embeds yet. Build one below or copy one from a Discord channel.</p>
+            </div>
+          </section>
+
+          <section class="section-block">
+            <h2>Copy Embeds From a Channel</h2>
+            <p class="subtitle">Scan recent messages in any channel to copy existing embeds (including embeds from other bots) and repost them under your bot.</p>
+            <div class="import-bar">
+              <div class="field-group" style="margin:0;flex:1">
+                <label class="sr-only" for="embed-scan-channel">Channel to scan</label>
+                <select id="embed-scan-channel" class="input-control"></select>
+              </div>
+              <button type="button" class="btn btn-secondary" id="embed-scan-btn">Scan Channel</button>
+            </div>
+            <div id="channel-embeds-results" class="channel-embeds-results" hidden></div>
+          </section>
+
+          <section class="section-block">
+            <div class="section-top">
+              <div>
+                <h2 id="embed-editor-heading">Visual Embed Builder</h2>
+                <p class="subtitle">Changes preview live on the right as you type.</p>
+              </div>
+              <div class="action-row">
+                <button type="button" class="btn btn-secondary btn-sm" id="embed-save-draft-btn">Save Draft</button>
+                <button type="button" class="btn btn-primary btn-sm" id="embed-post-btn">Save &amp; Post / Update</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="embed-repost-one-btn" hidden>Repost Fresh</button>
+              </div>
+            </div>
+
+            <div class="embed-studio-grid">
+              <div class="embed-form-col">
+                <div class="form-grid">
+                  <div class="field-group">
+                    <label for="em-name">Saved Label</label>
+                    <input type="text" id="em-name" class="input-control" maxlength="80" placeholder="Server Rules">
+                  </div>
+                  <div class="field-group">
+                    <label for="em-channel">Target Channel</label>
+                    <select id="em-channel" class="input-control"></select>
+                  </div>
+                </div>
+
+                <div class="field-group">
+                  <label for="em-content">Message Content Above Embed (optional)</label>
+                  <input type="text" id="em-content" class="input-control" placeholder="Optional text or ping">
+                </div>
+
+                <div class="form-grid">
+                  <div class="field-group">
+                    <label for="em-title">Embed Title</label>
+                    <input type="text" id="em-title" class="input-control" maxlength="256" placeholder="Title">
+                  </div>
+                  <div class="field-group">
+                    <label for="em-color">Accent Color</label>
+                    <div class="color-row">
+                      <input type="color" id="em-color-picker" class="color-input" aria-label="Pick embed color">
+                      <input type="text" id="em-color" class="input-control mono" maxlength="7" value="#1d3557">
+                    </div>
+                  </div>
+                </div>
+
+                <div class="field-group">
+                  <label for="em-description">Description (supports **bold**, *italic*, `code`, -# subtext)</label>
+                  <textarea id="em-description" class="input-control" rows="5" placeholder="Write your embed description..."></textarea>
+                </div>
+
+                <div class="form-grid">
+                  <div class="field-group"><label for="em-author-name">Author Name</label><input type="text" id="em-author-name" class="input-control"></div>
+                  <div class="field-group"><label for="em-author-icon">Author Icon URL</label><input type="url" id="em-author-icon" class="input-control" placeholder="https://..."></div>
+                  <div class="field-group"><label for="em-thumb">Thumbnail URL</label><input type="url" id="em-thumb" class="input-control" placeholder="https://..."></div>
+                  <div class="field-group"><label for="em-image">Main Image URL</label><input type="url" id="em-image" class="input-control" placeholder="https://..."></div>
+                  <div class="field-group"><label for="em-footer-text">Footer Text</label><input type="text" id="em-footer-text" class="input-control"></div>
+                  <div class="field-group"><label for="em-footer-icon">Footer Icon URL</label><input type="url" id="em-footer-icon" class="input-control" placeholder="https://..."></div>
+                </div>
+
+                <label class="checkbox-row" style="margin:6px 0 14px"><input type="checkbox" id="em-timestamp"><span>Include Timestamp in Footer</span></label>
+
+                <div class="section-top" style="margin-bottom:10px">
+                  <h3 style="margin:0;font-size:14px">Fields</h3>
+                  <button type="button" class="btn btn-secondary btn-sm" id="em-add-field-btn">Add Field</button>
+                </div>
+                <div id="em-fields-list" class="em-fields-list"></div>
+              </div>
+
+              <div class="embed-preview-col">
+                <div class="discord-preview-shell">
+                  <div class="dc-msg-header">
+                    <span class="dc-bot-avatar">TX</span>
+                    <strong class="dc-bot-name">Texas Utilities</strong>
+                    <span class="dc-app-tag">APP</span>
+                    <span class="dc-time">Today</span>
+                  </div>
+                  <div id="dc-preview-content" class="dc-content" hidden></div>
+                  <div id="dc-preview-embed" class="dc-embed"></div>
+                </div>
+              </div>
             </div>
           </section>
         </div>

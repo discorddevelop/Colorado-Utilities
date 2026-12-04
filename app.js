@@ -10,6 +10,9 @@ const state = {
   requestableRoleIds: new Set(),
   staffHierarchyIds: new Set(),
   customDotCommands: [],
+  savedEmbeds: [],
+  editingEmbedId: null,
+  embedFields: [],
 };
 
 const el = (id) => document.getElementById(id);
@@ -570,6 +573,8 @@ async function loadAllData() {
 
     renderCommandPermissions();
     hydrateSettingsForm();
+    initEmbedStudioPickers();
+    await loadSavedEmbeds();
     applySectionPermissions();
   } catch (err) {
     showBanner(`Failed to load portal data: ${err.message}`, 'error');
@@ -578,7 +583,7 @@ async function loadAllData() {
 
 function applySectionPermissions() {
   const perms = state.sectionPermissions || {};
-  const allTabs = ['commands', 'dotcommands', 'infractions', 'general', 'automod', 'tickets', 'community'];
+  const allTabs = ['commands', 'dotcommands', 'infractions', 'embeds', 'general', 'automod', 'tickets', 'community'];
   let firstVisible = null;
   let canEditAnySetting = false;
 
@@ -747,9 +752,394 @@ function switchTab(name) {
   document.querySelectorAll('.tab-btn').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.tab === name);
   });
-  ['commands', 'dotcommands', 'infractions', 'general', 'automod', 'tickets', 'community'].forEach((id) => {
+  ['commands', 'dotcommands', 'infractions', 'embeds', 'general', 'automod', 'tickets', 'community'].forEach((id) => {
     el(`tab-${id}`).hidden = id !== name;
   });
+}
+
+// --- Visual Embed Studio ---
+
+function formatDiscordMarkdown(raw) {
+  const escaped = escapeHtml(raw || '');
+  return escaped
+    .split('\n')
+    .map((line) => {
+      if (line.startsWith('-# ')) {
+        return `<span class="dc-subtext">${line.slice(3)}</span>`;
+      }
+      return line
+        .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+        .replace(/\*(.+?)\*/g, '<em>$1</em>')
+        .replace(/`([^`]+)`/g, '<code>$1</code>');
+    })
+    .join('\n');
+}
+
+function readEmbedFormData() {
+  return {
+    id: state.editingEmbedId,
+    name: el('em-name').value.trim() || 'Untitled Embed',
+    channelId: el('em-channel').value,
+    content: el('em-content').value,
+    embedData: {
+      title: el('em-title').value,
+      description: el('em-description').value,
+      color: el('em-color').value.trim() || '#1d3557',
+      authorName: el('em-author-name').value,
+      authorIcon: el('em-author-icon').value,
+      thumbnailUrl: el('em-thumb').value,
+      imageUrl: el('em-image').value,
+      footerText: el('em-footer-text').value,
+      footerIcon: el('em-footer-icon').value,
+      timestamp: el('em-timestamp').checked,
+      fields: state.embedFields.map((f) => ({ ...f })),
+    },
+  };
+}
+
+function renderEmbedPreview() {
+  const { content, embedData } = readEmbedFormData();
+  const contentEl = el('dc-preview-content');
+  if (content.trim()) {
+    contentEl.innerHTML = formatDiscordMarkdown(content);
+    contentEl.hidden = false;
+  } else {
+    contentEl.hidden = true;
+  }
+
+  const embedBox = el('dc-preview-embed');
+  const color = /^#[0-9a-fA-F]{6}$/.test(embedData.color) ? embedData.color : '#1d3557';
+  embedBox.style.borderLeftColor = color;
+
+  const authorHtml = embedData.authorName
+    ? `<div class="dc-author">${embedData.authorIcon ? `<img src="${escapeHtml(embedData.authorIcon)}" alt="" width="18" height="18">` : ''}<span>${escapeHtml(embedData.authorName)}</span></div>`
+    : '';
+  const titleHtml = embedData.title ? `<div class="dc-title">${escapeHtml(embedData.title)}</div>` : '';
+  const descHtml = embedData.description
+    ? `<div class="dc-desc">${formatDiscordMarkdown(embedData.description)}</div>`
+    : '';
+
+  const validFields = (embedData.fields || []).filter((f) => f.name?.trim() || f.value?.trim());
+  const fieldsHtml = validFields.length
+    ? `<div class="dc-fields">${validFields
+        .map(
+          (f) =>
+            `<div class="dc-field${f.inline ? ' inline' : ''}"><div class="dc-field-name">${escapeHtml(f.name || 'Field')}</div><div class="dc-field-val">${formatDiscordMarkdown(f.value || '')}</div></div>`
+        )
+        .join('')}</div>`
+    : '';
+
+  const thumbHtml = embedData.thumbnailUrl
+    ? `<img class="dc-thumb" src="${escapeHtml(embedData.thumbnailUrl)}" alt="" width="72" height="72">`
+    : '';
+  const imageHtml = embedData.imageUrl
+    ? `<img class="dc-image" src="${escapeHtml(embedData.imageUrl)}" alt="">`
+    : '';
+
+  const footerParts = [];
+  if (embedData.footerText) footerParts.push(escapeHtml(embedData.footerText));
+  if (embedData.timestamp) footerParts.push(new Date().toLocaleTimeString());
+  const footerHtml = footerParts.length
+    ? `<div class="dc-footer">${embedData.footerIcon ? `<img src="${escapeHtml(embedData.footerIcon)}" alt="" width="18" height="18">` : ''}<span>${footerParts.join(' | ')}</span></div>`
+    : '';
+
+  const emptyHint =
+    !authorHtml && !titleHtml && !descHtml && !fieldsHtml && !imageHtml
+      ? '<div class="dc-desc" style="color:#949ba4">Start typing on the left to preview your Discord embed live.</div>'
+      : '';
+
+  embedBox.innerHTML = `
+    <div class="dc-embed-grid">
+      <div class="dc-embed-body">
+        ${authorHtml}
+        ${titleHtml}
+        ${descHtml}
+        ${emptyHint}
+        ${fieldsHtml}
+      </div>
+      ${thumbHtml}
+    </div>
+    ${imageHtml}
+    ${footerHtml}
+  `;
+}
+
+function renderEmbedFieldsEditor() {
+  const list = el('em-fields-list');
+  if (!state.embedFields.length) {
+    list.innerHTML = '<p class="subtitle">No fields added.</p>';
+    return;
+  }
+  list.innerHTML = '';
+  state.embedFields.forEach((field, idx) => {
+    const row = document.createElement('div');
+    row.className = 'em-field-row';
+
+    const nameInput = document.createElement('input');
+    nameInput.type = 'text';
+    nameInput.className = 'input-control';
+    nameInput.placeholder = 'Field name';
+    nameInput.value = field.name || '';
+    nameInput.addEventListener('input', (e) => {
+      state.embedFields[idx].name = e.target.value;
+      renderEmbedPreview();
+    });
+
+    const valInput = document.createElement('input');
+    valInput.type = 'text';
+    valInput.className = 'input-control';
+    valInput.placeholder = 'Field value';
+    valInput.value = field.value || '';
+    valInput.addEventListener('input', (e) => {
+      state.embedFields[idx].value = e.target.value;
+      renderEmbedPreview();
+    });
+
+    const inlineLbl = document.createElement('label');
+    inlineLbl.className = 'checkbox-row';
+    const inlineCb = document.createElement('input');
+    inlineCb.type = 'checkbox';
+    inlineCb.checked = Boolean(field.inline);
+    inlineCb.addEventListener('change', (e) => {
+      state.embedFields[idx].inline = e.target.checked;
+      renderEmbedPreview();
+    });
+    inlineLbl.appendChild(inlineCb);
+    inlineLbl.appendChild(document.createTextNode('Inline'));
+
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.className = 'btn btn-ghost btn-sm';
+    delBtn.textContent = 'Remove';
+    delBtn.addEventListener('click', () => {
+      state.embedFields.splice(idx, 1);
+      renderEmbedFieldsEditor();
+      renderEmbedPreview();
+    });
+
+    row.appendChild(nameInput);
+    row.appendChild(valInput);
+    row.appendChild(inlineLbl);
+    row.appendChild(delBtn);
+    list.appendChild(row);
+  });
+}
+
+function loadEmbedIntoEditor(savedRow = null) {
+  const chOptions = buildChannelOptions('Select target channel');
+  if (!savedRow) {
+    state.editingEmbedId = null;
+    el('embed-editor-heading').textContent = 'Visual Embed Builder (New)';
+    el('embed-repost-one-btn').hidden = true;
+    el('em-name').value = '';
+    attachSearchSelectToNative(el('em-channel'), chOptions, '');
+    el('em-content').value = '';
+    el('em-title').value = '';
+    el('em-description').value = '';
+    const defaultColor = state.settings?.brandColor || '#1d3557';
+    el('em-color').value = defaultColor;
+    el('em-color-picker').value = defaultColor;
+    el('em-author-name').value = '';
+    el('em-author-icon').value = '';
+    el('em-thumb').value = '';
+    el('em-image').value = '';
+    el('em-footer-text').value = '';
+    el('em-footer-icon').value = '';
+    el('em-timestamp').checked = false;
+    state.embedFields = [];
+  } else {
+    state.editingEmbedId = savedRow.id || null;
+    el('embed-editor-heading').textContent = savedRow.id
+      ? `Editing Saved Embed #${savedRow.id}: ${savedRow.name}`
+      : 'Imported Embed (Unsaved)';
+    el('embed-repost-one-btn').hidden = !savedRow.id;
+    el('em-name').value = savedRow.name || '';
+    attachSearchSelectToNative(el('em-channel'), chOptions, savedRow.channel_id || '');
+    el('em-content').value = savedRow.content || '';
+    const d = savedRow.embed_data || {};
+    el('em-title').value = d.title || '';
+    el('em-description').value = d.description || '';
+    const c = /^#[0-9a-fA-F]{6}$/.test(d.color || '') ? d.color : '#1d3557';
+    el('em-color').value = c;
+    el('em-color-picker').value = c;
+    el('em-author-name').value = d.authorName || '';
+    el('em-author-icon').value = d.authorIcon || '';
+    el('em-thumb').value = d.thumbnailUrl || '';
+    el('em-image').value = d.imageUrl || '';
+    el('em-footer-text').value = d.footerText || '';
+    el('em-footer-icon').value = d.footerIcon || '';
+    el('em-timestamp').checked = Boolean(d.timestamp);
+    state.embedFields = Array.isArray(d.fields) ? d.fields.map((f) => ({ ...f })) : [];
+  }
+
+  renderEmbedFieldsEditor();
+  renderEmbedPreview();
+  renderSavedEmbedsList();
+}
+
+function initEmbedStudioPickers() {
+  const chOptions = buildChannelOptions('Select a channel');
+  attachSearchSelectToNative(el('embed-scan-channel'), chOptions, '');
+  attachSearchSelectToNative(el('em-channel'), chOptions, el('em-channel').value || '');
+  renderEmbedPreview();
+}
+
+function renderSavedEmbedsList() {
+  const container = el('saved-embeds-list');
+  if (!state.savedEmbeds.length) {
+    container.innerHTML = '<p class="empty-state">No saved embeds yet. Build one below or copy one from a channel.</p>';
+    return;
+  }
+
+  container.innerHTML = '';
+  for (const row of state.savedEmbeds) {
+    const ch = (state.guild.channels || []).find((c) => c.id === row.channel_id);
+    const chLabel = ch ? `#${ch.name}` : row.channel_id;
+    const div = document.createElement('div');
+    div.className = `saved-embed-row${row.id === state.editingEmbedId ? ' active' : ''}`;
+    div.innerHTML = `
+      <div>
+        <strong>${escapeHtml(row.name)}</strong>
+        <div class="subtitle">${escapeHtml(chLabel)} | ${row.message_id ? 'Posted in Discord' : 'Draft only'}</div>
+      </div>
+      <div class="action-row">
+        <button type="button" class="btn btn-secondary btn-sm em-edit-btn">Edit</button>
+        <button type="button" class="btn btn-secondary btn-sm em-repost-btn">Repost</button>
+        <button type="button" class="btn btn-ghost btn-sm em-del-btn">Delete</button>
+      </div>
+    `;
+    div.querySelector('.em-edit-btn').addEventListener('click', () => loadEmbedIntoEditor(row));
+    div.querySelector('.em-repost-btn').addEventListener('click', async () => {
+      try {
+        await apiFetch(`/api/admin/embeds/${row.id}/post`, {
+          method: 'POST',
+          body: JSON.stringify({ repost: true }),
+        });
+        showBanner(`Reposted "${row.name}" to ${chLabel}.`, 'ok');
+        await loadSavedEmbeds();
+      } catch (err) {
+        showBanner(`Repost failed: ${err.message}`, 'error');
+      }
+    });
+    div.querySelector('.em-del-btn').addEventListener('click', async () => {
+      if (!window.confirm(`Delete saved embed "${row.name}"?`)) return;
+      await apiFetch(`/api/admin/embeds/${row.id}`, { method: 'DELETE' });
+      if (state.editingEmbedId === row.id) loadEmbedIntoEditor(null);
+      await loadSavedEmbeds();
+      showBanner('Saved embed deleted.', 'ok');
+    });
+    container.appendChild(div);
+  }
+}
+
+async function loadSavedEmbeds() {
+  if (state.sectionPermissions?.embeds?.view === false) return;
+  try {
+    const data = await apiFetch('/api/admin/embeds');
+    state.savedEmbeds = data.embeds || [];
+    renderSavedEmbedsList();
+  } catch {
+    // Non-fatal if user lacks embed view permission.
+  }
+}
+
+async function saveEmbedFromEditor(postNow = false, repost = false) {
+  const payload = readEmbedFormData();
+  if (!payload.channelId) {
+    showBanner('Pick a target Discord channel before saving.', 'error');
+    return;
+  }
+  try {
+    const res = await apiFetch('/api/admin/embeds', {
+      method: 'POST',
+      body: JSON.stringify({ ...payload, postNow, repost }),
+    });
+    await loadSavedEmbeds();
+    loadEmbedIntoEditor(res.embed);
+    showBanner(
+      postNow
+        ? repost
+          ? `Reposted "${res.embed.name}" fresh to Discord.`
+          : `Saved and posted "${res.embed.name}" to Discord.`
+        : `Saved draft "${res.embed.name}".`,
+      'ok'
+    );
+  } catch (err) {
+    showBanner(`Embed save failed: ${err.message}`, 'error');
+  }
+}
+
+async function scanChannelEmbeds() {
+  const channelId = el('embed-scan-channel').value;
+  if (!channelId) {
+    showBanner('Select a channel to scan first.', 'error');
+    return;
+  }
+  const box = el('channel-embeds-results');
+  box.hidden = false;
+  box.innerHTML = '<p class="empty-state">Scanning recent messages...</p>';
+
+  try {
+    const data = await apiFetch(`/api/admin/embeds/channel/${encodeURIComponent(channelId)}`);
+    const found = data.found || [];
+    if (!found.length) {
+      box.innerHTML = '<p class="empty-state">No embeds found in the latest 50 messages of this channel.</p>';
+      return;
+    }
+
+    box.innerHTML = '';
+    found.forEach((item) => {
+      const title = item.embedData.title || item.embedData.description?.slice(0, 50) || 'Untitled Embed';
+      const row = document.createElement('div');
+      row.className = 'saved-embed-row';
+      row.innerHTML = `
+        <div>
+          <strong>${escapeHtml(title)}</strong>
+          <div class="subtitle">From ${escapeHtml(item.authorTag)} | ${new Date(item.createdAt).toLocaleDateString()}</div>
+        </div>
+        <div class="action-row">
+          <button type="button" class="btn btn-secondary btn-sm scan-load-btn">Load in Editor</button>
+          <button type="button" class="btn btn-primary btn-sm scan-repost-btn">Copy &amp; Repost by Bot</button>
+        </div>
+      `;
+
+      row.querySelector('.scan-load-btn').addEventListener('click', () => {
+        loadEmbedIntoEditor({
+          id: null,
+          name: title.slice(0, 60),
+          channel_id: channelId,
+          content: item.content,
+          embed_data: item.embedData,
+        });
+        showBanner('Loaded embed into Visual Builder. Edit or click Save & Post.', 'ok');
+      });
+
+      row.querySelector('.scan-repost-btn').addEventListener('click', async () => {
+        try {
+          const res = await apiFetch('/api/admin/embeds', {
+            method: 'POST',
+            body: JSON.stringify({
+              name: title.slice(0, 60),
+              channelId,
+              content: item.content,
+              embedData: item.embedData,
+              postNow: true,
+              repost: true,
+            }),
+          });
+          await loadSavedEmbeds();
+          loadEmbedIntoEditor(res.embed);
+          showBanner(`Copied and reposted "${res.embed.name}" under your bot.`, 'ok');
+        } catch (err) {
+          showBanner(`Copy & repost failed: ${err.message}`, 'error');
+        }
+      });
+
+      box.appendChild(row);
+    });
+  } catch (err) {
+    box.innerHTML = `<p class="empty-state">Scan failed: ${escapeHtml(err.message)}</p>`;
+  }
 }
 
 function consumeHashParams() {
@@ -787,6 +1177,59 @@ function bindEvents() {
   el('add-dot-cmd-btn').addEventListener('click', () => {
     state.customDotCommands.push({ name: '', response: '', minRoleId: '' });
     renderCustomDotCommands();
+  });
+
+  // Embed Studio live preview & actions.
+  [
+    'em-content',
+    'em-title',
+    'em-description',
+    'em-color',
+    'em-author-name',
+    'em-author-icon',
+    'em-thumb',
+    'em-image',
+    'em-footer-text',
+    'em-footer-icon',
+  ].forEach((id) => el(id).addEventListener('input', renderEmbedPreview));
+
+  el('em-timestamp').addEventListener('change', renderEmbedPreview);
+  el('em-color-picker').addEventListener('input', (e) => {
+    el('em-color').value = e.target.value;
+    renderEmbedPreview();
+  });
+  el('em-color').addEventListener('input', (e) => {
+    if (/^#[0-9a-fA-F]{6}$/.test(e.target.value)) {
+      el('em-color-picker').value = e.target.value;
+    }
+    renderEmbedPreview();
+  });
+
+  el('em-add-field-btn').addEventListener('click', () => {
+    state.embedFields.push({ name: '', value: '', inline: false });
+    renderEmbedFieldsEditor();
+    renderEmbedPreview();
+  });
+
+  el('embed-new-btn').addEventListener('click', () => loadEmbedIntoEditor(null));
+  el('embed-save-draft-btn').addEventListener('click', () => saveEmbedFromEditor(false, false));
+  el('embed-post-btn').addEventListener('click', () => saveEmbedFromEditor(true, false));
+  el('embed-repost-one-btn').addEventListener('click', () => saveEmbedFromEditor(true, true));
+  el('embed-scan-btn').addEventListener('click', scanChannelEmbeds);
+
+  el('embed-repost-all-btn').addEventListener('click', async () => {
+    if (!window.confirm('Repost all saved embeds fresh to their configured channels?')) return;
+    const btn = el('embed-repost-all-btn');
+    btn.disabled = true;
+    try {
+      const res = await apiFetch('/api/admin/embeds/repost-all', { method: 'POST' });
+      await loadSavedEmbeds();
+      showBanner(`Reposted ${res.posted} of ${res.total} saved embed(s).`, res.failed?.length ? 'error' : 'ok');
+    } catch (err) {
+      showBanner(`Repost all failed: ${err.message}`, 'error');
+    } finally {
+      btn.disabled = false;
+    }
   });
 
   el('setting-brand-color-picker').addEventListener('input', (e) => {
