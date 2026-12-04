@@ -125,7 +125,6 @@ export async function handleComponentInteraction(interaction) {
     }
 
     draft.reason = interaction.fields.getTextInputValue('inf_reason').trim();
-    draft.stageOverride = parsePunishmentInput(interaction.fields.getTextInputValue('inf_punishment'));
     draft.duration = interaction.fields.getTextInputValue('inf_duration').trim();
     draft.customMessage = interaction.fields.getTextInputValue('inf_message').trim();
     draft.notes = interaction.fields.getTextInputValue('inf_notes').trim();
@@ -135,6 +134,21 @@ export async function handleComponentInteraction(interaction) {
       return interaction.update(payload);
     }
     return interaction.reply({ ...payload, ephemeral: true });
+  }
+
+  // Punishment dropdown selector on ephemeral draft preview.
+  if (id.startsWith('infract_draft_stage:') && interaction.isStringSelectMenu()) {
+    const draftId = id.split(':')[1];
+    const draft = getInfractionDraft(draftId);
+    if (!draft) {
+      return interaction.reply({ content: 'This infraction draft expired. Run `/infract` again.', ephemeral: true });
+    }
+    if (draft.issuerId !== interaction.user.id) {
+      return interaction.reply({ content: 'Only the staff member who started this draft can change the punishment.', ephemeral: true });
+    }
+    draft.stageOverride = parsePunishmentInput(interaction.values?.[0] || 'auto');
+    const payload = await buildDraftPreviewPayload(interaction.guild, interaction.member, draft);
+    return interaction.update(payload);
   }
 
   // Edit draft button -> reopen modal pre-filled.

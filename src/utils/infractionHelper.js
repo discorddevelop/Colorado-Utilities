@@ -6,6 +6,7 @@ import {
   EmbedBuilder,
   ModalBuilder,
   PermissionFlagsBits,
+  StringSelectMenuBuilder,
   TextInputBuilder,
   TextInputStyle,
 } from 'discord.js';
@@ -126,7 +127,6 @@ export function buildInfractionModal({
   customId,
   title = 'Issue Staff Infraction',
   reason = '',
-  punishment = 'auto',
   duration = '',
   customMessage = '',
   notes = '',
@@ -141,15 +141,6 @@ export function buildInfractionModal({
     .setRequired(true)
     .setMaxLength(1000);
   if (reason) reasonInput.setValue(reason.slice(0, 1000));
-
-  const punishmentInput = new TextInputBuilder()
-    .setCustomId('inf_punishment')
-    .setLabel('Punishment (auto, warn, strike, ui...)')
-    .setStyle(TextInputStyle.Short)
-    .setPlaceholder('auto, warn, strike, demotion, suspension, ui, termination, blacklist')
-    .setRequired(true)
-    .setMaxLength(40)
-    .setValue((punishment || 'auto').slice(0, 40));
 
   const durationInput = new TextInputBuilder()
     .setCustomId('inf_duration')
@@ -180,7 +171,6 @@ export function buildInfractionModal({
 
   modal.addComponents(
     new ActionRowBuilder().addComponents(reasonInput),
-    new ActionRowBuilder().addComponents(punishmentInput),
     new ActionRowBuilder().addComponents(durationInput),
     new ActionRowBuilder().addComponents(msgInput),
     new ActionRowBuilder().addComponents(notesInput)
@@ -571,12 +561,37 @@ export function buildInfractionActionButtons(infractionId, status = 'active') {
   ];
 }
 
+const PUNISHMENT_CHOICES = [
+  { label: 'Auto (3 Warns -> 3 Strikes -> UI)', value: 'auto', description: 'Follows the automatic staff escalation ladder' },
+  { label: 'Warning', value: 'warn', description: 'Issue a formal staff warning' },
+  { label: 'Strike', value: 'strike', description: 'Issue a formal staff strike' },
+  { label: 'Demotion', value: 'demotion', description: 'Log a staff demotion' },
+  { label: 'Suspension', value: 'suspension', description: 'Remove staff roles and apply suspension role/timer' },
+  { label: 'Under Investigation', value: 'under_investigation', description: 'Save & remove staff roles and open a private UI ticket' },
+  { label: 'Termination', value: 'termination', description: 'Remove staff roles and apply termination role' },
+  { label: 'Staff Blacklist', value: 'staff_blacklist', description: 'Remove staff roles and add to staff blacklist' },
+];
+
 export function buildDraftButtons(draft, member, guild) {
   const infCfg = getConfig().settings?.infractions || {};
   const needsApproval = Boolean(infCfg.approvalsChannelId && !canApproveInfraction(member, guild));
   const submitLabel = needsApproval ? 'Submit for Approval' : 'Submit Infraction';
+  const currentStage = draft.stageOverride || 'auto';
+
+  const stageSelect = new StringSelectMenuBuilder()
+    .setCustomId(`infract_draft_stage:${draft.id}`)
+    .setPlaceholder('Select punishment type...')
+    .addOptions(
+      PUNISHMENT_CHOICES.map((opt) => ({
+        label: opt.label,
+        value: opt.value,
+        description: opt.description,
+        default: opt.value === currentStage,
+      }))
+    );
 
   return [
+    new ActionRowBuilder().addComponents(stageSelect),
     new ActionRowBuilder().addComponents(
       new ButtonBuilder()
         .setCustomId(`infract_draft_edit:${draft.id}`)
