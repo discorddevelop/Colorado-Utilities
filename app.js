@@ -9,6 +9,10 @@ const state = {
   sectionPermissions: {},
   requestableRoleIds: new Set(),
   staffHierarchyIds: new Set(),
+  builtinDotCommands: [],
+  builtinDotPerms: {},
+  topicTemplate: '',
+  topicWithSubjectTemplate: '',
   customDotCommands: [],
   savedEmbeds: [],
   editingEmbedId: null,
@@ -384,15 +388,110 @@ function renderCommandPermissions() {
   }
 }
 
-function renderCustomDotCommands() {
-  const container = el('custom-dot-list');
-  if (!state.customDotCommands.length) {
-    container.innerHTML = '<p class="empty-state">No custom dot commands added yet. Click Add Custom Command to create one.</p>';
-    return;
-  }
-
+function renderDotCommands(focusLastCustom = false) {
+  const container = el('dot-commands-list');
+  if (!container) return;
   container.innerHTML = '';
-  const roleOptions = buildRoleOptions('Staff / Default', ' & Above');
+
+  const prefix = state.settings?.prefix || '.';
+  const builtins = state.builtinDotCommands || [];
+
+  builtins.forEach((cmd) => {
+    const row = document.createElement('div');
+    row.className = 'dot-builtin-row';
+
+    const top = document.createElement('div');
+    top.className = 'dot-builtin-top';
+
+    const info = document.createElement('div');
+    const head = document.createElement('div');
+    head.className = 'dot-builtin-head';
+
+    const nameEl = document.createElement('span');
+    nameEl.className = 'dot-cmd-name';
+    nameEl.textContent = `${prefix}${cmd.name}`;
+
+    const tagEl = document.createElement('span');
+    tagEl.className = 'dot-tag';
+    tagEl.textContent = 'Built-in';
+
+    const usageEl = document.createElement('span');
+    usageEl.className = 'dot-usage mono';
+    usageEl.textContent = cmd.usage || `${prefix}${cmd.name}`;
+
+    head.appendChild(nameEl);
+    head.appendChild(tagEl);
+    head.appendChild(usageEl);
+
+    const descEl = document.createElement('p');
+    descEl.className = 'dot-desc';
+    descEl.textContent = cmd.description || '';
+
+    info.appendChild(head);
+    info.appendChild(descEl);
+
+    const roleOptions = buildRoleOptions(`Default (${cmd.defaultAccess || 'Staff'})`, ' & Above');
+    const roleCombo = createSearchSelect({
+      options: roleOptions,
+      value: state.builtinDotPerms[cmd.name] || '',
+      onChange(val) {
+        if (val) state.builtinDotPerms[cmd.name] = val;
+        else delete state.builtinDotPerms[cmd.name];
+      },
+    });
+
+    top.appendChild(info);
+    top.appendChild(roleCombo.element);
+    row.appendChild(top);
+
+    if (cmd.name === 'topic') {
+      const tplWrap = document.createElement('div');
+      tplWrap.className = 'dot-topic-templates';
+
+      const g1 = document.createElement('div');
+      g1.className = 'field-group';
+      const l1 = document.createElement('label');
+      l1.setAttribute('for', 'dot-topic-tpl');
+      l1.textContent = '.topic Default Message';
+      const i1 = document.createElement('input');
+      i1.type = 'text';
+      i1.id = 'dot-topic-tpl';
+      i1.className = 'input-control';
+      i1.placeholder = '{rank} has initiated a topic change. Please move on to a new conversation.';
+      i1.value = state.topicTemplate;
+      i1.addEventListener('input', (e) => {
+        state.topicTemplate = e.target.value;
+      });
+      g1.appendChild(l1);
+      g1.appendChild(i1);
+
+      const g2 = document.createElement('div');
+      g2.className = 'field-group';
+      const l2 = document.createElement('label');
+      l2.setAttribute('for', 'dot-topic-args-tpl');
+      l2.textContent = '.topic With Subject Message (.topic patrol)';
+      const i2 = document.createElement('input');
+      i2.type = 'text';
+      i2.id = 'dot-topic-args-tpl';
+      i2.className = 'input-control';
+      i2.placeholder = '{rank} has initiated a topic change. New topic: {args}';
+      i2.value = state.topicWithSubjectTemplate;
+      i2.addEventListener('input', (e) => {
+        state.topicWithSubjectTemplate = e.target.value;
+      });
+      g2.appendChild(l2);
+      g2.appendChild(i2);
+
+      tplWrap.appendChild(g1);
+      tplWrap.appendChild(g2);
+      row.appendChild(tplWrap);
+    }
+
+    container.appendChild(row);
+  });
+
+  const customRoleOptions = buildRoleOptions('Staff / Default', ' & Above');
+  let lastNameInput = null;
 
   state.customDotCommands.forEach((item, idx) => {
     const row = document.createElement('div');
@@ -407,6 +506,7 @@ function renderCustomDotCommands() {
     nameInput.addEventListener('input', (e) => {
       state.customDotCommands[idx].name = e.target.value.replace(/^\./, '').toLowerCase();
     });
+    lastNameInput = nameInput;
 
     const respInput = document.createElement('input');
     respInput.type = 'text';
@@ -419,7 +519,7 @@ function renderCustomDotCommands() {
     });
 
     const roleCombo = createSearchSelect({
-      options: roleOptions,
+      options: customRoleOptions,
       value: item.minRoleId || '',
       onChange(val) {
         state.customDotCommands[idx].minRoleId = val;
@@ -432,7 +532,7 @@ function renderCustomDotCommands() {
     removeBtn.textContent = 'Remove';
     removeBtn.addEventListener('click', () => {
       state.customDotCommands.splice(idx, 1);
-      renderCustomDotCommands();
+      renderDotCommands();
     });
 
     row.appendChild(nameInput);
@@ -441,6 +541,10 @@ function renderCustomDotCommands() {
     row.appendChild(removeBtn);
     container.appendChild(row);
   });
+
+  if (focusLastCustom && lastNameInput) {
+    lastNameInput.focus();
+  }
 }
 
 function hydrateSettingsForm() {
@@ -466,12 +570,13 @@ function hydrateSettingsForm() {
 
   const dot = s.dotCommands || {};
   el('dot-enabled').checked = dot.enabled !== false;
-  el('dot-topic-tpl').value =
+  state.topicTemplate =
     dot.topicTemplate || '{rank} has initiated a topic change. Please move on to a new conversation.';
-  el('dot-topic-args-tpl').value =
+  state.topicWithSubjectTemplate =
     dot.topicWithSubjectTemplate || '{rank} has initiated a topic change. New topic: {args}';
+  state.builtinDotPerms = { ...(dot.builtinPermissions || {}) };
   state.customDotCommands = Array.isArray(dot.custom) ? dot.custom.map((c) => ({ ...c })) : [];
-  renderCustomDotCommands();
+  renderDotCommands();
 
   const am = s.automod || {};
   el('am-enabled').checked = Boolean(am.enabled);
@@ -645,6 +750,7 @@ async function loadAllData() {
 
     state.guild = guild;
     state.settings = cfg.settings || {};
+    state.builtinDotCommands = Array.isArray(cfg.builtinDotCommands) ? cfg.builtinDotCommands : [];
     state.commands = cmdData.commands || [];
     state.permissions = cmdData.permissions || {};
     state.sectionPermissions = me.sectionPermissions || {};
@@ -741,8 +847,9 @@ async function saveSettings() {
       roles,
       dotCommands: {
         enabled: el('dot-enabled').checked,
-        topicTemplate: el('dot-topic-tpl').value.trim(),
-        topicWithSubjectTemplate: el('dot-topic-args-tpl').value.trim(),
+        topicTemplate: state.topicTemplate.trim(),
+        topicWithSubjectTemplate: state.topicWithSubjectTemplate.trim(),
+        builtinPermissions: state.builtinDotPerms,
         custom: state.customDotCommands,
       },
       automod: {
@@ -1338,7 +1445,7 @@ function bindEvents() {
 
   el('add-dot-cmd-btn').addEventListener('click', () => {
     state.customDotCommands.push({ name: '', response: '', minRoleId: '' });
-    renderCustomDotCommands();
+    renderDotCommands(true);
   });
 
   // Embed Studio live preview & actions.

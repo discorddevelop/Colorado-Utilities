@@ -93,30 +93,15 @@
       <section id="tab-dotcommands" class="tab-panel" aria-label="Dot Commands" hidden>
         <div class="panel-stack">
           <section class="section-block">
-            <h2>Dot Commands (.prefix)</h2>
-            <p class="subtitle">Dot commands take top priority, delete the trigger message immediately without firing deletion logs, and log to the Dot Command Logs channel. Built-in: <code>.topic</code>, <code>.purge</code>, <code>.lock</code>, <code>.unlock</code>, <code>.slowmode</code>, <code>.say</code>, <code>.role</code>, <code>.unrole</code>, <code>.dotcommands</code>.</p>
-            <label class="checkbox-row"><input type="checkbox" id="dot-enabled"><span>Enable Dot Commands</span></label>
-            <div class="field-group" style="margin-top:14px">
-              <label for="dot-topic-tpl">.topic Default Plain-Text Message (placeholders: {rank}, {user}, {channel}, {server})</label>
-              <input type="text" id="dot-topic-tpl" class="input-control" placeholder="{rank} has initiated a topic change. Please move on to a new conversation.">
-            </div>
-            <div class="field-group">
-              <label for="dot-topic-args-tpl">.topic With New Subject Message (example: .topic patrol)</label>
-              <input type="text" id="dot-topic-args-tpl" class="input-control" placeholder="{rank} has initiated a topic change. New topic: {args}">
-            </div>
-          </section>
-
-          <section class="section-block">
             <div class="section-top">
               <div>
-                <h2>Custom Dot Commands</h2>
-                <p class="subtitle">Add plain-text dot commands with placeholders: {rank}, {user}, {target}, {channel}, {server}, {args}.</p>
+                <h2>Dot Commands (.prefix)</h2>
+                <p class="subtitle">Dot commands take top priority, delete the trigger message immediately without firing deletion logs, and log to the Dot Command Logs channel. Placeholders: <code>{rank}</code>, <code>{user}</code>, <code>{target}</code>, <code>{channel}</code>, <code>{server}</code>, <code>{args}</code>.</p>
               </div>
               <button type="button" class="btn btn-secondary btn-sm" id="add-dot-cmd-btn">Add Custom Command</button>
             </div>
-            <div id="custom-dot-list" class="custom-dot-list">
-              <p class="empty-state">No custom dot commands added yet. Click Add Custom Command to create one.</p>
-            </div>
+            <label class="checkbox-row"><input type="checkbox" id="dot-enabled"><span>Enable Dot Commands</span></label>
+            <div id="dot-commands-list" class="custom-dot-list" style="margin-top:16px"></div>
           </section>
         </div>
       </section>
