@@ -8,9 +8,24 @@ const state = {
   permissions: {},
   requestableRoleIds: new Set(),
   staffHierarchyIds: new Set(),
+  customDotCommands: [],
 };
 
 const el = (id) => document.getElementById(id);
+
+let openPopoverClose = null;
+
+document.addEventListener('click', (e) => {
+  if (openPopoverClose && !e.target.closest('.ss-wrap')) {
+    openPopoverClose();
+  }
+});
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && openPopoverClose) {
+    openPopoverClose();
+  }
+});
 
 function escapeHtml(value) {
   return String(value ?? '')
@@ -72,15 +87,194 @@ async function apiFetch(path, options = {}) {
   return data;
 }
 
-function populateSelect(selectEl, items, selectedValue, prefix = '', emptyLabel = 'Not set') {
-  const options = [`<option value="">${escapeHtml(emptyLabel)}</option>`];
-  for (const item of items) {
-    const selected = item.id === selectedValue ? 'selected' : '';
-    options.push(
-      `<option value="${escapeHtml(item.id)}" ${selected}>${escapeHtml(prefix + item.name)}</option>`
-    );
+// Custom searchable combobox replacing native select controls for roles, channels, and categories.
+function createSearchSelect({ options, value = '', placeholder = 'Select...', onChange }) {
+  const wrap = document.createElement('div');
+  wrap.className = 'ss-wrap';
+
+  const trigger = document.createElement('button');
+  trigger.type = 'button';
+  trigger.className = 'ss-trigger';
+  trigger.setAttribute('aria-haspopup', 'listbox');
+  trigger.setAttribute('aria-expanded', 'false');
+
+  const popover = document.createElement('div');
+  popover.className = 'ss-popover';
+  popover.hidden = true;
+
+  const search = document.createElement('input');
+  search.type = 'search';
+  search.className = 'ss-search';
+  search.placeholder = 'Type to search name or ID...';
+  search.setAttribute('aria-label', 'Search options');
+
+  const list = document.createElement('div');
+  list.className = 'ss-list';
+  list.setAttribute('role', 'listbox');
+
+  popover.appendChild(search);
+  popover.appendChild(list);
+  wrap.appendChild(trigger);
+  wrap.appendChild(popover);
+
+  let currentValue = value;
+  let activeIndex = 0;
+  let filteredOptions = options;
+
+  function renderTrigger() {
+    const selected = options.find((o) => o.value === currentValue);
+    const label = selected ? selected.label : placeholder;
+    const swatch =
+      selected?.color && selected.color !== '#000000'
+        ? `<span class="role-swatch" style="background:${escapeHtml(selected.color)}"></span>`
+        : '';
+    trigger.innerHTML = `<span class="ss-trigger-label">${swatch}<span>${escapeHtml(label)}</span></span><span class="ss-caret" aria-hidden="true">v</span>`;
   }
-  selectEl.innerHTML = options.join('');
+
+  function close() {
+    popover.hidden = true;
+    trigger.setAttribute('aria-expanded', 'false');
+    if (openPopoverClose === close) openPopoverClose = null;
+  }
+
+  function selectItem(item) {
+    currentValue = item.value;
+    renderTrigger();
+    close();
+    if (onChange) onChange(currentValue);
+  }
+
+  function renderList() {
+    const q = search.value.trim().toLowerCase();
+    filteredOptions = options.filter(
+      (o) => !q || o.label.toLowerCase().includes(q) || String(o.value).toLowerCase().includes(q)
+    );
+    if (activeIndex >= filteredOptions.length) activeIndex = 0;
+
+    if (!filteredOptions.length) {
+      list.innerHTML = '<p class="empty-state" style="padding:12px">No matches found.</p>';
+      return;
+    }
+
+    list.innerHTML = '';
+    filteredOptions.forEach((item, idx) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `ss-option${item.value === currentValue ? ' selected' : ''}${idx === activeIndex ? ' active' : ''}`;
+      btn.setAttribute('role', 'option');
+      const swatch =
+        item.color && item.color !== '#000000'
+          ? `<span class="role-swatch" style="background:${escapeHtml(item.color)}"></span>`
+          : '';
+      const idHtml = item.showId && item.value ? `<span class="ss-option-id">${escapeHtml(item.value)}</span>` : '';
+      btn.innerHTML = `<span class="ss-option-main">${swatch}<span>${escapeHtml(item.label)}</span></span>${idHtml}`;
+      btn.addEventListener('click', () => selectItem(item));
+      list.appendChild(btn);
+    });
+  }
+
+  function open() {
+    if (openPopoverClose && openPopoverClose !== close) openPopoverClose();
+    popover.hidden = false;
+    trigger.setAttribute('aria-expanded', 'true');
+    openPopoverClose = close;
+    search.value = '';
+    activeIndex = 0;
+    renderList();
+    search.focus();
+  }
+
+  trigger.addEventListener('click', () => {
+    if (popover.hidden) open();
+    else close();
+  });
+
+  search.addEventListener('input', () => {
+    activeIndex = 0;
+    renderList();
+  });
+
+  search.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      if (filteredOptions.length) {
+        activeIndex = (activeIndex + 1) % filteredOptions.length;
+        renderList();
+      }
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (filteredOptions.length) {
+        activeIndex = (activeIndex - 1 + filteredOptions.length) % filteredOptions.length;
+        renderList();
+      }
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      if (filteredOptions[activeIndex]) selectItem(filteredOptions[activeIndex]);
+    }
+  });
+
+  renderTrigger();
+  return { element: wrap, getValue: () => currentValue };
+}
+
+function attachSearchSelectToNative(selectEl, options, selectedValue) {
+  selectEl.hidden = true;
+  selectEl.innerHTML = '';
+  for (const o of options) {
+    const opt = document.createElement('option');
+    opt.value = o.value;
+    opt.textContent = o.label;
+    if (o.value === selectedValue) opt.selected = true;
+    selectEl.appendChild(opt);
+  }
+  selectEl.value = selectedValue || '';
+
+  const prev = selectEl.nextElementSibling;
+  if (prev && prev.classList.contains('ss-wrap')) prev.remove();
+
+  const combo = createSearchSelect({
+    options,
+    value: selectedValue || '',
+    onChange(val) {
+      selectEl.value = val;
+      selectEl.dispatchEvent(new Event('change'));
+    },
+  });
+  selectEl.insertAdjacentElement('afterend', combo.element);
+}
+
+function buildRoleOptions(emptyLabel = 'Not set', suffix = '') {
+  return [
+    { value: '', label: emptyLabel },
+    ...(state.guild.roles || []).map((r) => ({
+      value: r.id,
+      label: `@${r.name}${suffix}`,
+      color: r.color,
+      showId: true,
+    })),
+  ];
+}
+
+function buildChannelOptions(emptyLabel = 'Not set') {
+  return [
+    { value: '', label: emptyLabel },
+    ...(state.guild.channels || []).map((c) => ({
+      value: c.id,
+      label: `#${c.name}`,
+      showId: true,
+    })),
+  ];
+}
+
+function buildCategoryOptions(emptyLabel = 'Not set') {
+  return [
+    { value: '', label: emptyLabel },
+    ...(state.guild.categories || []).map((c) => ({
+      value: c.id,
+      label: c.name,
+      showId: true,
+    })),
+  ];
 }
 
 function renderRoleChecklist(containerId, searchId, selectedSet) {
@@ -141,49 +335,104 @@ function renderCommandPermissions() {
     return;
   }
 
-  const roles = state.guild.roles || [];
+  tbody.innerHTML = '';
+  for (const cmd of filtered) {
+    const rule = state.permissions[cmd.name] || {};
+    const currentVal = rule.allowEveryone ? '__everyone__' : rule.minRoleId || '';
 
-  tbody.innerHTML = filtered
-    .map((cmd) => {
-      const rule = state.permissions[cmd.name] || {};
-      const currentVal = rule.allowEveryone ? '__everyone__' : rule.minRoleId || '';
+    const options = [
+      { value: '', label: `Default (${cmd.defaultAccess})` },
+      { value: '__everyone__', label: 'Everyone' },
+      ...(state.guild.roles || []).map((r) => ({
+        value: r.id,
+        label: `@${r.name} & Above`,
+        color: r.color,
+        showId: true,
+      })),
+    ];
 
-      const opts = [
-        `<option value="" ${currentVal === '' ? 'selected' : ''}>Default (${escapeHtml(cmd.defaultAccess)})</option>`,
-        `<option value="__everyone__" ${currentVal === '__everyone__' ? 'selected' : ''}>Everyone</option>`,
-        ...roles.map(
-          (r) =>
-            `<option value="${escapeHtml(r.id)}" ${currentVal === r.id ? 'selected' : ''}>@${escapeHtml(r.name)} &amp; Above</option>`
-        ),
-      ];
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td class="cmd-name">/${escapeHtml(cmd.name)}</td>
+      <td>${escapeHtml(cmd.category)}</td>
+      <td>${escapeHtml(cmd.description)}</td>
+      <td class="perm-cell"></td>
+    `;
 
-      return `
-        <tr>
-          <td class="cmd-name">/${escapeHtml(cmd.name)}</td>
-          <td>${escapeHtml(cmd.category)}</td>
-          <td>${escapeHtml(cmd.description)}</td>
-          <td>
-            <select class="input-control cmd-perm-select" data-cmd-name="${escapeHtml(cmd.name)}" aria-label="Minimum role for ${escapeHtml(cmd.name)}">
-              ${opts.join('')}
-            </select>
-          </td>
-        </tr>
-      `;
-    })
-    .join('');
-
-  tbody.querySelectorAll('.cmd-perm-select').forEach((sel) => {
-    sel.addEventListener('change', (e) => {
-      const name = e.target.dataset.cmdName;
-      const val = e.target.value;
-      if (val === '__everyone__') {
-        state.permissions[name] = { minRoleId: '', allowEveryone: true };
-      } else if (val) {
-        state.permissions[name] = { minRoleId: val, allowEveryone: false };
-      } else {
-        state.permissions[name] = { minRoleId: '', allowEveryone: false };
-      }
+    const combo = createSearchSelect({
+      options,
+      value: currentVal,
+      onChange(val) {
+        if (val === '__everyone__') {
+          state.permissions[cmd.name] = { minRoleId: '', allowEveryone: true };
+        } else if (val) {
+          state.permissions[cmd.name] = { minRoleId: val, allowEveryone: false };
+        } else {
+          state.permissions[cmd.name] = { minRoleId: '', allowEveryone: false };
+        }
+      },
     });
+    tr.querySelector('.perm-cell').appendChild(combo.element);
+    tbody.appendChild(tr);
+  }
+}
+
+function renderCustomDotCommands() {
+  const container = el('custom-dot-list');
+  if (!state.customDotCommands.length) {
+    container.innerHTML = '<p class="empty-state">No custom dot commands added yet. Click Add Custom Command to create one.</p>';
+    return;
+  }
+
+  container.innerHTML = '';
+  const roleOptions = buildRoleOptions('Staff / Default', ' & Above');
+
+  state.customDotCommands.forEach((item, idx) => {
+    const row = document.createElement('div');
+    row.className = 'custom-dot-row';
+
+    const nameInput = document.createElement('input');
+    nameInput.type = 'text';
+    nameInput.className = 'input-control mono';
+    nameInput.placeholder = 'commandname';
+    nameInput.value = item.name || '';
+    nameInput.setAttribute('aria-label', 'Dot command name');
+    nameInput.addEventListener('input', (e) => {
+      state.customDotCommands[idx].name = e.target.value.replace(/^\./, '').toLowerCase();
+    });
+
+    const respInput = document.createElement('input');
+    respInput.type = 'text';
+    respInput.className = 'input-control';
+    respInput.placeholder = 'Plain-text response (supports {rank}, {user}, {args})';
+    respInput.value = item.response || '';
+    respInput.setAttribute('aria-label', 'Dot command response');
+    respInput.addEventListener('input', (e) => {
+      state.customDotCommands[idx].response = e.target.value;
+    });
+
+    const roleCombo = createSearchSelect({
+      options: roleOptions,
+      value: item.minRoleId || '',
+      onChange(val) {
+        state.customDotCommands[idx].minRoleId = val;
+      },
+    });
+
+    const removeBtn = document.createElement('button');
+    removeBtn.type = 'button';
+    removeBtn.className = 'btn btn-ghost btn-sm';
+    removeBtn.textContent = 'Remove';
+    removeBtn.addEventListener('click', () => {
+      state.customDotCommands.splice(idx, 1);
+      renderCustomDotCommands();
+    });
+
+    row.appendChild(nameInput);
+    row.appendChild(respInput);
+    row.appendChild(roleCombo.element);
+    row.appendChild(removeBtn);
+    container.appendChild(row);
   });
 }
 
@@ -196,15 +445,26 @@ function hydrateSettingsForm() {
   el('setting-brand-color').value = color;
   el('setting-brand-color-picker').value = color;
 
+  const chOptions = buildChannelOptions('Not set');
   document.querySelectorAll('[data-channel-key]').forEach((select) => {
     const key = select.dataset.channelKey;
-    populateSelect(select, state.guild.channels || [], s.channels?.[key] || '', '#');
+    attachSearchSelectToNative(select, chOptions, s.channels?.[key] || '');
   });
 
+  const roleOptions = buildRoleOptions('Not set');
   document.querySelectorAll('[data-role-key]').forEach((select) => {
     const key = select.dataset.roleKey;
-    populateSelect(select, state.guild.roles || [], s.roles?.[key] || '', '@');
+    attachSearchSelectToNative(select, roleOptions, s.roles?.[key] || '');
   });
+
+  const dot = s.dotCommands || {};
+  el('dot-enabled').checked = dot.enabled !== false;
+  el('dot-topic-tpl').value =
+    dot.topicTemplate || '{rank} has initiated a topic change. Please move on to a new conversation.';
+  el('dot-topic-args-tpl').value =
+    dot.topicWithSubjectTemplate || '{rank} has initiated a topic change. New topic: {args}';
+  state.customDotCommands = Array.isArray(dot.custom) ? dot.custom.map((c) => ({ ...c })) : [];
+  renderCustomDotCommands();
 
   const am = s.automod || {};
   el('am-enabled').checked = Boolean(am.enabled);
@@ -222,9 +482,10 @@ function hydrateSettingsForm() {
 
   const tk = s.tickets || {};
   el('tk-enabled').checked = Boolean(tk.enabled);
-  populateSelect(el('tk-category'), state.guild.categories || [], tk.categoryId || '');
-  populateSelect(el('tk-closed-category'), state.guild.categories || [], tk.closedCategoryId || '');
-  populateSelect(el('tk-staff-role'), state.guild.roles || [], tk.staffRoleId || '', '@');
+  const catOptions = buildCategoryOptions('Not set');
+  attachSearchSelectToNative(el('tk-category'), catOptions, tk.categoryId || '');
+  attachSearchSelectToNative(el('tk-closed-category'), catOptions, tk.closedCategoryId || '');
+  attachSearchSelectToNative(el('tk-staff-role'), roleOptions, tk.staffRoleId || '');
   el('tk-categories').value = (tk.categories || ['General Support']).join('\n');
 
   const rr = s.roleRequests || {};
@@ -310,6 +571,12 @@ async function saveSettings() {
       brandColor: el('setting-brand-color').value.trim(),
       channels,
       roles,
+      dotCommands: {
+        enabled: el('dot-enabled').checked,
+        topicTemplate: el('dot-topic-tpl').value.trim(),
+        topicWithSubjectTemplate: el('dot-topic-args-tpl').value.trim(),
+        custom: state.customDotCommands,
+      },
       automod: {
         enabled: el('am-enabled').checked,
         antiSpam: el('am-spam').checked,
@@ -390,7 +657,7 @@ function switchTab(name) {
   document.querySelectorAll('.tab-btn').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.tab === name);
   });
-  ['commands', 'general', 'automod', 'tickets', 'community'].forEach((id) => {
+  ['commands', 'dotcommands', 'general', 'automod', 'tickets', 'community'].forEach((id) => {
     el(`tab-${id}`).hidden = id !== name;
   });
 }
@@ -426,6 +693,11 @@ function bindEvents() {
   el('st-role-search').addEventListener('input', () =>
     renderRoleChecklist('st-roles-list', 'st-role-search', state.staffHierarchyIds)
   );
+
+  el('add-dot-cmd-btn').addEventListener('click', () => {
+    state.customDotCommands.push({ name: '', response: '', minRoleId: '' });
+    renderCustomDotCommands();
+  });
 
   el('setting-brand-color-picker').addEventListener('input', (e) => {
     el('setting-brand-color').value = e.target.value;
