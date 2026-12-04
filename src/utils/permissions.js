@@ -23,7 +23,10 @@ export function isBotAdmin(member, guild = null) {
   }
 
   if (typeof member !== 'string' && member.roles?.cache) {
-    if (botAdmins.roleIds.some((roleId) => member.roles.cache.has(roleId))) {
+    if (botAdmins.minRoleId && hasRoleOrAbove(member, botAdmins.minRoleId)) {
+      return true;
+    }
+    if ((botAdmins.roleIds || []).some((roleId) => member.roles.cache.has(roleId))) {
       return true;
     }
   }

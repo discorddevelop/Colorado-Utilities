@@ -205,22 +205,19 @@
             <div class="block-head">
               <div>
                 <h3>Global Bot Admins (All Commands Override)</h3>
-                <p class="subtitle">Users or roles listed here can run every non-developer command, similar to Discord Administrator. Developer-only commands (/bot-restart, /bot-maintenance, /bot-logs) remain locked to you.</p>
+                <p class="subtitle">Selected role (and above) or user IDs can run every non-developer command. Developer-only commands (/bot-restart, /bot-maintenance, /bot-logs) remain locked to you.</p>
               </div>
               <button type="button" class="btn btn-primary" id="save-botadmins-btn">Save Bot Admins</button>
             </div>
 
             <div class="field-group">
-              <label for="botadmin-users-input">Bot Admin User IDs (one per line or comma-separated)</label>
-              <textarea id="botadmin-users-input" class="input-control textarea-mono" rows="3" placeholder="123456789012345678"></textarea>
+              <label for="botadmin-min-role-slot">Minimum Role (and Above)</label>
+              <div id="botadmin-min-role-slot"></div>
             </div>
 
             <div class="field-group">
-              <label for="botadmin-role-search">Filter roles for Global Bot Admin override</label>
-              <input type="search" id="botadmin-role-search" class="input-control" placeholder="Search role name or ID...">
-            </div>
-            <div id="botadmin-roles-list" class="roles-checklist">
-              <p class="empty-state">Loading server roles...</p>
+              <label for="botadmin-users-input">Extra Bot Admin User IDs (optional, one per line)</label>
+              <textarea id="botadmin-users-input" class="input-control textarea-mono" rows="2" placeholder="123456789012345678"></textarea>
             </div>
           </section>
 
@@ -239,16 +236,13 @@
             </label>
 
             <div class="field-group">
-              <label for="allowed-users-input">Allowed Panel User IDs</label>
-              <textarea id="allowed-users-input" class="input-control textarea-mono" rows="3" placeholder="123456789012345678"></textarea>
+              <label for="panel-min-role-slot">Minimum Role (and Above)</label>
+              <div id="panel-min-role-slot"></div>
             </div>
 
             <div class="field-group">
-              <label for="role-search-input">Filter roles allowed to open Admin Panel</label>
-              <input type="search" id="role-search-input" class="input-control" placeholder="Search role name or ID...">
-            </div>
-            <div id="roles-checklist" class="roles-checklist">
-              <p class="empty-state">Loading server roles...</p>
+              <label for="allowed-users-input">Extra Allowed Panel User IDs (optional)</label>
+              <textarea id="allowed-users-input" class="input-control textarea-mono" rows="2" placeholder="123456789012345678"></textarea>
             </div>
           </section>
         </div>

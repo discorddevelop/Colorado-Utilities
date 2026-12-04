@@ -4,12 +4,20 @@ const state = {
   pollTimer: null,
   maintenanceEnabled: false,
   guildRoles: [],
-  panelRoleIds: new Set(),
-  botAdminRoleIds: new Set(),
+  panelMinRoleId: '',
+  botAdminMinRoleId: '',
   panelSections: [],
   panelPermissions: {},
   activePermSection: 'commands',
 };
+
+let openPopoverClose = null;
+document.addEventListener('click', (e) => {
+  if (openPopoverClose && !e.target.closest('.ss-wrap')) openPopoverClose();
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && openPopoverClose) openPopoverClose();
+});
 
 const el = (id) => document.getElementById(id);
 
@@ -234,47 +242,126 @@ async function loadErrors() {
   }
 }
 
-function renderRoleList(containerId, searchInputId, selectedSet) {
-  const container = el(containerId);
-  const query = el(searchInputId).value.trim().toLowerCase();
+function createRoleCombobox({ value = '', emptyLabel = 'None', onChange }) {
+  const options = [
+    { value: '', label: emptyLabel },
+    ...state.guildRoles.map((r) => ({
+      value: r.id,
+      label: `@${r.name} & Above`,
+      color: r.color,
+      showId: true,
+    })),
+  ];
 
-  if (!state.guildRoles.length) {
-    container.innerHTML = '<p class="empty-state">No Discord roles available while bot is offline.</p>';
-    return;
+  const wrap = document.createElement('div');
+  wrap.className = 'ss-wrap';
+
+  const trigger = document.createElement('button');
+  trigger.type = 'button';
+  trigger.className = 'ss-trigger';
+
+  const popover = document.createElement('div');
+  popover.className = 'ss-popover';
+  popover.hidden = true;
+
+  const search = document.createElement('input');
+  search.type = 'search';
+  search.className = 'ss-search';
+  search.placeholder = 'Search role name or ID...';
+
+  const list = document.createElement('div');
+  list.className = 'ss-list';
+
+  popover.appendChild(search);
+  popover.appendChild(list);
+  wrap.appendChild(trigger);
+  wrap.appendChild(popover);
+
+  let currentValue = value || '';
+  let filtered = options;
+  let activeIndex = 0;
+
+  function renderTrigger() {
+    const sel = options.find((o) => o.value === currentValue) || options[0];
+    const swatch =
+      sel.color && sel.color !== '#000000'
+        ? `<span class="role-swatch" style="background:${escapeHtml(sel.color)}"></span>`
+        : '';
+    trigger.innerHTML = `<span class="ss-trigger-label">${swatch}<span>${escapeHtml(sel.label)}</span></span><span class="ss-caret" aria-hidden="true">v</span>`;
   }
 
-  const filtered = state.guildRoles.filter(
-    (r) => !query || r.name.toLowerCase().includes(query) || r.id.includes(query)
-  );
-  if (!filtered.length) {
-    container.innerHTML = '<p class="empty-state">No roles match your filter.</p>';
-    return;
+  function close() {
+    popover.hidden = true;
+    if (openPopoverClose === close) openPopoverClose = null;
   }
 
-  container.innerHTML = filtered
-    .map((role) => {
-      const checked = selectedSet.has(role.id) ? 'checked' : '';
-      const color = role.color && role.color !== '#000000' ? role.color : '#98a4b3';
-      return `
-        <label class="role-item">
-          <span class="role-left">
-            <input type="checkbox" data-role-id="${escapeHtml(role.id)}" ${checked}>
-            <span class="role-swatch" style="background:${escapeHtml(color)}"></span>
-            <span>${escapeHtml(role.name)}</span>
-          </span>
-          <span class="role-id">${escapeHtml(role.id)}</span>
-        </label>
-      `;
-    })
-    .join('');
+  function pick(item) {
+    currentValue = item.value;
+    renderTrigger();
+    close();
+    if (onChange) onChange(currentValue);
+  }
 
-  container.querySelectorAll('input[type="checkbox"]').forEach((box) => {
-    box.addEventListener('change', (e) => {
-      const id = e.target.dataset.roleId;
-      if (e.target.checked) selectedSet.add(id);
-      else selectedSet.delete(id);
+  function renderList() {
+    const q = search.value.trim().toLowerCase();
+    filtered = options.filter((o) => !q || o.label.toLowerCase().includes(q) || String(o.value).includes(q));
+    if (activeIndex >= filtered.length) activeIndex = 0;
+    if (!filtered.length) {
+      list.innerHTML = '<p class="empty-state" style="padding:10px">No matching roles.</p>';
+      return;
+    }
+    list.innerHTML = '';
+    filtered.forEach((item, idx) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `ss-option${item.value === currentValue ? ' selected' : ''}${idx === activeIndex ? ' active' : ''}`;
+      const swatch =
+        item.color && item.color !== '#000000'
+          ? `<span class="role-swatch" style="background:${escapeHtml(item.color)}"></span>`
+          : '';
+      const idHtml = item.showId ? `<span class="ss-option-id">${escapeHtml(item.value)}</span>` : '';
+      btn.innerHTML = `<span class="ss-option-main">${swatch}<span>${escapeHtml(item.label)}</span></span>${idHtml}`;
+      btn.addEventListener('click', () => pick(item));
+      list.appendChild(btn);
     });
+  }
+
+  trigger.addEventListener('click', () => {
+    if (!popover.hidden) {
+      close();
+      return;
+    }
+    if (openPopoverClose && openPopoverClose !== close) openPopoverClose();
+    popover.hidden = false;
+    openPopoverClose = close;
+    search.value = '';
+    activeIndex = 0;
+    renderList();
+    search.focus();
   });
+
+  search.addEventListener('input', () => {
+    activeIndex = 0;
+    renderList();
+  });
+
+  search.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown' && filtered.length) {
+      e.preventDefault();
+      activeIndex = (activeIndex + 1) % filtered.length;
+      renderList();
+    } else if (e.key === 'ArrowUp' && filtered.length) {
+      e.preventDefault();
+      activeIndex = (activeIndex - 1 + filtered.length) % filtered.length;
+      renderList();
+    } else if (e.key === 'Enter' && filtered[activeIndex]) {
+      e.preventDefault();
+      pick(filtered[activeIndex]);
+    }
+  });
+
+  renderTrigger();
+  return wrap;
 }
 
 async function loadAccess() {
@@ -291,15 +378,38 @@ async function loadAccess() {
     }
 
     state.guildRoles = data.guildRoles || [];
-    state.panelRoleIds = new Set(data.adminAccess.allowedRoleIds || []);
-    state.botAdminRoleIds = new Set(data.botAdmins?.roleIds || []);
+    state.panelMinRoleId = data.adminAccess.minRoleId || '';
+    state.botAdminMinRoleId = data.botAdmins?.minRoleId || '';
     state.panelSections = data.panelSections || [];
     state.panelPermissions = data.panelPermissions || {};
     if (state.panelSections.length && !state.panelSections.some((s) => s.id === state.activePermSection)) {
       state.activePermSection = state.panelSections[0].id;
     }
-    renderRoleList('roles-checklist', 'role-search-input', state.panelRoleIds);
-    renderRoleList('botadmin-roles-list', 'botadmin-role-search', state.botAdminRoleIds);
+
+    const botAdminSlot = el('botadmin-min-role-slot');
+    botAdminSlot.innerHTML = '';
+    botAdminSlot.appendChild(
+      createRoleCombobox({
+        value: state.botAdminMinRoleId,
+        emptyLabel: 'None (Owner & Dev only)',
+        onChange: (val) => {
+          state.botAdminMinRoleId = val;
+        },
+      })
+    );
+
+    const panelSlot = el('panel-min-role-slot');
+    panelSlot.innerHTML = '';
+    panelSlot.appendChild(
+      createRoleCombobox({
+        value: state.panelMinRoleId,
+        emptyLabel: 'None (Owner & User IDs only)',
+        onChange: (val) => {
+          state.panelMinRoleId = val;
+        },
+      })
+    );
+
     renderPanelPermissionsUI();
   } catch (err) {
     showToast(`Failed to load access config: ${err.message}`);
@@ -310,9 +420,9 @@ function getSectionRule(secId) {
   if (!state.panelPermissions[secId]) {
     state.panelPermissions[secId] = {
       restricted: false,
-      viewRoleIds: [],
+      viewMinRoleId: '',
+      editMinRoleId: '',
       viewUserIds: [],
-      editRoleIds: [],
       editUserIds: [],
     };
   }
@@ -349,55 +459,51 @@ function renderPanelPermissionsUI() {
   editorEl.innerHTML = `
     <label class="checkbox-row">
       <input type="checkbox" id="perm-sec-restricted" ${rule.restricted ? 'checked' : ''}>
-      <span><strong>Restrict "${escapeHtml(sec.label)}"</strong> to the roles and users selected below</span>
+      <span><strong>Restrict "${escapeHtml(sec.label)}"</strong> by minimum role (and above) or user IDs</span>
     </label>
-    <p class="subtitle">When unchecked, everyone who can open the Admin Panel can view and edit this section. Edit permission automatically includes View.</p>
+    <p class="subtitle">When unchecked, everyone who can sign into the Admin Panel can view and edit this section. Edit automatically grants View.</p>
     <div class="perm-cols">
       <div>
         <div class="field-group">
-          <label for="perm-view-users">Can View: User IDs</label>
-          <textarea id="perm-view-users" class="input-control textarea-mono" rows="2" placeholder="123456789012345678">${escapeHtml((rule.viewUserIds || []).join('\n'))}</textarea>
+          <label>Can View: Minimum Role (and Above)</label>
+          <div id="perm-view-role-slot"></div>
         </div>
         <div class="field-group">
-          <label for="perm-view-role-search">Can View: Roles</label>
-          <input type="search" id="perm-view-role-search" class="input-control" placeholder="Filter roles...">
+          <label for="perm-view-users">Extra View User IDs (optional)</label>
+          <textarea id="perm-view-users" class="input-control textarea-mono" rows="2" placeholder="123456789012345678">${escapeHtml((rule.viewUserIds || []).join('\n'))}</textarea>
         </div>
-        <div id="perm-view-roles" class="roles-checklist"></div>
       </div>
       <div>
         <div class="field-group">
-          <label for="perm-edit-users">Can Edit: User IDs</label>
-          <textarea id="perm-edit-users" class="input-control textarea-mono" rows="2" placeholder="123456789012345678">${escapeHtml((rule.editUserIds || []).join('\n'))}</textarea>
+          <label>Can Edit: Minimum Role (and Above)</label>
+          <div id="perm-edit-role-slot"></div>
         </div>
         <div class="field-group">
-          <label for="perm-edit-role-search">Can Edit: Roles</label>
-          <input type="search" id="perm-edit-role-search" class="input-control" placeholder="Filter roles...">
+          <label for="perm-edit-users">Extra Edit User IDs (optional)</label>
+          <textarea id="perm-edit-users" class="input-control textarea-mono" rows="2" placeholder="123456789012345678">${escapeHtml((rule.editUserIds || []).join('\n'))}</textarea>
         </div>
-        <div id="perm-edit-roles" class="roles-checklist"></div>
       </div>
     </div>
   `;
 
-  const viewSet = new Set(rule.viewRoleIds || []);
-  const editSet = new Set(rule.editRoleIds || []);
-
-  const syncRoleChecklists = () => {
-    renderRoleList('perm-view-roles', 'perm-view-role-search', viewSet);
-    renderRoleList('perm-edit-roles', 'perm-edit-role-search', editSet);
-    el('perm-view-roles').addEventListener('change', () => {
-      rule.viewRoleIds = Array.from(viewSet);
-    });
-    el('perm-edit-roles').addEventListener('change', () => {
-      rule.editRoleIds = Array.from(editSet);
-    });
-  };
-
-  syncRoleChecklists();
-  el('perm-view-role-search').addEventListener('input', () =>
-    renderRoleList('perm-view-roles', 'perm-view-role-search', viewSet)
+  el('perm-view-role-slot').appendChild(
+    createRoleCombobox({
+      value: rule.viewMinRoleId || '',
+      emptyLabel: 'None (Owner & User IDs only)',
+      onChange: (val) => {
+        rule.viewMinRoleId = val;
+      },
+    })
   );
-  el('perm-edit-role-search').addEventListener('input', () =>
-    renderRoleList('perm-edit-roles', 'perm-edit-role-search', editSet)
+
+  el('perm-edit-role-slot').appendChild(
+    createRoleCombobox({
+      value: rule.editMinRoleId || '',
+      emptyLabel: 'None (Owner & User IDs only)',
+      onChange: (val) => {
+        rule.editMinRoleId = val;
+      },
+    })
   );
 
   el('perm-sec-restricted').addEventListener('change', (e) => {
@@ -485,21 +591,15 @@ function bindEvents() {
     loadMetrics();
   });
 
-  el('role-search-input').addEventListener('input', () =>
-    renderRoleList('roles-checklist', 'role-search-input', state.panelRoleIds)
-  );
-  el('botadmin-role-search').addEventListener('input', () =>
-    renderRoleList('botadmin-roles-list', 'botadmin-role-search', state.botAdminRoleIds)
-  );
-
   el('save-access-btn').addEventListener('click', async () => {
     const users = el('allowed-users-input').value.split(/[\s,]+/).map((s) => s.trim()).filter(Boolean);
     await apiFetch('/api/dev/access', {
       method: 'PATCH',
       body: JSON.stringify({
         allowGuildOwner: el('allow-owner-checkbox').checked,
+        minRoleId: state.panelMinRoleId,
         allowedUserIds: users,
-        allowedRoleIds: Array.from(state.panelRoleIds),
+        allowedRoleIds: [],
       }),
     });
     showToast('Admin Panel access rules saved.');
@@ -510,8 +610,9 @@ function bindEvents() {
     await apiFetch('/api/dev/bot-admins', {
       method: 'PATCH',
       body: JSON.stringify({
+        minRoleId: state.botAdminMinRoleId,
         userIds: users,
-        roleIds: Array.from(state.botAdminRoleIds),
+        roleIds: [],
       }),
     });
     showToast('Global Bot Admins saved.');

@@ -1,5 +1,6 @@
 import { ChannelType } from 'discord.js';
 import { getConfig, getDevUserId, getGuildId, PANEL_SECTIONS } from '../configStore.js';
+import { hasRoleOrAbove } from '../utils/permissions.js';
 
 export function getTargetGuild(client) {
   if (!client?.isReady()) return null;
@@ -91,13 +92,22 @@ export async function evaluateAdminAccess(client, userId) {
     return { allowed: true, reason: 'Server Owner' };
   }
 
-  if (Array.isArray(access.allowedRoleIds) && access.allowedRoleIds.length > 0) {
+  const needsMemberCheck =
+    Boolean(access.minRoleId) || (Array.isArray(access.allowedRoleIds) && access.allowedRoleIds.length > 0);
+  if (needsMemberCheck) {
     let member = guild.members.cache.get(userId);
     if (!member) {
       member = await guild.members.fetch(userId).catch(() => null);
     }
     if (member) {
-      const matchedRoleId = access.allowedRoleIds.find((roleId) => member.roles.cache.has(roleId));
+      if (access.minRoleId && hasRoleOrAbove(member, access.minRoleId)) {
+        const minRole = guild.roles.cache.get(access.minRoleId);
+        return {
+          allowed: true,
+          reason: minRole ? `${minRole.name} & Above` : 'Allowed Admin Role',
+        };
+      }
+      const matchedRoleId = (access.allowedRoleIds || []).find((roleId) => member.roles.cache.has(roleId));
       if (matchedRoleId) {
         const role = guild.roles.cache.get(matchedRoleId);
         return {
@@ -145,11 +155,13 @@ export async function evaluatePanelSectionPermissions(client, userId) {
 
     const canEdit =
       (rule.editUserIds || []).includes(userId) ||
+      Boolean(member && rule.editMinRoleId && hasRoleOrAbove(member, rule.editMinRoleId)) ||
       Boolean(member && (rule.editRoleIds || []).some((rId) => member.roles.cache.has(rId)));
 
     const canView =
       canEdit ||
       (rule.viewUserIds || []).includes(userId) ||
+      Boolean(member && rule.viewMinRoleId && hasRoleOrAbove(member, rule.viewMinRoleId)) ||
       Boolean(member && (rule.viewRoleIds || []).some((rId) => member.roles.cache.has(rId)));
 
     result[sec.id] = { view: canView, edit: canEdit };

@@ -27,6 +27,8 @@ function createDefaultPanelPermissions() {
   for (const sec of PANEL_SECTIONS) {
     map[sec.id] = {
       restricted: false,
+      viewMinRoleId: '',
+      editMinRoleId: '',
       viewRoleIds: [],
       viewUserIds: [],
       editRoleIds: [],
@@ -42,10 +44,12 @@ export function createDefaultConfig() {
     devUserId: DEFAULT_DEV_USER_ID,
     adminAccess: {
       allowGuildOwner: true,
+      minRoleId: '',
       allowedUserIds: [],
       allowedRoleIds: [],
     },
     botAdmins: {
+      minRoleId: '',
       roleIds: [],
       userIds: [],
     },
@@ -298,6 +302,7 @@ export async function updateAdminAccess(patch) {
   const next = {
     allowGuildOwner:
       typeof patch.allowGuildOwner === 'boolean' ? patch.allowGuildOwner : state.adminAccess.allowGuildOwner,
+    minRoleId: patch.minRoleId !== undefined ? sanitizeId(patch.minRoleId) : state.adminAccess.minRoleId || '',
     allowedUserIds:
       patch.allowedUserIds !== undefined ? sanitizeIdList(patch.allowedUserIds) : state.adminAccess.allowedUserIds,
     allowedRoleIds:
@@ -312,16 +317,14 @@ export async function updateAdminAccess(patch) {
 
 export async function updateBotAdmins(patch) {
   const next = {
+    minRoleId: patch.minRoleId !== undefined ? sanitizeId(patch.minRoleId) : state.botAdmins.minRoleId || '',
     roleIds: patch.roleIds !== undefined ? sanitizeIdList(patch.roleIds) : state.botAdmins.roleIds,
     userIds: patch.userIds !== undefined ? sanitizeIdList(patch.userIds) : state.botAdmins.userIds,
   };
 
   state = { ...state, botAdmins: next };
   await persist();
-  logInfo('configStore', 'Updated global Bot Admins.', {
-    roles: next.roleIds.length,
-    users: next.userIds.length,
-  });
+  logInfo('configStore', 'Updated global Bot Admins.');
   return state.botAdmins;
 }
 
@@ -334,6 +337,8 @@ export async function updatePanelPermissions(patch) {
     if (!incoming || typeof incoming !== 'object') continue;
     next[sec.id] = {
       restricted: Boolean(incoming.restricted),
+      viewMinRoleId: sanitizeId(incoming.viewMinRoleId),
+      editMinRoleId: sanitizeId(incoming.editMinRoleId),
       viewRoleIds: sanitizeIdList(incoming.viewRoleIds),
       viewUserIds: sanitizeIdList(incoming.viewUserIds),
       editRoleIds: sanitizeIdList(incoming.editRoleIds),
