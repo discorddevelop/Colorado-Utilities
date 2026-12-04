@@ -512,6 +512,14 @@ function hydrateSettingsForm() {
   state.staffHierarchyIds = new Set(st.hierarchyRoleIds || []);
   renderRoleChecklist('st-roles-list', 'st-role-search', state.staffHierarchyIds);
 
+  const md = s.media || {};
+  el('md-enabled').checked = md.enabled !== false;
+  attachSearchSelectToNative(el('md-team-role'), roleOptions, md.mediaTeamRoleId || '');
+  attachSearchSelectToNative(el('md-mgmt-role'), buildRoleOptions('Not set', ' & Above'), md.managementMinRoleId || '');
+  attachSearchSelectToNative(el('md-approver-role'), buildRoleOptions('Not set', ' & Above'), md.approverMinRoleId || '');
+  attachSearchSelectToNative(el('md-approvals-ch'), chOptions, md.approvalsChannelId || '');
+  attachSearchSelectToNative(el('md-showcase-ch'), chOptions, md.showcaseChannelId || '');
+
   el('bk-auto-daily').checked = Boolean(s.backups?.autoDaily ?? true);
 }
 
@@ -619,6 +627,14 @@ async function saveSettings() {
       staff: {
         inactivityDays: Number(el('st-inactivity-days').value) || 7,
         hierarchyRoleIds: Array.from(state.staffHierarchyIds),
+      },
+      media: {
+        enabled: el('md-enabled').checked,
+        mediaTeamRoleId: el('md-team-role').value,
+        managementMinRoleId: el('md-mgmt-role').value,
+        approverMinRoleId: el('md-approver-role').value,
+        approvalsChannelId: el('md-approvals-ch').value,
+        showcaseChannelId: el('md-showcase-ch').value,
       },
       backups: {
         autoDaily: el('bk-auto-daily').checked,
