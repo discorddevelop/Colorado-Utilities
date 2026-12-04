@@ -199,7 +199,7 @@ async function processDailyBackupAndInactivity(client) {
 
 export function startScheduler(client) {
   if (intervalHandle) return;
-  logInfo('scheduler', 'Started 30-second background scheduler.');
+  logInfo('scheduler', 'Started 5-second background scheduler.');
 
   intervalHandle = setInterval(async () => {
     if (!client?.isReady() || !isDatabaseConnected()) return;
@@ -213,5 +213,5 @@ export function startScheduler(client) {
     } catch (err) {
       logError('scheduler', err);
     }
-  }, 30_000);
+  }, 5_000);
 }

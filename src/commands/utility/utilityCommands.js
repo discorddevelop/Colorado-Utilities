@@ -76,11 +76,34 @@ export const commands = [
     defaultAccess: 'staff',
     data: new SlashCommandBuilder()
       .setName('say')
-      .setDescription('Send a plain message through the bot in this channel')
-      .addStringOption((o) => o.setName('message').setDescription('Message text').setRequired(true)),
+      .setDescription('Send a message through the bot with optional subtext ping')
+      .addStringOption((o) => o.setName('message').setDescription('Message text').setRequired(true))
+      .addRoleOption((o) => o.setName('ping').setDescription('Optional role to ping at the bottom as -# @role').setRequired(false))
+      .addStringOption((o) =>
+        o
+          .setName('ping_global')
+          .setDescription('Optional @here or @everyone ping at the bottom')
+          .addChoices({ name: '@here', value: '@here' }, { name: '@everyone', value: '@everyone' })
+          .setRequired(false)
+      ),
     async execute(interaction) {
       const text = interaction.options.getString('message', true);
-      await interaction.channel.send({ content: text, allowedMentions: { parse: [] } });
+      const pingRole = interaction.options.getRole('ping');
+      const pingGlobal = interaction.options.getString('ping_global');
+
+      const pings = [];
+      const allowedMentions = { parse: [] };
+      if (pingRole) {
+        pings.push(`<@&${pingRole.id}>`);
+        allowedMentions.roles = [pingRole.id];
+      }
+      if (pingGlobal) {
+        pings.push(pingGlobal);
+        allowedMentions.parse.push('everyone');
+      }
+
+      const content = pings.length ? `${text}\n-# ${pings.join(' ')}` : text;
+      await interaction.channel.send({ content, allowedMentions });
       return interaction.reply({ content: 'Message sent.', ephemeral: true });
     },
   },
