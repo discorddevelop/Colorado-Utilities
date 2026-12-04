@@ -50,17 +50,23 @@ export async function openTicketForUser(guild, user, category = 'General Support
     },
   ];
 
-  const staffRoleId = ticketCfg.staffRoleId || config.settings?.roles?.staff;
-  if (staffRoleId && guild.roles.cache.has(staffRoleId)) {
-    overwrites.push({
-      id: staffRoleId,
-      allow: [
-        PermissionFlagsBits.ViewChannel,
-        PermissionFlagsBits.SendMessages,
-        PermissionFlagsBits.ReadMessageHistory,
-        PermissionFlagsBits.AttachFiles,
-      ],
-    });
+  const categoryRoleId = ticketCfg.categoryRoles?.[category] || ticketCfg.staffRoleId || config.settings?.roles?.staff;
+  if (categoryRoleId && guild.roles.cache.has(categoryRoleId)) {
+    const minRolePos = guild.roles.cache.get(categoryRoleId).position;
+    const accessRoles = guild.roles.cache.filter(
+      (r) => r.id !== guild.id && !r.managed && r.position >= minRolePos
+    );
+    for (const r of accessRoles.values()) {
+      overwrites.push({
+        id: r.id,
+        allow: [
+          PermissionFlagsBits.ViewChannel,
+          PermissionFlagsBits.SendMessages,
+          PermissionFlagsBits.ReadMessageHistory,
+          PermissionFlagsBits.AttachFiles,
+        ],
+      });
+    }
   }
 
   const channel = await guild.channels.create({
@@ -92,7 +98,7 @@ export async function openTicketForUser(guild, user, category = 'General Support
     new ButtonBuilder().setCustomId(`ticket_close:${channel.id}`).setLabel('Close Ticket').setStyle(ButtonStyle.Danger)
   );
 
-  const ping = staffRoleId ? `<@&${staffRoleId}>` : '';
+  const ping = categoryRoleId ? `<@&${categoryRoleId}>` : '';
   await channel.send({ content: `${ping} <@${user.id}>`.trim(), embeds: [embed], components: [row] });
 
   await sendAuditLog(guild.client, 'ticketLogs', {

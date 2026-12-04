@@ -325,9 +325,11 @@ function createRandomMathChallenge() {
 
 function showMathVerificationModal(interaction) {
   const challenge = createRandomMathChallenge();
+  const nonce = `${Date.now()}_${Math.floor(Math.random() * 10000)}`;
   pendingCaptchas.set(interaction.user.id, { answer: challenge.answer, expiresAt: Date.now() + 180_000 });
 
-  const modal = new ModalBuilder().setCustomId('verify_captcha_modal').setTitle('Verification Check');
+  // Unique customId per attempt prevents Discord from caching the previous modal prompt or input.
+  const modal = new ModalBuilder().setCustomId(`verify_captcha_modal:${nonce}`).setTitle('Verification Check');
   const input = new TextInputBuilder()
     .setCustomId('captcha_answer')
     .setLabel(challenge.prompt)
@@ -366,7 +368,7 @@ function showMathVerificationModal(interaction) {
     return showMathVerificationModal(interaction);
   }
 
-  if (id === 'verify_captcha_modal' && interaction.isModalSubmit()) {
+  if (id.startsWith('verify_captcha_modal') && interaction.isModalSubmit()) {
     const record = pendingCaptchas.get(interaction.user.id);
     pendingCaptchas.delete(interaction.user.id);
 

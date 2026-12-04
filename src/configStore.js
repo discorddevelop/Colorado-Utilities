@@ -128,6 +128,7 @@ export function createDefaultConfig() {
         closedCategoryId: '',
         staffRoleId: '',
         categories: ['General Support', 'Staff Report', 'Ban Appeal'],
+        categoryRoles: {},
       },
       staff: {
         hierarchyRoleIds: [],
@@ -477,12 +478,21 @@ export async function updateSettings(patch, actorLabel = 'admin') {
           .split(/[\n,]+/)
           .map((c) => c.trim())
           .filter(Boolean);
+    const categories = rawCats.length ? rawCats.slice(0, 15) : ['General Support'];
+    const categoryRoles = {};
+    if (patch.tickets.categoryRoles && typeof patch.tickets.categoryRoles === 'object') {
+      for (const cat of categories) {
+        const roleId = sanitizeId(patch.tickets.categoryRoles[cat]);
+        if (roleId) categoryRoles[cat] = roleId;
+      }
+    }
     sanitized.tickets = {
       enabled: Boolean(patch.tickets.enabled),
       categoryId: sanitizeId(patch.tickets.categoryId),
       closedCategoryId: sanitizeId(patch.tickets.closedCategoryId),
       staffRoleId: sanitizeId(patch.tickets.staffRoleId),
-      categories: rawCats.length ? rawCats.slice(0, 15) : ['General Support'],
+      categories,
+      categoryRoles,
     };
   }
 
