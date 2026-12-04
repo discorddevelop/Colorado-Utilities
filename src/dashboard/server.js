@@ -514,7 +514,10 @@ export function createDashboardApp(client) {
     if (row.message_id && !forceRepost) {
       const existing = await ch.messages.fetch(row.message_id).catch(() => null);
       if (existing && existing.author?.id === client.user?.id) {
-        await existing.edit(payload);
+        await existing.edit({
+          content: payload.content ?? '',
+          embeds: payload.embeds,
+        });
         return existing.id;
       }
     }
@@ -583,7 +586,8 @@ export function createDashboardApp(client) {
         row = inserted.rows[0];
       }
 
-      if (req.body?.postNow && row) {
+      const shouldSyncLive = Boolean(req.body?.postNow) || Boolean(id && row?.message_id);
+      if (shouldSyncLive && row) {
         const msgId = await publishSavedEmbed(row, Boolean(req.body?.repost));
         row.message_id = msgId;
       }
