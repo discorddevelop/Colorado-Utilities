@@ -21,8 +21,12 @@ import {
   getDevUserId,
   getStorageInfo,
   updateAdminAccess,
+  updateBotAdmins,
+  updateCommandPermissions,
+  updateMaintenance,
   updateSettings,
 } from '../configStore.js';
+import { isDatabaseConnected, query } from '../db.js';
 import {
   clearErrors,
   clearLogs,
@@ -34,7 +38,13 @@ import {
 } from '../utils/logger.js';
 import { getSystemMetrics } from '../utils/metrics.js';
 import { clearCommandLogs, getCommandLogs } from '../utils/commandLogger.js';
-import { loadCommands, registerGuildCommands } from '../handlers/commandHandler.js';
+import { createDatabaseBackup } from '../utils/scheduler.js';
+import {
+  getDevOnlyCommandNames,
+  getEditableCommandsList,
+  loadCommands,
+  registerGuildCommands,
+} from '../handlers/commandHandler.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -46,8 +56,7 @@ function getAllowedAdminOrigins() {
 }
 
 function getPrimaryAdminUrl() {
-  const list = getAllowedAdminOrigins();
-  return list[0] || '';
+  return getAllowedAdminOrigins()[0] || '';
 }
 
 function getDevSessionFromReq(req) {
@@ -77,14 +86,8 @@ export function createDashboardApp(client) {
     origin(origin, callback) {
       if (!origin) return callback(null, true);
       const allowed = getAllowedAdminOrigins();
-      if (allowed.length === 0) {
-        return callback(null, false);
-      }
-      const normalized = origin.replace(/\/+$/, '');
-      if (allowed.includes(normalized)) {
-        return callback(null, true);
-      }
-      return callback(null, false);
+      if (!allowed.length) return callback(null, false);
+      return callback(null, allowed.includes(origin.replace(/\/+$/, '')));
     },
     methods: ['GET', 'POST', 'PATCH', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization'],
@@ -99,13 +102,10 @@ export function createDashboardApp(client) {
     });
   });
 
-  // --- OAuth2 Routes ---
-
   app.get('/auth/dev/login', (req, res) => {
     try {
       const state = createOAuthState('dev', '/');
-      const url = buildDiscordAuthorizeUrl(req, state);
-      res.redirect(url);
+      res.redirect(buildDiscordAuthorizeUrl(req, state));
     } catch (err) {
       logError('auth', err, { route: '/auth/dev/login' });
       res.status(500).send(`OAuth2 configuration error: ${err.message}`);
@@ -126,19 +126,16 @@ export function createDashboardApp(client) {
             safeReturn = requestedReturn;
           }
         } catch {
-          // Ignore malformed returnTo
+          // Ignore malformed returnTo.
         }
       }
 
       if (!safeReturn) {
-        return res
-          .status(500)
-          .send('ADMIN_PAGES_URL is not configured on the bot server yet.');
+        return res.status(500).send('Admin Panel URL is not configured on the bot server.');
       }
 
       const state = createOAuthState('admin', safeReturn);
-      const url = buildDiscordAuthorizeUrl(req, state);
-      res.redirect(url);
+      res.redirect(buildDiscordAuthorizeUrl(req, state));
     } catch (err) {
       logError('auth', err, { route: '/auth/admin/login' });
       res.status(500).send(`OAuth2 configuration error: ${err.message}`);
@@ -151,7 +148,7 @@ export function createDashboardApp(client) {
 
     const stateData = consumeOAuthState(state);
     if (!code || !stateData) {
-      return res.status(400).send('Invalid or expired OAuth2 session. Please go back and try signing in again.');
+      return res.status(400).send('Invalid or expired OAuth2 session. Go back and sign in again.');
     }
 
     try {
@@ -159,27 +156,26 @@ export function createDashboardApp(client) {
 
       if (stateData.target === 'dev') {
         if (user.id !== getDevUserId()) {
-          logWarn('auth', `Blocked unauthorized Dev Panel login attempt by ${user.username} (${user.id})`);
+          logWarn('auth', `Blocked unauthorized Bot Admin Panel login by ${user.username} (${user.id})`);
           return res.redirect('/?authError=forbidden');
         }
         const token = signSession({ scope: 'dev', user });
         setDevSessionCookie(res, req, token);
-        logInfo('auth', `Developer signed into Dev Console: ${user.username} (${user.id})`);
+        logInfo('auth', `Developer signed into Bot Admin Panel: ${user.username} (${user.id})`);
         return res.redirect('/');
       }
 
-      // Admin portal login (Cloudflare Pages)
       const access = await evaluateAdminAccess(client, user.id);
       const returnUrl = stateData.returnTo || getPrimaryAdminUrl();
 
       if (!access.allowed) {
-        logWarn('auth', `Denied Admin Portal login for ${user.username} (${user.id}): ${access.reason}`);
+        logWarn('auth', `Denied Admin Panel login for ${user.username} (${user.id}): ${access.reason}`);
         const sep = returnUrl.includes('#') ? '&' : '#';
         return res.redirect(`${returnUrl}${sep}authError=${encodeURIComponent(access.reason)}`);
       }
 
       const token = signSession({ scope: 'admin', user });
-      logInfo('auth', `Admin signed into Pages Portal: ${user.username} (${user.id}) via ${access.reason}`);
+      logInfo('auth', `Admin signed into Admin Panel: ${user.username} (${user.id}) via ${access.reason}`);
       const sep = returnUrl.includes('#') ? '&' : '#';
       return res.redirect(`${returnUrl}${sep}token=${encodeURIComponent(token)}`);
     } catch (err) {
@@ -197,13 +193,9 @@ export function createDashboardApp(client) {
     res.json({ ok: true });
   });
 
-  // --- Dev Panel API (Strictly DEV_USER_ID only) ---
-
   function requireDev(req, res, next) {
     const session = getDevSessionFromReq(req);
-    if (!session) {
-      return res.status(401).json({ error: 'Developer authentication required.' });
-    }
+    if (!session) return res.status(401).json({ error: 'Developer authentication required.' });
     req.devUser = session.user;
     return next();
   }
@@ -217,10 +209,12 @@ export function createDashboardApp(client) {
         oauthConfigured: Boolean(process.env.DISCORD_CLIENT_ID && process.env.DISCORD_CLIENT_SECRET),
       });
     }
+    const config = getConfig();
     return res.json({
       authenticated: true,
       user: session.user,
       adminPagesUrl: getPrimaryAdminUrl() || null,
+      maintenance: config.maintenance,
     });
   });
 
@@ -251,7 +245,6 @@ export function createDashboardApp(client) {
       await clearCommandLogs();
       res.json({ ok: true });
     } catch (err) {
-      logError('devApi', err, { route: '/api/dev/command-logs/clear' });
       res.status(500).json({ error: err.message });
     }
   });
@@ -292,11 +285,46 @@ export function createDashboardApp(client) {
     }
   });
 
+  app.post('/api/dev/maintenance', requireDev, async (req, res) => {
+    try {
+      const m = await updateMaintenance(req.body?.enabled, req.body?.reason);
+      res.json({ ok: true, maintenance: m });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.post('/api/dev/restart', requireDev, (_req, res) => {
+    logWarn('devApi', 'Developer requested container restart.');
+    res.json({ ok: true, message: 'Restarting container...' });
+    setTimeout(() => process.exit(0), 600);
+  });
+
+  app.get('/api/dev/backups', requireDev, async (_req, res) => {
+    if (!isDatabaseConnected()) return res.json({ backups: [] });
+    try {
+      const rows = await query('SELECT id, created_by, created_at FROM db_backups ORDER BY id DESC LIMIT 14');
+      res.json({ backups: rows.rows });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.post('/api/dev/backups', requireDev, async (req, res) => {
+    try {
+      const row = await createDatabaseBackup(req.devUser.username);
+      res.json({ ok: true, backup: row });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
   app.get('/api/dev/access', requireDev, (_req, res) => {
     const config = getConfig();
     const guild = getGuildSnapshot(client);
     res.json({
       adminAccess: config.adminAccess,
+      botAdmins: config.botAdmins || { roleIds: [], userIds: [] },
       guildRoles: guild.roles,
       guildConnected: guild.connected,
       guildName: guild.name,
@@ -314,19 +342,22 @@ export function createDashboardApp(client) {
     }
   });
 
-  // --- Admin Portal API (Cloudflare Pages, CORS + Bearer Token) ---
+  app.patch('/api/dev/bot-admins', requireDev, async (req, res) => {
+    try {
+      const updated = await updateBotAdmins(req.body || {});
+      res.json({ ok: true, botAdmins: updated });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
 
   app.use('/api/admin', adminCors);
 
   async function requireAdmin(req, res, next) {
     const session = getAdminBearerFromReq(req);
-    if (!session) {
-      return res.status(401).json({ error: 'Authentication required.' });
-    }
+    if (!session) return res.status(401).json({ error: 'Authentication required.' });
     const access = await evaluateAdminAccess(client, session.user.id);
-    if (!access.allowed) {
-      return res.status(403).json({ error: access.reason });
-    }
+    if (!access.allowed) return res.status(403).json({ error: access.reason });
     req.adminUser = session.user;
     req.adminAccessReason = access.reason;
     return next();
@@ -370,7 +401,24 @@ export function createDashboardApp(client) {
     }
   });
 
-  // --- Static Dev Panel SPA ---
+  app.get('/api/admin/commands', requireAdmin, (_req, res) => {
+    const config = getConfig();
+    res.json({
+      commands: getEditableCommandsList(client),
+      permissions: config.commandPermissions || {},
+    });
+  });
+
+  app.patch('/api/admin/commands', requireAdmin, async (req, res) => {
+    try {
+      const blocked = getDevOnlyCommandNames(client);
+      const updated = await updateCommandPermissions(req.body?.permissions || req.body || {}, blocked);
+      res.json({ ok: true, permissions: updated });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
   app.use(express.static(PUBLIC_DIR));
 
   app.get('/{*splat}', (req, res, next) => {
@@ -386,8 +434,7 @@ export function createDashboardApp(client) {
 export function startDashboardServer(client) {
   const app = createDashboardApp(client);
   const port = Number(process.env.PORT) || APP_CONFIG.port;
-  const server = app.listen(port, '0.0.0.0', () => {
-    logInfo('dashboard', `Developer Console & Admin API listening on port ${port}`);
+  return app.listen(port, '0.0.0.0', () => {
+    logInfo('dashboard', `Bot Admin Panel & Admin API listening on port ${port}`);
   });
-  return server;
 }

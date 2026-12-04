@@ -11,7 +11,7 @@ const DATA_DIR = path.resolve(APP_CONFIG.dataDir);
 const CONFIG_FILE = path.join(DATA_DIR, 'config.json');
 const DB_CONFIG_KEY = 'main';
 
-function createDefaultConfig() {
+export function createDefaultConfig() {
   return {
     guildId: DEFAULT_GUILD_ID,
     devUserId: DEFAULT_DEV_USER_ID,
@@ -20,21 +20,92 @@ function createDefaultConfig() {
       allowedUserIds: [],
       allowedRoleIds: [],
     },
+    botAdmins: {
+      roleIds: [],
+      userIds: [],
+    },
+    commandPermissions: {},
+    maintenance: {
+      enabled: false,
+      reason: 'Scheduled bot maintenance.',
+    },
     settings: {
       serverName: 'Texas State Roleplay',
-      brandColor: '#1d4ed8',
+      brandColor: '#1d3557',
       prefix: '.',
+      inviteUrl: '',
       channels: {
         logs: '',
+        modLogs: '',
+        memberLogs: '',
+        messageLogs: '',
+        roleLogs: '',
+        voiceLogs: '',
+        ticketLogs: '',
+        roleRequestChannel: '',
+        roleRequestLogs: '',
+        staffLogs: '',
+        staffReports: '',
+        loaChannel: '',
         welcome: '',
+        goodbye: '',
+        verification: '',
+        suggestions: '',
         announcements: '',
       },
       roles: {
         staff: '',
         moderator: '',
         verified: '',
+        unverified: '',
       },
-      modules: {},
+      welcome: {
+        enabled: false,
+        title: 'Welcome to Texas State Roleplay',
+        message: 'Welcome {user} to {server}. Read the rules and verify to get started.',
+        goodbyeEnabled: false,
+        goodbyeMessage: '{user} has left {server}.',
+      },
+      verification: {
+        enabled: false,
+        requireRules: true,
+        antiBotChallenge: true,
+        rulesText: 'Follow Discord Terms of Service, respect all members, and follow ER:LC roleplay rules.',
+      },
+      automod: {
+        enabled: false,
+        antiSpam: false,
+        spamLimit: 6,
+        spamWindowSec: 5,
+        antiRaid: false,
+        raidThreshold: 8,
+        raidWindowSec: 15,
+        antiMassMention: false,
+        maxMentions: 5,
+        antiInvite: false,
+        wordFilter: false,
+        filteredWords: [],
+      },
+      roleRequests: {
+        enabled: true,
+        cooldownSeconds: 300,
+        requestableRoleIds: [],
+      },
+      tickets: {
+        enabled: true,
+        categoryId: '',
+        closedCategoryId: '',
+        staffRoleId: '',
+        categories: ['General Support', 'Staff Report', 'Ban Appeal'],
+      },
+      staff: {
+        hierarchyRoleIds: [],
+        inactivityDays: 7,
+        inactivityChannelId: '',
+      },
+      backups: {
+        autoDaily: true,
+      },
     },
   };
 }
@@ -63,7 +134,7 @@ function mergeDeep(base, patch) {
   return output;
 }
 
-function sanitizeIdList(list) {
+export function sanitizeIdList(list) {
   if (!Array.isArray(list)) return [];
   const unique = new Set();
   for (const raw of list) {
@@ -73,6 +144,11 @@ function sanitizeIdList(list) {
     }
   }
   return Array.from(unique);
+}
+
+function sanitizeId(value) {
+  const cleaned = String(value || '').trim();
+  return /^\d{17,22}$/.test(cleaned) ? cleaned : '';
 }
 
 async function persist() {
@@ -176,26 +252,63 @@ export async function updateAdminAccess(patch) {
   };
 
   state = { ...state, adminAccess: next };
-  try {
-    await persist();
-    logInfo('configStore', 'Updated Admin Portal access rules.', {
-      allowGuildOwner: next.allowGuildOwner,
-      users: next.allowedUserIds.length,
-      roles: next.allowedRoleIds.length,
-    });
-  } catch (err) {
-    logError('configStore', err, { action: 'updateAdminAccess' });
-    throw err;
-  }
+  await persist();
+  logInfo('configStore', 'Updated Admin Panel access rules.');
   return state.adminAccess;
 }
 
-export async function updateSettings(patch, actorLabel = 'admin') {
-  if (!patch || typeof patch !== 'object') {
-    return state.settings;
+export async function updateBotAdmins(patch) {
+  const next = {
+    roleIds: patch.roleIds !== undefined ? sanitizeIdList(patch.roleIds) : state.botAdmins.roleIds,
+    userIds: patch.userIds !== undefined ? sanitizeIdList(patch.userIds) : state.botAdmins.userIds,
+  };
+
+  state = { ...state, botAdmins: next };
+  await persist();
+  logInfo('configStore', 'Updated global Bot Admins.', {
+    roles: next.roleIds.length,
+    users: next.userIds.length,
+  });
+  return state.botAdmins;
+}
+
+export async function updateMaintenance(enabled, reason = null) {
+  state = {
+    ...state,
+    maintenance: {
+      enabled: Boolean(enabled),
+      reason: typeof reason === 'string' && reason.trim() ? reason.trim().slice(0, 200) : state.maintenance.reason,
+    },
+  };
+  await persist();
+  logInfo('configStore', `Maintenance mode ${state.maintenance.enabled ? 'enabled' : 'disabled'}.`);
+  return state.maintenance;
+}
+
+export async function updateCommandPermissions(patch, blockedNames = new Set()) {
+  if (!patch || typeof patch !== 'object') return state.commandPermissions;
+
+  const next = { ...state.commandPermissions };
+  for (const [cmdName, rule] of Object.entries(patch)) {
+    if (blockedNames.has(cmdName)) continue;
+    if (!rule || typeof rule !== 'object') continue;
+    next[cmdName] = {
+      minRoleId: sanitizeId(rule.minRoleId),
+      allowEveryone: Boolean(rule.allowEveryone),
+    };
   }
 
+  state = { ...state, commandPermissions: next };
+  await persist();
+  logInfo('configStore', 'Updated command permissions.');
+  return state.commandPermissions;
+}
+
+export async function updateSettings(patch, actorLabel = 'admin') {
+  if (!patch || typeof patch !== 'object') return state.settings;
+
   const sanitized = {};
+
   if (typeof patch.serverName === 'string') {
     sanitized.serverName = patch.serverName.trim().slice(0, 80) || 'Texas State Roleplay';
   }
@@ -205,25 +318,103 @@ export async function updateSettings(patch, actorLabel = 'admin') {
   if (typeof patch.prefix === 'string') {
     sanitized.prefix = patch.prefix.trim().slice(0, 4) || '.';
   }
+  if (typeof patch.inviteUrl === 'string') {
+    sanitized.inviteUrl = patch.inviteUrl.trim().slice(0, 200);
+  }
+
   if (patch.channels && typeof patch.channels === 'object') {
     sanitized.channels = {};
     for (const [k, v] of Object.entries(patch.channels)) {
-      const val = String(v || '').trim();
-      sanitized.channels[k] = /^\d{17,22}$/.test(val) ? val : '';
+      sanitized.channels[k] = sanitizeId(v);
     }
   }
+
   if (patch.roles && typeof patch.roles === 'object') {
     sanitized.roles = {};
     for (const [k, v] of Object.entries(patch.roles)) {
-      const val = String(v || '').trim();
-      sanitized.roles[k] = /^\d{17,22}$/.test(val) ? val : '';
+      sanitized.roles[k] = sanitizeId(v);
     }
   }
-  if (patch.modules && typeof patch.modules === 'object') {
-    sanitized.modules = {};
-    for (const [k, v] of Object.entries(patch.modules)) {
-      sanitized.modules[k] = Boolean(v);
-    }
+
+  if (patch.welcome && typeof patch.welcome === 'object') {
+    sanitized.welcome = {
+      enabled: Boolean(patch.welcome.enabled),
+      title: String(patch.welcome.title || 'Welcome to Texas State Roleplay').slice(0, 120),
+      message: String(patch.welcome.message || '').slice(0, 1500),
+      goodbyeEnabled: Boolean(patch.welcome.goodbyeEnabled),
+      goodbyeMessage: String(patch.welcome.goodbyeMessage || '').slice(0, 1000),
+    };
+  }
+
+  if (patch.verification && typeof patch.verification === 'object') {
+    sanitized.verification = {
+      enabled: Boolean(patch.verification.enabled),
+      requireRules: Boolean(patch.verification.requireRules),
+      antiBotChallenge: Boolean(patch.verification.antiBotChallenge),
+      rulesText: String(patch.verification.rulesText || '').slice(0, 2000),
+    };
+  }
+
+  if (patch.automod && typeof patch.automod === 'object') {
+    const words = Array.isArray(patch.automod.filteredWords)
+      ? patch.automod.filteredWords
+      : String(patch.automod.filteredWords || '')
+          .split(/[\n,]+/)
+          .map((w) => w.trim().toLowerCase())
+          .filter(Boolean);
+
+    sanitized.automod = {
+      enabled: Boolean(patch.automod.enabled),
+      antiSpam: Boolean(patch.automod.antiSpam),
+      spamLimit: Math.min(Math.max(Number(patch.automod.spamLimit) || 6, 3), 25),
+      spamWindowSec: Math.min(Math.max(Number(patch.automod.spamWindowSec) || 5, 2), 60),
+      antiRaid: Boolean(patch.automod.antiRaid),
+      raidThreshold: Math.min(Math.max(Number(patch.automod.raidThreshold) || 8, 3), 50),
+      raidWindowSec: Math.min(Math.max(Number(patch.automod.raidWindowSec) || 15, 5), 120),
+      antiMassMention: Boolean(patch.automod.antiMassMention),
+      maxMentions: Math.min(Math.max(Number(patch.automod.maxMentions) || 5, 2), 30),
+      antiInvite: Boolean(patch.automod.antiInvite),
+      wordFilter: Boolean(patch.automod.wordFilter),
+      filteredWords: Array.from(new Set(words)).slice(0, 200),
+    };
+  }
+
+  if (patch.roleRequests && typeof patch.roleRequests === 'object') {
+    sanitized.roleRequests = {
+      enabled: Boolean(patch.roleRequests.enabled),
+      cooldownSeconds: Math.min(Math.max(Number(patch.roleRequests.cooldownSeconds) || 300, 10), 86400),
+      requestableRoleIds: sanitizeIdList(patch.roleRequests.requestableRoleIds),
+    };
+  }
+
+  if (patch.tickets && typeof patch.tickets === 'object') {
+    const rawCats = Array.isArray(patch.tickets.categories)
+      ? patch.tickets.categories
+      : String(patch.tickets.categories || '')
+          .split(/[\n,]+/)
+          .map((c) => c.trim())
+          .filter(Boolean);
+    sanitized.tickets = {
+      enabled: Boolean(patch.tickets.enabled),
+      categoryId: sanitizeId(patch.tickets.categoryId),
+      closedCategoryId: sanitizeId(patch.tickets.closedCategoryId),
+      staffRoleId: sanitizeId(patch.tickets.staffRoleId),
+      categories: rawCats.length ? rawCats.slice(0, 15) : ['General Support'],
+    };
+  }
+
+  if (patch.staff && typeof patch.staff === 'object') {
+    sanitized.staff = {
+      hierarchyRoleIds: sanitizeIdList(patch.staff.hierarchyRoleIds),
+      inactivityDays: Math.min(Math.max(Number(patch.staff.inactivityDays) || 7, 1), 90),
+      inactivityChannelId: sanitizeId(patch.staff.inactivityChannelId),
+    };
+  }
+
+  if (patch.backups && typeof patch.backups === 'object') {
+    sanitized.backups = {
+      autoDaily: Boolean(patch.backups.autoDaily),
+    };
   }
 
   state = {

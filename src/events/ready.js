@@ -1,6 +1,7 @@
 import { Events } from 'discord.js';
 import { registerGuildCommands } from '../handlers/commandHandler.js';
 import { getGuildId } from '../configStore.js';
+import { startScheduler } from '../utils/scheduler.js';
 import { logError, logInfo, logWarn } from '../utils/logger.js';
 
 export default {
@@ -12,10 +13,12 @@ export default {
     const guildId = getGuildId();
     const guild = readyClient.guilds.cache.get(guildId);
     if (guild) {
-      logInfo('discord', `Connected to target guild: ${guild.name} (${guild.id}), members: ${guild.memberCount}`);
+      logInfo('discord', `Connected to ${guild.name} (${guild.id}), members: ${guild.memberCount}`);
     } else {
       logWarn('discord', `Target guild ${guildId} not found in client cache.`);
     }
+
+    startScheduler(readyClient);
 
     try {
       await registerGuildCommands(readyClient);

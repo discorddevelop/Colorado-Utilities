@@ -3,111 +3,121 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Texas Operations | Developer Console</title>
+  <title>Texas Operations | Bot Admin Panel</title>
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
   <div id="auth-gate" class="auth-gate" hidden>
     <main class="auth-card">
       <h1>Texas Operations</h1>
-      <p class="auth-subtitle">Developer Operations Console. Restricted to the bot developer account.</p>
-      <div id="auth-error" class="alert alert-error" role="alert" hidden></div>
-      <a href="/auth/dev/login" class="btn btn-primary btn-block" id="login-btn">Sign in with Discord</a>
-      <p class="auth-note" id="auth-config-note" hidden>
-        Discord OAuth2 credentials are not configured yet. Add DISCORD_CLIENT_ID and DISCORD_CLIENT_SECRET in Northflank.
+      <p class="subtitle">Bot Admin Panel. Restricted to the bot developer account.</p>
+      <div id="auth-error" class="notice notice-error" role="alert" hidden></div>
+      <a href="/auth/dev/login" class="btn btn-primary btn-block">Sign in with Discord</a>
+      <p class="field-hint" id="auth-config-note" hidden>
+        OAuth2 credentials are missing. Check DISCORD_CLIENT_ID and DISCORD_CLIENT_SECRET in .env.
       </p>
     </main>
   </div>
 
   <div id="app-shell" class="app-shell" hidden>
     <header class="topbar">
-      <div class="topbar-brand">
+      <div class="brand-group">
         <h1>Texas Operations</h1>
-        <span class="status-badge" id="bot-status-badge" data-state="offline">Bot Offline</span>
+        <span class="state-pill" id="bot-status-badge" data-state="offline">Offline</span>
+        <span class="state-pill state-warn" id="maint-badge" hidden>Maintenance</span>
       </div>
       <div class="topbar-actions">
-        <button type="button" class="btn btn-secondary" id="reload-commands-btn">Reload Commands</button>
+        <button type="button" class="btn btn-secondary" id="reload-commands-btn">Sync Slash Commands</button>
         <div class="user-chip" id="dev-user-chip"></div>
         <button type="button" class="btn btn-ghost" id="logout-btn">Sign Out</button>
       </div>
     </header>
 
-    <nav class="tab-bar" aria-label="Console sections">
-      <button type="button" class="tab-btn active" data-tab="overview">Resources &amp; Status</button>
-      <button type="button" class="tab-btn" data-tab="commands">Command Logs <span class="count-pill" id="tab-cmd-count">0</span></button>
-      <button type="button" class="tab-btn" data-tab="logs">Live Logs <span class="count-pill" id="tab-log-count">0</span></button>
-      <button type="button" class="tab-btn" data-tab="errors">Errors <span class="count-pill count-error" id="tab-error-count">0</span></button>
-      <button type="button" class="tab-btn" data-tab="access">Admin Website Access</button>
+    <nav class="nav-tabs" aria-label="Bot Admin Panel sections">
+      <button type="button" class="tab-btn active" data-tab="overview">System</button>
+      <button type="button" class="tab-btn" data-tab="commands">Command Logs <span class="tab-count" id="tab-cmd-count">0</span></button>
+      <button type="button" class="tab-btn" data-tab="logs">Runtime Logs <span class="tab-count" id="tab-log-count">0</span></button>
+      <button type="button" class="tab-btn" data-tab="errors">Errors <span class="tab-count tab-count-err" id="tab-error-count">0</span></button>
+      <button type="button" class="tab-btn" data-tab="access">Admins &amp; Access</button>
+      <button type="button" class="tab-btn" data-tab="backups">Backups</button>
     </nav>
 
-    <main class="main-content">
+    <main class="workspace">
       <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
-      <!-- TAB: Overview & Resources -->
-      <section id="panel-overview" class="panel" aria-label="Resources and Status">
-        <div class="section-header">
+      <section id="panel-overview" class="panel" aria-label="System Overview">
+        <div class="panel-head">
           <div>
-            <h2>Runtime &amp; Resource Monitor</h2>
-            <p class="muted" id="metrics-updated">Loading telemetry...</p>
+            <h2>System &amp; Resources</h2>
+            <p class="subtitle" id="metrics-updated">Loading runtime metrics...</p>
           </div>
-          <div class="inline-controls">
-            <button type="button" class="btn btn-secondary" id="refresh-metrics-btn">Refresh Now</button>
+          <div class="action-row">
+            <button type="button" class="btn btn-secondary" id="refresh-metrics-btn">Refresh</button>
+            <button type="button" class="btn btn-danger" id="restart-bot-btn">Restart Bot</button>
           </div>
         </div>
 
-        <div id="storage-warning" class="alert alert-warn" hidden>
-          <strong>Ephemeral storage active:</strong> Database is not connected yet (<code id="storage-path-warn"></code>). Add <code>DATABASE_URL</code> from your Northflank PostgreSQL addon into <code>.env</code> so settings persist across redeploys.
+        <div id="storage-warning" class="notice notice-warn" hidden>
+          <strong>Ephemeral storage active:</strong> Database not connected (<code id="storage-path-warn"></code>). Check <code>DATABASE_URL</code> in <code>.env</code>.
         </div>
 
-        <div class="metrics-grid">
-          <article class="metric-box">
-            <span class="metric-label">Process Memory (RSS)</span>
-            <strong class="metric-value" id="metric-rss">--</strong>
-            <span class="metric-sub" id="metric-heap">Heap: --</span>
-          </article>
-          <article class="metric-box">
-            <span class="metric-label">CPU Usage</span>
-            <strong class="metric-value" id="metric-cpu">--</strong>
-            <span class="metric-sub" id="metric-node">Node: --</span>
-          </article>
-          <article class="metric-box">
-            <span class="metric-label">Uptime</span>
-            <strong class="metric-value" id="metric-uptime">--</strong>
-            <span class="metric-sub" id="metric-pid">PID: --</span>
-          </article>
-          <article class="metric-box">
-            <span class="metric-label">Discord Gateway Ping</span>
-            <strong class="metric-value" id="metric-ping">--</strong>
-            <span class="metric-sub" id="metric-bot-tag">Account: --</span>
-          </article>
+        <div class="telemetry-strip">
+          <div class="telemetry-item">
+            <span class="telemetry-label">Memory (RSS)</span>
+            <strong class="telemetry-value" id="metric-rss">--</strong>
+            <span class="telemetry-sub" id="metric-heap">Heap: --</span>
+          </div>
+          <div class="telemetry-item">
+            <span class="telemetry-label">CPU Load</span>
+            <strong class="telemetry-value" id="metric-cpu">--</strong>
+            <span class="telemetry-sub" id="metric-node">Node: --</span>
+          </div>
+          <div class="telemetry-item">
+            <span class="telemetry-label">Uptime</span>
+            <strong class="telemetry-value" id="metric-uptime">--</strong>
+            <span class="telemetry-sub" id="metric-pid">PID: --</span>
+          </div>
+          <div class="telemetry-item">
+            <span class="telemetry-label">Discord Gateway</span>
+            <strong class="telemetry-value" id="metric-ping">--</strong>
+            <span class="telemetry-sub" id="metric-bot-tag">Account: --</span>
+          </div>
         </div>
 
-        <div class="detail-split">
-          <section class="panel-card">
-            <h3>Target Server</h3>
-            <dl class="kv-list" id="guild-kv">
+        <div class="asymmetric-grid">
+          <section class="surface-block">
+            <h3>Connected Server &amp; Storage</h3>
+            <dl class="kv-grid" id="guild-kv">
               <dt>Status</dt><dd>Loading...</dd>
+            </dl>
+            <hr class="divider">
+            <dl class="kv-grid" id="storage-kv">
+              <dt>Backend</dt><dd>Loading...</dd>
             </dl>
           </section>
 
-          <section class="panel-card">
-            <h3>Container &amp; Storage</h3>
-            <dl class="kv-list" id="storage-kv">
-              <dt>Status</dt><dd>Loading...</dd>
-            </dl>
+          <section class="surface-block">
+            <h3>Maintenance Mode</h3>
+            <p class="subtitle">When enabled, only you and configured Bot Admins can run slash commands.</p>
+            <div class="field-group">
+              <label for="maint-reason-input">Maintenance notice</label>
+              <input type="text" id="maint-reason-input" class="input-control" placeholder="Scheduled bot maintenance.">
+            </div>
+            <div class="action-row">
+              <button type="button" class="btn btn-secondary" id="toggle-maint-btn">Enable Maintenance Mode</button>
+            </div>
           </section>
         </div>
       </section>
 
-      <!-- TAB: Command Logs -->
       <section id="panel-commands" class="panel" aria-label="Command Logs" hidden>
-        <div class="section-header">
+        <div class="panel-head">
           <div>
             <h2>Command Logs</h2>
-            <p class="muted">Persistent audit trail of every command executed on the bot.</p>
+            <p class="subtitle">Persistent audit log of every slash command run on the server.</p>
           </div>
-          <div class="inline-controls">
-            <label class="sr-only" for="cmd-status-filter">Filter by status</label>
+          <div class="action-row">
+            <label class="sr-only" for="cmd-status-filter">Status filter</label>
             <select id="cmd-status-filter" class="input-control">
               <option value="all">All statuses</option>
               <option value="ok">Success</option>
@@ -116,7 +126,7 @@
             <label class="sr-only" for="cmd-search-input">Search command logs</label>
             <input type="search" id="cmd-search-input" class="input-control" placeholder="Search command, user, channel...">
             <button type="button" class="btn btn-secondary" id="refresh-cmds-btn">Refresh</button>
-            <button type="button" class="btn btn-danger" id="clear-cmds-btn">Clear Command Logs</button>
+            <button type="button" class="btn btn-danger" id="clear-cmds-btn">Clear</button>
           </div>
         </div>
 
@@ -140,94 +150,135 @@
         </div>
       </section>
 
-      <!-- TAB: Live Logs -->
-      <section id="panel-logs" class="panel" aria-label="Live Logs" hidden>
-        <div class="section-header">
+      <section id="panel-logs" class="panel" aria-label="Runtime Logs" hidden>
+        <div class="panel-head">
           <div>
-            <h2>Live Logs</h2>
-            <p class="muted">In-memory buffer of the latest 500 runtime events.</p>
+            <h2>Runtime Logs</h2>
+            <p class="subtitle">Latest 500 process events in memory.</p>
           </div>
-          <div class="inline-controls">
-            <label class="sr-only" for="log-level-filter">Filter by level</label>
+          <div class="action-row">
+            <label class="sr-only" for="log-level-filter">Level filter</label>
             <select id="log-level-filter" class="input-control">
               <option value="all">All levels</option>
               <option value="info">Info</option>
               <option value="warn">Warn</option>
               <option value="error">Error</option>
             </select>
-            <label class="sr-only" for="log-search-input">Search logs</label>
-            <input type="search" id="log-search-input" class="input-control" placeholder="Search source or message...">
+            <label class="sr-only" for="log-search-input">Search runtime logs</label>
+            <input type="search" id="log-search-input" class="input-control" placeholder="Filter source or message...">
             <button type="button" class="btn btn-secondary" id="toggle-poll-btn" aria-pressed="true">Auto-refresh: On</button>
-            <button type="button" class="btn btn-danger" id="clear-logs-btn">Clear Logs</button>
+            <button type="button" class="btn btn-danger" id="clear-logs-btn">Clear</button>
           </div>
         </div>
 
         <div id="logs-container" class="log-stream" role="log" aria-live="off">
-          <p class="empty-state">Loading logs...</p>
+          <p class="empty-state">Loading runtime logs...</p>
         </div>
       </section>
 
-      <!-- TAB: Errors -->
       <section id="panel-errors" class="panel" aria-label="Error Tracker" hidden>
-        <div class="section-header">
+        <div class="panel-head">
           <div>
             <h2>Error Tracker</h2>
-            <p class="muted">Captured exceptions, command failures, and Discord client errors with stack traces.</p>
+            <p class="subtitle">Captured exceptions, command failures, and Discord client errors.</p>
           </div>
-          <div class="inline-controls">
+          <div class="action-row">
             <button type="button" class="btn btn-secondary" id="refresh-errors-btn">Refresh</button>
-            <button type="button" class="btn btn-danger" id="clear-errors-btn">Clear Errors</button>
+            <button type="button" class="btn btn-danger" id="clear-errors-btn">Clear</button>
           </div>
         </div>
-
         <div id="errors-container" class="error-list">
           <p class="empty-state">Loading errors...</p>
         </div>
       </section>
 
-      <!-- TAB: Admin Website Access -->
-      <section id="panel-access" class="panel" aria-label="Admin Website Access" hidden>
-        <div class="section-header">
+      <section id="panel-access" class="panel" aria-label="Admins and Access" hidden>
+        <div class="panel-head">
           <div>
-            <h2>Admin Website Access Control</h2>
-            <p class="muted">Choose who can sign into the Cloudflare Pages Admin Website to edit bot settings.</p>
-          </div>
-          <div class="inline-controls">
-            <button type="button" class="btn btn-primary" id="save-access-btn">Save Access Rules</button>
+            <h2>Global Bot Admins &amp; Admin Panel Access</h2>
+            <p class="subtitle">Control who has full bot command override and who can sign into the Cloudflare Admin Panel.</p>
           </div>
         </div>
 
-        <div id="admin-url-banner" class="panel-card compact-card" hidden>
-          <span>Admin Website URL:</span>
-          <a id="admin-url-link" href="#" target="_blank" rel="noopener noreferrer"></a>
-        </div>
+        <div class="split-sections">
+          <section class="surface-block">
+            <div class="block-head">
+              <div>
+                <h3>Global Bot Admins (All Commands Override)</h3>
+                <p class="subtitle">Users or roles listed here can run every non-developer command, similar to Discord Administrator. Developer-only commands (/bot-restart, /bot-maintenance, /bot-logs) remain locked to you.</p>
+              </div>
+              <button type="button" class="btn btn-primary" id="save-botadmins-btn">Save Bot Admins</button>
+            </div>
 
-        <form id="access-form" class="access-grid">
-          <section class="panel-card">
-            <h3>Owner &amp; User Allowlist</h3>
+            <div class="field-group">
+              <label for="botadmin-users-input">Bot Admin User IDs (one per line or comma-separated)</label>
+              <textarea id="botadmin-users-input" class="input-control textarea-mono" rows="3" placeholder="123456789012345678"></textarea>
+            </div>
+
+            <div class="field-group">
+              <label for="botadmin-role-search">Filter roles for Global Bot Admin override</label>
+              <input type="search" id="botadmin-role-search" class="input-control" placeholder="Search role name or ID...">
+            </div>
+            <div id="botadmin-roles-list" class="roles-checklist">
+              <p class="empty-state">Loading server roles...</p>
+            </div>
+          </section>
+
+          <section class="surface-block">
+            <div class="block-head">
+              <div>
+                <h3>Admin Panel Website Access</h3>
+                <p class="subtitle">Controls who can sign into <a id="admin-url-link" href="https://texas-operations.pages.dev" target="_blank" rel="noopener noreferrer">texas-operations.pages.dev</a>.</p>
+              </div>
+              <button type="button" class="btn btn-primary" id="save-access-btn">Save Panel Access</button>
+            </div>
+
             <label class="checkbox-row" for="allow-owner-checkbox">
               <input type="checkbox" id="allow-owner-checkbox">
-              <span>Automatically allow the Discord Server Owner (<code id="guild-owner-id">unknown</code>)</span>
+              <span>Allow Discord Server Owner automatically (<code id="guild-owner-id">unknown</code>)</span>
             </label>
 
             <div class="field-group">
-              <label for="allowed-users-input">Allowed Discord User IDs (one per line or comma-separated)</label>
-              <textarea id="allowed-users-input" class="input-control textarea-mono" rows="5" placeholder="123456789012345678"></textarea>
-              <p class="field-hint">Your developer ID is always allowed automatically.</p>
+              <label for="allowed-users-input">Allowed Panel User IDs</label>
+              <textarea id="allowed-users-input" class="input-control textarea-mono" rows="3" placeholder="123456789012345678"></textarea>
             </div>
-          </section>
 
-          <section class="panel-card">
-            <h3>Allowed Discord Roles</h3>
             <div class="field-group">
-              <label for="role-search-input">Filter server roles</label>
+              <label for="role-search-input">Filter roles allowed to open Admin Panel</label>
               <input type="search" id="role-search-input" class="input-control" placeholder="Search role name or ID...">
             </div>
             <div id="roles-checklist" class="roles-checklist">
-              <p class="empty-state">Loading roles from Discord...</p>
+              <p class="empty-state">Loading server roles...</p>
             </div>
           </section>
-        </form>
+        </div>
+      </section>
+
+      <section id="panel-backups" class="panel" aria-label="Database Backups" hidden>
+        <div class="panel-head">
+          <div>
+            <h2>PostgreSQL Backups</h2>
+            <p class="subtitle">Automated daily snapshots plus manual on-demand backups (latest 14 kept).</p>
+          </div>
+          <div class="action-row">
+            <button type="button" class="btn btn-secondary" id="refresh-backups-btn">Refresh</button>
+            <button type="button" class="btn btn-primary" id="create-backup-btn">Create Backup Now</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Backup ID</th>
+                <th>Created By</th>
+                <th>Timestamp</th>
+              </tr>
+            </thead>
+            <tbody id="backups-body">
+              <tr><td colspan="3" class="empty-state">Loading backups...</td></tr>
+            </tbody>
+          </table>
+        </div>
       </section>
     </main>
   </div>

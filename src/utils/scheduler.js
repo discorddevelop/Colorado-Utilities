@@ -1,0 +1,217 @@
+import { EmbedBuilder } from 'discord.js';
+import { getConfig, getGuildId } from '../configStore.js';
+import { isDatabaseConnected, query } from '../db.js';
+import { getBrandColorInt, sendAuditLog } from './auditLog.js';
+import { logError, logInfo } from './logger.js';
+
+let intervalHandle = null;
+let lastBackupDay = null;
+let lastInactivityCheckAt = 0;
+
+export async function createDatabaseBackup(createdBy = 'system:auto') {
+  if (!isDatabaseConnected()) return null;
+  const snapshot = {
+    createdAt: new Date().toISOString(),
+    config: getConfig(),
+    tables: {},
+  };
+
+  const tables = ['mod_cases', 'role_requests', 'tickets', 'suggestions', 'staff_records', 'blacklist'];
+  for (const table of tables) {
+    const res = await query(`SELECT * FROM ${table} ORDER BY 1 DESC LIMIT 500`);
+    snapshot.tables[table] = res.rows;
+  }
+
+  const inserted = await query(
+    'INSERT INTO db_backups (created_by, snapshot) VALUES ($1, $2::jsonb) RETURNING id, created_at',
+    [createdBy, JSON.stringify(snapshot)]
+  );
+
+  // Keep the latest 14 backups to bound storage growth.
+  await query(
+    'DELETE FROM db_backups WHERE id NOT IN (SELECT id FROM db_backups ORDER BY id DESC LIMIT 14)'
+  );
+
+  return inserted.rows[0];
+}
+
+async function processExpiredPunishments(client) {
+  const res = await query(
+    `SELECT * FROM mod_cases
+     WHERE active = TRUE AND expires_at IS NOT NULL AND expires_at <= NOW()
+     LIMIT 20`
+  );
+  if (!res.rows.length) return;
+
+  const guild = client.guilds.cache.get(getGuildId());
+  for (const row of res.rows) {
+    if (row.action === 'ban' && guild) {
+      await guild.members.unban(row.user_id, `Case #${row.id} temporary ban expired`).catch(() => {});
+      await sendAuditLog(client, 'modLogs', {
+        title: `Case #${row.id} Expired (Auto-Unban)`,
+        fields: [
+          { name: 'Member', value: `${row.user_tag} (${row.user_id})`, inline: true },
+          { name: 'Original Reason', value: row.reason, inline: false },
+        ],
+        color: 0x10b981,
+      });
+    }
+    await query('UPDATE mod_cases SET active = FALSE WHERE id = $1', [row.id]);
+  }
+}
+
+async function processGiveaways(client) {
+  const res = await query(
+    `SELECT * FROM giveaways WHERE ended = FALSE AND ends_at <= NOW() LIMIT 10`
+  );
+  for (const gw of res.rows) {
+    const entries = Array.isArray(gw.entries) ? gw.entries : [];
+    const shuffled = [...entries].sort(() => Math.random() - 0.5);
+    const winners = shuffled.slice(0, Math.max(1, gw.winners_count));
+
+    await query('UPDATE giveaways SET ended = TRUE WHERE id = $1', [gw.id]);
+
+    const channel = await client.channels.fetch(gw.channel_id).catch(() => null);
+    if (!channel || !channel.isTextBased()) continue;
+
+    const winnerText = winners.length
+      ? winners.map((id) => `<@${id}>`).join(', ')
+      : 'No valid entries.';
+
+    const embed = new EmbedBuilder()
+      .setTitle(`Giveaway Ended: ${gw.prize}`)
+      .setDescription(`**Winner(s):** ${winnerText}\n**Total Entries:** ${entries.length}`)
+      .setColor(getBrandColorInt())
+      .setTimestamp();
+
+    if (gw.message_id) {
+      const msg = await channel.messages.fetch(gw.message_id).catch(() => null);
+      if (msg) await msg.edit({ embeds: [embed], components: [] }).catch(() => {});
+    }
+
+    await channel
+      .send(winners.length ? `Congratulations ${winnerText}! You won **${gw.prize}**.` : `Giveaway for **${gw.prize}** ended with no entries.`)
+      .catch(() => {});
+  }
+}
+
+async function processPolls(client) {
+  const res = await query(
+    `SELECT * FROM polls WHERE ended = FALSE AND ends_at IS NOT NULL AND ends_at <= NOW() LIMIT 10`
+  );
+  for (const poll of res.rows) {
+    await query('UPDATE polls SET ended = TRUE WHERE id = $1', [poll.id]);
+    const channel = await client.channels.fetch(poll.channel_id).catch(() => null);
+    if (!channel || !channel.isTextBased() || !poll.message_id) continue;
+
+    const msg = await channel.messages.fetch(poll.message_id).catch(() => null);
+    if (!msg) continue;
+
+    const options = Array.isArray(poll.options) ? poll.options : [];
+    const votes = poll.votes && typeof poll.votes === 'object' ? poll.votes : {};
+    const counts = options.map((_, i) => Object.values(votes).filter((v) => v === i).length);
+    const total = counts.reduce((a, b) => a + b, 0);
+
+    const lines = options.map((opt, i) => {
+      const pct = total ? Math.round((counts[i] / total) * 100) : 0;
+      return `**${i + 1}. ${opt}** - ${counts[i]} vote(s) (${pct}%)`;
+    });
+
+    const embed = new EmbedBuilder()
+      .setTitle(`Poll Closed: ${poll.question}`)
+      .setDescription(lines.join('\n'))
+      .setFooter({ text: `Final results | ${total} total vote(s)` })
+      .setColor(getBrandColorInt());
+
+    await msg.edit({ embeds: [embed], components: [] }).catch(() => {});
+  }
+}
+
+async function processReminders(client) {
+  const res = await query(
+    `SELECT * FROM reminders WHERE sent = FALSE AND remind_at <= NOW() LIMIT 20`
+  );
+  for (const rem of res.rows) {
+    await query('UPDATE reminders SET sent = TRUE WHERE id = $1', [rem.id]);
+    const channel = await client.channels.fetch(rem.channel_id).catch(() => null);
+    if (channel && channel.isTextBased()) {
+      await channel.send(`<@${rem.user_id}> Reminder: ${rem.message}`).catch(() => {});
+    }
+  }
+}
+
+async function processScheduledAnnouncements(client) {
+  const res = await query(
+    `SELECT * FROM scheduled_announcements WHERE sent = FALSE AND send_at <= NOW() LIMIT 10`
+  );
+  for (const item of res.rows) {
+    await query('UPDATE scheduled_announcements SET sent = TRUE WHERE id = $1', [item.id]);
+    const channel = await client.channels.fetch(item.channel_id).catch(() => null);
+    if (!channel || !channel.isTextBased()) continue;
+
+    const embed = new EmbedBuilder()
+      .setTitle(item.title || 'Announcement')
+      .setDescription(item.content)
+      .setColor(getBrandColorInt())
+      .setTimestamp();
+
+    const content = item.ping_role_id ? `<@&${item.ping_role_id}>` : undefined;
+    await channel.send({ content, embeds: [embed] }).catch(() => {});
+  }
+}
+
+async function processDailyBackupAndInactivity(client) {
+  const config = getConfig();
+  const today = new Date().toISOString().slice(0, 10);
+
+  if (config.settings?.backups?.autoDaily && lastBackupDay !== today) {
+    lastBackupDay = today;
+    await createDatabaseBackup('system:daily').catch((err) => logError('scheduler:backup', err));
+  }
+
+  const now = Date.now();
+  if (now - lastInactivityCheckAt < 12 * 60 * 60 * 1000) return;
+  lastInactivityCheckAt = now;
+
+  const staffCfg = config.settings?.staff || {};
+  const notifyChannelId = staffCfg.inactivityChannelId || config.settings?.channels?.staffLogs;
+  if (!notifyChannelId) return;
+
+  const days = Math.max(1, Number(staffCfg.inactivityDays) || 7);
+  const res = await query(
+    `SELECT user_id, last_active_at FROM staff_activity
+     WHERE last_active_at < NOW() - ($1 || ' days')::interval
+     ORDER BY last_active_at ASC LIMIT 20`,
+    [days]
+  );
+
+  if (!res.rows.length) return;
+  const lines = res.rows.map(
+    (r) => `<@${r.user_id}> - last active <t:${Math.floor(new Date(r.last_active_at).getTime() / 1000)}:R>`
+  );
+
+  await sendAuditLog(client, 'staffLogs', {
+    title: `Staff Inactivity Notice (${days}+ days)`,
+    description: lines.join('\n'),
+    color: 0xd97706,
+  });
+}
+
+export function startScheduler(client) {
+  if (intervalHandle) return;
+  logInfo('scheduler', 'Started 30-second background scheduler.');
+
+  intervalHandle = setInterval(async () => {
+    if (!client?.isReady() || !isDatabaseConnected()) return;
+    try {
+      await processExpiredPunishments(client);
+      await processGiveaways(client);
+      await processPolls(client);
+      await processReminders(client);
+      await processScheduledAnnouncements(client);
+      await processDailyBackupAndInactivity(client);
+    } catch (err) {
+      logError('scheduler', err);
+    }
+  }, 30_000);
+}

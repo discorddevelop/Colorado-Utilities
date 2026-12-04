@@ -6,22 +6,199 @@ const { Pool } = pg;
 let pool = null;
 let dbConnected = false;
 
+const SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS bot_config (
+  key TEXT PRIMARY KEY,
+  value JSONB NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS command_logs (
+  id BIGSERIAL PRIMARY KEY,
+  command_name TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  user_tag TEXT NOT NULL,
+  channel_id TEXT,
+  channel_name TEXT,
+  options JSONB DEFAULT '{}'::jsonb,
+  status TEXT NOT NULL DEFAULT 'ok',
+  duration_ms INTEGER NOT NULL DEFAULT 0,
+  error_message TEXT,
+  executed_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS mod_cases (
+  id BIGSERIAL PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  user_tag TEXT NOT NULL,
+  mod_id TEXT NOT NULL,
+  mod_tag TEXT NOT NULL,
+  action TEXT NOT NULL,
+  reason TEXT NOT NULL DEFAULT 'No reason provided',
+  duration_ms BIGINT,
+  expires_at TIMESTAMPTZ,
+  active BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS role_requests (
+  id BIGSERIAL PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  user_tag TEXT NOT NULL,
+  role_id TEXT NOT NULL,
+  role_name TEXT NOT NULL,
+  reason TEXT,
+  status TEXT NOT NULL DEFAULT 'pending',
+  reviewer_id TEXT,
+  reviewer_tag TEXT,
+  message_id TEXT,
+  channel_id TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  reviewed_at TIMESTAMPTZ
+);
+
+CREATE TABLE IF NOT EXISTS tickets (
+  ticket_number BIGSERIAL PRIMARY KEY,
+  channel_id TEXT UNIQUE NOT NULL,
+  opener_id TEXT NOT NULL,
+  opener_tag TEXT NOT NULL,
+  category TEXT NOT NULL DEFAULT 'General Support',
+  claimed_by TEXT,
+  status TEXT NOT NULL DEFAULT 'open',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  closed_at TIMESTAMPTZ
+);
+
+CREATE TABLE IF NOT EXISTS ticket_messages (
+  id BIGSERIAL PRIMARY KEY,
+  channel_id TEXT NOT NULL,
+  author_id TEXT NOT NULL,
+  author_tag TEXT NOT NULL,
+  content TEXT NOT NULL DEFAULT '',
+  attachments JSONB DEFAULT '[]'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS suggestions (
+  id BIGSERIAL PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  user_tag TEXT NOT NULL,
+  content TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'open',
+  message_id TEXT,
+  channel_id TEXT,
+  upvotes JSONB NOT NULL DEFAULT '[]'::jsonb,
+  downvotes JSONB NOT NULL DEFAULT '[]'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS polls (
+  id BIGSERIAL PRIMARY KEY,
+  channel_id TEXT NOT NULL,
+  message_id TEXT,
+  creator_id TEXT NOT NULL,
+  question TEXT NOT NULL,
+  options JSONB NOT NULL,
+  votes JSONB NOT NULL DEFAULT '{}'::jsonb,
+  ends_at TIMESTAMPTZ,
+  ended BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS giveaways (
+  id BIGSERIAL PRIMARY KEY,
+  channel_id TEXT NOT NULL,
+  message_id TEXT,
+  host_id TEXT NOT NULL,
+  prize TEXT NOT NULL,
+  winners_count INTEGER NOT NULL DEFAULT 1,
+  entries JSONB NOT NULL DEFAULT '[]'::jsonb,
+  ends_at TIMESTAMPTZ NOT NULL,
+  ended BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS reminders (
+  id BIGSERIAL PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  channel_id TEXT NOT NULL,
+  message TEXT NOT NULL,
+  remind_at TIMESTAMPTZ NOT NULL,
+  sent BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS scheduled_announcements (
+  id BIGSERIAL PRIMARY KEY,
+  channel_id TEXT NOT NULL,
+  creator_id TEXT NOT NULL,
+  title TEXT,
+  content TEXT NOT NULL,
+  ping_role_id TEXT,
+  send_at TIMESTAMPTZ NOT NULL,
+  sent BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS staff_records (
+  id BIGSERIAL PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  user_tag TEXT NOT NULL,
+  actor_id TEXT NOT NULL,
+  actor_tag TEXT NOT NULL,
+  type TEXT NOT NULL,
+  details TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'active',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS staff_activity (
+  user_id TEXT PRIMARY KEY,
+  messages_count INTEGER NOT NULL DEFAULT 0,
+  commands_count INTEGER NOT NULL DEFAULT 0,
+  voice_minutes INTEGER NOT NULL DEFAULT 0,
+  last_active_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS member_history (
+  id BIGSERIAL PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  event_type TEXT NOT NULL,
+  details TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS blacklist (
+  user_id TEXT PRIMARY KEY,
+  reason TEXT NOT NULL DEFAULT 'No reason provided',
+  added_by TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS db_backups (
+  id BIGSERIAL PRIMARY KEY,
+  created_by TEXT NOT NULL,
+  snapshot JSONB NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+`;
+
 export async function initDatabase() {
   const connectionString = (process.env.DATABASE_URL || process.env.POSTGRES_URI || '').trim();
   if (!connectionString) {
-    logWarn('db', 'DATABASE_URL is not set. Falling back to ephemeral local JSON storage.');
+    logWarn('db', 'DATABASE_URL is not set. Running with local JSON fallback.');
     return false;
   }
 
   try {
-    // Remove sslmode query param so our explicit TLS config (rejectUnauthorized: false) is not overridden by pg-connection-string
+    // Strip sslmode so pg-connection-string does not override rejectUnauthorized: false.
     const parsedUrl = new URL(connectionString);
     parsedUrl.searchParams.delete('sslmode');
 
     pool = new Pool({
       connectionString: parsedUrl.toString(),
       ssl: { rejectUnauthorized: false },
-      max: 5,
+      max: 8,
       idleTimeoutMillis: 30_000,
       connectionTimeoutMillis: 10_000,
     });
@@ -30,32 +207,9 @@ export async function initDatabase() {
       logError('db:poolError', err);
     });
 
-    await pool.query(`
-      CREATE TABLE IF NOT EXISTS bot_config (
-        key TEXT PRIMARY KEY,
-        value JSONB NOT NULL,
-        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-      );
-    `);
-
-    await pool.query(`
-      CREATE TABLE IF NOT EXISTS command_logs (
-        id BIGSERIAL PRIMARY KEY,
-        command_name TEXT NOT NULL,
-        user_id TEXT NOT NULL,
-        user_tag TEXT NOT NULL,
-        channel_id TEXT,
-        channel_name TEXT,
-        options JSONB DEFAULT '{}'::jsonb,
-        status TEXT NOT NULL DEFAULT 'ok',
-        duration_ms INTEGER NOT NULL DEFAULT 0,
-        error_message TEXT,
-        executed_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-      );
-    `);
-
+    await pool.query(SCHEMA_SQL);
     dbConnected = true;
-    logInfo('db', 'Connected to PostgreSQL database and verified schema.');
+    logInfo('db', 'Connected to PostgreSQL and verified all tables.');
     return true;
   } catch (err) {
     logError('db', err, { phase: 'initDatabase' });
@@ -71,4 +225,11 @@ export function getPool() {
 
 export function isDatabaseConnected() {
   return dbConnected && Boolean(pool);
+}
+
+export async function query(text, params = []) {
+  if (!isDatabaseConnected()) {
+    throw new Error('PostgreSQL database is not connected.');
+  }
+  return pool.query(text, params);
 }
