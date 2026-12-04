@@ -473,7 +473,11 @@ function hydrateSettingsForm() {
 
   const am = s.automod || {};
   el('am-enabled').checked = Boolean(am.enabled);
+  el('am-action').value = am.action || 'delete_warn';
+  el('am-timeout-mins').value = am.timeoutMinutes ?? 5;
+  attachSearchSelectToNative(el('am-bypass-role'), buildRoleOptions('None (Bot Admins only)', ' & Above'), am.bypassRoleId || '');
   el('am-spam').checked = Boolean(am.antiSpam);
+  el('am-duplicate').checked = Boolean(am.antiDuplicate);
   el('am-raid').checked = Boolean(am.antiRaid);
   el('am-mention').checked = Boolean(am.antiMassMention);
   el('am-invite').checked = Boolean(am.antiInvite);
@@ -699,7 +703,11 @@ async function saveSettings() {
       },
       automod: {
         enabled: el('am-enabled').checked,
+        action: el('am-action').value,
+        timeoutMinutes: Number(el('am-timeout-mins').value) || 5,
+        bypassRoleId: el('am-bypass-role').value,
         antiSpam: el('am-spam').checked,
+        antiDuplicate: el('am-duplicate').checked,
         spamLimit: Number(el('am-spam-limit').value) || 6,
         spamWindowSec: Number(el('am-spam-window').value) || 5,
         antiRaid: el('am-raid').checked,

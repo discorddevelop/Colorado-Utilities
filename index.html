@@ -363,14 +363,25 @@
 
           <div class="toggle-grid">
             <label class="checkbox-row"><input type="checkbox" id="am-enabled"><span>Enable Automod Master Switch</span></label>
-            <label class="checkbox-row"><input type="checkbox" id="am-spam"><span>Anti-Spam Protection (auto-timeout 60s)</span></label>
-            <label class="checkbox-row"><input type="checkbox" id="am-raid"><span>Anti-Raid Join Alert</span></label>
+            <label class="checkbox-row"><input type="checkbox" id="am-spam"><span>Anti-Spam Burst Protection (auto-timeout)</span></label>
+            <label class="checkbox-row"><input type="checkbox" id="am-duplicate"><span>Anti-Duplicate Message Spam (3 identical msgs)</span></label>
+            <label class="checkbox-row"><input type="checkbox" id="am-raid"><span>Anti-Raid Auto-Timeout (10m on join surge)</span></label>
             <label class="checkbox-row"><input type="checkbox" id="am-mention"><span>Anti-Mass-Mention Protection</span></label>
             <label class="checkbox-row"><input type="checkbox" id="am-invite"><span>Block Unauthorized Discord Invites</span></label>
-            <label class="checkbox-row"><input type="checkbox" id="am-words"><span>Inappropriate Language Filter</span></label>
+            <label class="checkbox-row"><input type="checkbox" id="am-words"><span>Inappropriate Language Filter (catches leetspeak)</span></label>
           </div>
 
           <div class="form-grid">
+            <div class="field-group">
+              <label for="am-action">Default Punishment Action</label>
+              <select id="am-action" class="input-control">
+                <option value="delete_warn">Delete + Channel Warning</option>
+                <option value="delete_timeout">Delete + Auto-Timeout</option>
+                <option value="delete_only">Delete Silently</option>
+              </select>
+            </div>
+            <div class="field-group"><label for="am-timeout-mins">Auto-Timeout Duration (minutes)</label><input type="number" id="am-timeout-mins" class="input-control" min="1" max="1440"></div>
+            <div class="field-group"><label for="am-bypass-role">Bypass Role (Role &amp; Above Exempt)</label><select id="am-bypass-role" class="input-control"></select></div>
             <div class="field-group"><label for="am-spam-limit">Spam Message Limit</label><input type="number" id="am-spam-limit" class="input-control" min="3" max="25"></div>
             <div class="field-group"><label for="am-spam-window">Spam Window (seconds)</label><input type="number" id="am-spam-window" class="input-control" min="2" max="60"></div>
             <div class="field-group"><label for="am-raid-threshold">Raid Join Threshold</label><input type="number" id="am-raid-threshold" class="input-control" min="3" max="50"></div>
@@ -451,7 +462,7 @@
 
           <section class="section-block">
             <h2>Verification &amp; Anti-Bot</h2>
-            <p class="subtitle">Post the verification panel in Discord using <code>/bot-config post_panel:Verification Panel</code>.</p>
+            <p class="subtitle">Post the verification panel in Discord using <code>/post-panel panel:Verification Panel</code>.</p>
             <div class="toggle-grid">
               <label class="checkbox-row"><input type="checkbox" id="vf-enabled"><span>Enable Verification Flow</span></label>
               <label class="checkbox-row"><input type="checkbox" id="vf-rules"><span>Require Rules Acceptance Step</span></label>
