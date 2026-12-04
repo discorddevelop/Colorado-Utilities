@@ -6,6 +6,7 @@ const state = {
   settings: {},
   commands: [],
   permissions: {},
+  sectionPermissions: {},
   requestableRoleIds: new Set(),
   staffHierarchyIds: new Set(),
   customDotCommands: [],
@@ -550,6 +551,7 @@ async function loadAllData() {
     state.settings = cfg.settings || {};
     state.commands = cmdData.commands || [];
     state.permissions = cmdData.permissions || {};
+    state.sectionPermissions = me.sectionPermissions || {};
 
     el('access-reason-badge').textContent = me.accessReason || 'Authorized';
     el('admin-user-chip').innerHTML = `
@@ -568,8 +570,54 @@ async function loadAllData() {
 
     renderCommandPermissions();
     hydrateSettingsForm();
+    applySectionPermissions();
   } catch (err) {
     showBanner(`Failed to load portal data: ${err.message}`, 'error');
+  }
+}
+
+function applySectionPermissions() {
+  const perms = state.sectionPermissions || {};
+  const allTabs = ['commands', 'dotcommands', 'infractions', 'general', 'automod', 'tickets', 'community'];
+  let firstVisible = null;
+  let canEditAnySetting = false;
+
+  for (const id of allTabs) {
+    const rule = perms[id] || { view: true, edit: true };
+    const btn = document.querySelector(`.tab-btn[data-tab="${id}"]`);
+    const panel = el(`tab-${id}`);
+    if (!btn || !panel) continue;
+
+    btn.hidden = !rule.view;
+    if (rule.view && !firstVisible) firstVisible = id;
+    if (id !== 'commands' && rule.edit) canEditAnySetting = true;
+
+    const readOnly = rule.view && !rule.edit;
+    panel.querySelectorAll('input, textarea, select, button.ss-trigger, #add-dot-cmd-btn').forEach((ctrl) => {
+      if (ctrl.id === 'cmd-cat-filter' || ctrl.id === 'cmd-perm-search' || ctrl.type === 'search') return;
+      ctrl.disabled = readOnly;
+    });
+
+    if (id === 'commands') {
+      const savePermsBtn = el('save-perms-btn');
+      if (savePermsBtn) {
+        savePermsBtn.disabled = readOnly;
+        savePermsBtn.textContent = readOnly ? 'View Only' : 'Save Permissions';
+      }
+    }
+  }
+
+  const saveSettingsBtn = el('save-settings-btn');
+  if (saveSettingsBtn) {
+    saveSettingsBtn.disabled = !canEditAnySetting;
+    saveSettingsBtn.textContent = canEditAnySetting ? 'Save Settings' : 'View Only';
+  }
+
+  if (firstVisible) {
+    const currentActive = document.querySelector('.tab-btn.active');
+    if (!currentActive || currentActive.hidden) {
+      switchTab(firstVisible);
+    }
   }
 }
 
