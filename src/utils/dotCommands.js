@@ -43,8 +43,20 @@ export function isDotCommandContent(content) {
   return customList.some((c) => c.name?.toLowerCase() === cmdName);
 }
 
+const RANK_ROLE_PATTERN = /^--+\s*(.+?)\s*--+$/;
+
 export function resolveMemberRank(member, guild) {
   if (!member) return 'Staff';
+
+  const dashedRole = member.roles.cache
+    .filter((r) => r.id !== guild?.id && RANK_ROLE_PATTERN.test(r.name.trim()))
+    .sort((a, b) => b.position - a.position)
+    .first();
+  if (dashedRole) {
+    const match = dashedRole.name.trim().match(RANK_ROLE_PATTERN);
+    if (match?.[1]) return match[1].trim();
+  }
+
   if (guild && guild.ownerId === member.id) return 'Owner';
 
   const config = getConfig();
@@ -54,12 +66,12 @@ export function resolveMemberRank(member, guild) {
       .filter((r) => hierarchyIds.includes(r.id))
       .sort((a, b) => b.position - a.position)
       .first();
-    if (matched) return matched.name;
+    if (matched) return matched.name.replace(RANK_ROLE_PATTERN, '$1').trim();
   }
 
   const highest = member.roles.highest;
   if (highest && highest.id !== guild?.id) {
-    return highest.name;
+    return highest.name.replace(RANK_ROLE_PATTERN, '$1').trim();
   }
   return 'Staff';
 }
