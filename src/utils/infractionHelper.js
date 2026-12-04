@@ -144,7 +144,7 @@ export function buildInfractionModal({
 
   const punishmentInput = new TextInputBuilder()
     .setCustomId('inf_punishment')
-    .setLabel('Punishment (auto, warn, strike, suspension...)')
+    .setLabel('Punishment (auto, warn, strike, ui...)')
     .setStyle(TextInputStyle.Short)
     .setPlaceholder('auto, warn, strike, demotion, suspension, ui, termination, blacklist')
     .setRequired(true)
