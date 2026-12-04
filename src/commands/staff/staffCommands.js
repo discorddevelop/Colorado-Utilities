@@ -2,6 +2,7 @@ import { EmbedBuilder, SlashCommandBuilder } from 'discord.js';
 import { getConfig } from '../../configStore.js';
 import { isDatabaseConnected, query } from '../../db.js';
 import { getBrandColorInt, sendAuditLog } from '../../utils/auditLog.js';
+import { sendMemberDm } from '../../utils/dmNotice.js';
 import {
   determineNextStage,
   getActiveInfractionCounts,
@@ -232,11 +233,18 @@ export const commands = [
         uiChannel: uiResult?.uiChannel || null,
       });
 
-      await user
-        .send(
-          `You received a staff infraction in **${interaction.guild.name}**: **${next.label}**\nReason: ${reason}`
-        )
-        .catch(() => {});
+      await sendMemberDm(user, interaction.guild, {
+        title: `Staff Infraction: ${next.label}`,
+        description: uiResult
+          ? `You have been placed under investigation. Your staff roles have been temporarily suspended. Please check <#${uiResult.uiChannel.id}>.`
+          : 'You have received a formal staff infraction from leadership.',
+        fields: [
+          { name: 'Action', value: next.label, inline: true },
+          { name: 'Issued By', value: interaction.user.tag, inline: true },
+          { name: 'Reason', value: reason, inline: false },
+        ],
+        color: next.stage === 'under_investigation' ? 0xb91c1c : 0xd97706,
+      });
 
       if (uiResult) {
         return interaction.editReply(

@@ -10,6 +10,7 @@ import {
 import { getConfig } from '../configStore.js';
 import { isDatabaseConnected, query } from '../db.js';
 import { getBrandColorInt, sendAuditLog } from '../utils/auditLog.js';
+import { sendMemberDm } from '../utils/dmNotice.js';
 import { isBotAdmin, hasRoleOrAbove } from '../utils/permissions.js';
 import {
   closeTicketChannel,
@@ -168,13 +169,14 @@ export async function handleComponentInteraction(interaction) {
 
     const uploaderMember = await interaction.guild.members.fetch(sub.user_id).catch(() => null);
     if (uploaderMember) {
-      await uploaderMember
-        .send(
-          approve
-            ? `Your media submission (#${subId}) was approved and posted to <#${mediaCfg.showcaseChannelId}>.`
-            : `Your media submission (#${subId}) was not approved by Executive Management.`
-        )
-        .catch(() => {});
+      await sendMemberDm(uploaderMember, interaction.guild, {
+        title: approve ? 'Media Submission Approved' : 'Media Submission Denied',
+        description: approve
+          ? `Your showcase submission (#${subId}) was approved and published to <#${mediaCfg.showcaseChannelId}>.`
+          : `Your showcase submission (#${subId}) was not approved by Executive Management.`,
+        fields: [{ name: 'Caption', value: sub.caption.slice(0, 500), inline: false }],
+        color: approve ? 0x10b981 : 0xb91c1c,
+      });
     }
 
     const updatedEmbed = EmbedBuilder.from(interaction.message.embeds[0])
@@ -220,13 +222,17 @@ export async function handleComponentInteraction(interaction) {
     );
 
     if (targetMember) {
-      await targetMember
-        .send(
-          approve
-            ? `Your role request for **${reqRow.role_name}** in **${interaction.guild.name}** was approved.`
-            : `Your role request for **${reqRow.role_name}** in **${interaction.guild.name}** was denied.`
-        )
-        .catch(() => {});
+      await sendMemberDm(targetMember, interaction.guild, {
+        title: approve ? 'Role Request Approved' : 'Role Request Denied',
+        description: approve
+          ? `Your request for **${reqRow.role_name}** has been approved and the role has been assigned.`
+          : `Your request for **${reqRow.role_name}** was denied by staff.`,
+        fields: [
+          { name: 'Role', value: reqRow.role_name, inline: true },
+          { name: 'Reviewed By', value: interaction.user.tag, inline: true },
+        ],
+        color: approve ? 0x10b981 : 0xb91c1c,
+      });
     }
 
     const updatedEmbed = EmbedBuilder.from(interaction.message.embeds[0])

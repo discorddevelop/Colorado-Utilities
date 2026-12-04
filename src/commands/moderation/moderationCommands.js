@@ -1,6 +1,7 @@
 import { EmbedBuilder, PermissionFlagsBits, SlashCommandBuilder } from 'discord.js';
 import { isDatabaseConnected, query } from '../../db.js';
 import { getBrandColorInt, sendAuditLog } from '../../utils/auditLog.js';
+import { sendMemberDm } from '../../utils/dmNotice.js';
 import { formatDuration, parseDurationMs } from '../../utils/duration.js';
 
 async function createModCase({ user, moderator, action, reason, durationMs = null }) {
@@ -53,7 +54,15 @@ export const commands = [
       if (!check.ok) return interaction.reply({ content: check.reason, ephemeral: true });
 
       const modCase = await createModCase({ user, moderator: interaction.user, action: 'warn', reason });
-      await user.send(`You were warned in **${interaction.guild.name}**. Reason: ${reason}`).catch(() => {});
+      await sendMemberDm(user, interaction.guild, {
+        title: 'Official Warning',
+        description: 'You have received a warning from the moderation team. Please review the server rules to avoid further action.',
+        fields: [
+          { name: 'Case ID', value: `#${modCase.id}`, inline: true },
+          { name: 'Reason', value: reason, inline: false },
+        ],
+        color: 0xd97706,
+      });
 
       await sendAuditLog(interaction.client, 'modLogs', {
         title: `Case #${modCase.id} | Warning`,
@@ -120,6 +129,16 @@ export const commands = [
 
       await member.timeout(ms, reason);
       const modCase = await createModCase({ user, moderator: interaction.user, action: 'timeout', reason, durationMs: ms });
+      await sendMemberDm(user, interaction.guild, {
+        title: 'Timeout Issued',
+        description: 'You have been temporarily timed out from chatting and voice channels.',
+        fields: [
+          { name: 'Case ID', value: `#${modCase.id}`, inline: true },
+          { name: 'Duration', value: formatDuration(ms), inline: true },
+          { name: 'Reason', value: reason, inline: false },
+        ],
+        color: 0xd97706,
+      });
 
       await sendAuditLog(interaction.client, 'modLogs', {
         title: `Case #${modCase.id} | Timeout (${formatDuration(ms)})`,
@@ -178,7 +197,12 @@ export const commands = [
       const check = canModerateTarget(interaction, member);
       if (!check.ok) return interaction.reply({ content: check.reason, ephemeral: true });
 
-      await user.send(`You were kicked from **${interaction.guild.name}**. Reason: ${reason}`).catch(() => {});
+      await sendMemberDm(user, interaction.guild, {
+        title: 'Removed From Server (Kick)',
+        description: 'You have been kicked from the server by the moderation team.',
+        fields: [{ name: 'Reason', value: reason, inline: false }],
+        color: 0xb91c1c,
+      });
       await member.kick(reason);
       const modCase = await createModCase({ user, moderator: interaction.user, action: 'kick', reason });
 
@@ -217,7 +241,15 @@ export const commands = [
       const check = canModerateTarget(interaction, member);
       if (!check.ok) return interaction.reply({ content: check.reason, ephemeral: true });
 
-      await user.send(`You were banned from **${interaction.guild.name}**. Reason: ${reason}`).catch(() => {});
+      await sendMemberDm(user, interaction.guild, {
+        title: durationMs ? 'Temporary Ban Issued' : 'Permanent Ban Issued',
+        description: 'You have been banned from the server by the moderation team.',
+        fields: [
+          ...(durationMs ? [{ name: 'Duration', value: formatDuration(durationMs), inline: true }] : []),
+          { name: 'Reason', value: reason, inline: false },
+        ],
+        color: 0xb91c1c,
+      });
       await interaction.guild.members.ban(user.id, { reason });
       const modCase = await createModCase({ user, moderator: interaction.user, action: 'ban', reason, durationMs });
 
