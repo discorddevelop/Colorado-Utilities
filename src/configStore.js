@@ -101,7 +101,7 @@ export function createDefaultConfig() {
         enabled: false,
         requireRules: true,
         antiBotChallenge: true,
-        rulesText: 'Follow Discord Terms of Service, respect all members, and follow ER:LC roleplay rules.',
+        rulesText: 'Please follow Discord Terms of Service and all server rules at all times.',
       },
       automod: {
         enabled: false,

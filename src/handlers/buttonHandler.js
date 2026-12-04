@@ -306,18 +306,54 @@ export async function handleComponentInteraction(interaction) {
     return;
   }
 
-  // Verification flow (rules acceptance + optional anti-bot math challenge).
+function createRandomMathChallenge() {
+  const mode = Math.floor(Math.random() * 3);
+  if (mode === 0) {
+    const a = Math.floor(Math.random() * 14) + 3;
+    const b = Math.floor(Math.random() * 12) + 2;
+    return { prompt: `What is ${a} + ${b}?`, answer: String(a + b) };
+  }
+  if (mode === 1) {
+    const b = Math.floor(Math.random() * 9) + 2;
+    const a = b + Math.floor(Math.random() * 12) + 2;
+    return { prompt: `What is ${a} - ${b}?`, answer: String(a - b) };
+  }
+  const a = Math.floor(Math.random() * 7) + 2;
+  const b = Math.floor(Math.random() * 7) + 2;
+  return { prompt: `What is ${a} x ${b}?`, answer: String(a * b) };
+}
+
+function showMathVerificationModal(interaction) {
+  const challenge = createRandomMathChallenge();
+  pendingCaptchas.set(interaction.user.id, { answer: challenge.answer, expiresAt: Date.now() + 180_000 });
+
+  const modal = new ModalBuilder().setCustomId('verify_captcha_modal').setTitle('Verification Check');
+  const input = new TextInputBuilder()
+    .setCustomId('captcha_answer')
+    .setLabel(challenge.prompt)
+    .setStyle(TextInputStyle.Short)
+    .setRequired(true)
+    .setMaxLength(5);
+
+  modal.addComponents(new ActionRowBuilder().addComponents(input));
+  return interaction.showModal(modal);
+}
+
+  // Verification flow (rules acceptance + random math challenge).
   if (id === 'verify_start') {
     const verifyCfg = getConfig().settings?.verification || {};
     if (verifyCfg.requireRules) {
       const embed = new EmbedBuilder()
         .setTitle('Server Rules Confirmation')
-        .setDescription(verifyCfg.rulesText || 'Please follow all server rules.')
+        .setDescription(verifyCfg.rulesText || 'Please follow Discord Terms of Service and all server rules at all times.')
         .setColor(getBrandColorInt());
       const row = new ActionRowBuilder().addComponents(
         new ButtonBuilder().setCustomId('verify_accept_rules').setLabel('I Accept the Rules').setStyle(ButtonStyle.Success)
       );
       return interaction.reply({ embeds: [embed], components: [row], ephemeral: true });
+    }
+    if (verifyCfg.antiBotChallenge) {
+      return showMathVerificationModal(interaction);
     }
     return completeVerification(interaction);
   }
@@ -327,24 +363,7 @@ export async function handleComponentInteraction(interaction) {
     if (!verifyCfg.antiBotChallenge) {
       return completeVerification(interaction);
     }
-
-    const a = Math.floor(Math.random() * 9) + 2;
-    const b = Math.floor(Math.random() * 9) + 2;
-    pendingCaptchas.set(interaction.user.id, { answer: String(a + b), expiresAt: Date.now() + 180_000 });
-
-    const modal = new ModalBuilder()
-      .setCustomId('verify_captcha_modal')
-      .setTitle('Anti-Bot Verification');
-
-    const input = new TextInputBuilder()
-      .setCustomId('captcha_answer')
-      .setLabel(`What is ${a} + ${b}?`)
-      .setStyle(TextInputStyle.Short)
-      .setRequired(true)
-      .setMaxLength(5);
-
-    modal.addComponents(new ActionRowBuilder().addComponents(input));
-    return interaction.showModal(modal);
+    return showMathVerificationModal(interaction);
   }
 
   if (id === 'verify_captcha_modal' && interaction.isModalSubmit()) {
