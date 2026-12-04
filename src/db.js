@@ -14,8 +14,12 @@ export async function initDatabase() {
   }
 
   try {
+    // Remove sslmode query param so our explicit TLS config (rejectUnauthorized: false) is not overridden by pg-connection-string
+    const parsedUrl = new URL(connectionString);
+    parsedUrl.searchParams.delete('sslmode');
+
     pool = new Pool({
-      connectionString,
+      connectionString: parsedUrl.toString(),
       ssl: { rejectUnauthorized: false },
       max: 5,
       idleTimeoutMillis: 30_000,
