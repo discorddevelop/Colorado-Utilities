@@ -640,6 +640,9 @@ function hydrateSettingsForm() {
   const inf = s.infractions || {};
   el('inf-enabled').checked = inf.enabled !== false;
   attachSearchSelectToNative(el('inf-channel'), chOptions, inf.channelId || '');
+  attachSearchSelectToNative(el('inf-approvals-channel'), chOptions, inf.approvalsChannelId || '');
+  attachSearchSelectToNative(el('inf-approver-role'), buildRoleOptions('Manage Server / Bot Admins', ' & Above'), inf.approverMinRoleId || '');
+  attachSearchSelectToNative(el('inf-proof-exempt-role'), buildRoleOptions('None (proof optional for all)', ' & Above'), inf.proofExemptMinRoleId || '');
   attachSearchSelectToNative(el('inf-ui-category'), catOptions, inf.uiCategoryId || '');
   attachSearchSelectToNative(el('inf-investigator-role'), buildRoleOptions('Not set', ' & Above'), inf.investigatorRoleId || '');
   attachSearchSelectToNative(el('inf-remove-above-role'), buildRoleOptions('Staff Roles (default)', ' & Above'), inf.removeAboveRoleId || '');
@@ -910,6 +913,9 @@ async function saveSettings() {
       infractions: {
         enabled: el('inf-enabled').checked,
         channelId: el('inf-channel').value,
+        approvalsChannelId: el('inf-approvals-channel').value,
+        approverMinRoleId: el('inf-approver-role').value,
+        proofExemptMinRoleId: el('inf-proof-exempt-role').value,
         uiCategoryId: el('inf-ui-category').value,
         investigatorRoleId: el('inf-investigator-role').value,
         removeAboveRoleId: el('inf-remove-above-role').value,
