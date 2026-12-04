@@ -55,6 +55,90 @@ async function completeVerification(interaction) {
 export async function handleComponentInteraction(interaction) {
   const id = interaction.customId || '';
 
+  // Media submission approve / deny buttons (Executive Management+ only).
+  if (id.startsWith('media_approve:') || id.startsWith('media_deny:')) {
+    const mediaCfg = getConfig().settings?.media || {};
+    const canReview =
+      isBotAdmin(interaction.member, interaction.guild) ||
+      Boolean(mediaCfg.approverMinRoleId && hasRoleOrAbove(interaction.member, mediaCfg.approverMinRoleId));
+
+    if (!canReview) {
+      return interaction.reply({
+        content: 'Only Executive Management+ can approve or deny media submissions.',
+        ephemeral: true,
+      });
+    }
+
+    const approve = id.startsWith('media_approve:');
+    const subId = Number(id.split(':')[1]);
+    if (!isDatabaseConnected()) {
+      return interaction.reply({ content: 'Database is unavailable.', ephemeral: true });
+    }
+
+    const res = await query('SELECT * FROM media_submissions WHERE id = $1', [subId]);
+    const sub = res.rows[0];
+    if (!sub) return interaction.reply({ content: 'Media submission not found.', ephemeral: true });
+    if (sub.status !== 'pending') {
+      return interaction.reply({ content: `This submission was already ${sub.status}.`, ephemeral: true });
+    }
+
+    let showcaseMsgId = null;
+    if (approve) {
+      const showcaseChannel =
+        interaction.guild.channels.cache.get(mediaCfg.showcaseChannelId) ||
+        (await interaction.guild.channels.fetch(mediaCfg.showcaseChannelId).catch(() => null));
+      if (!showcaseChannel || !showcaseChannel.isTextBased()) {
+        return interaction.reply({ content: 'Showcase channel is not configured or cannot be found.', ephemeral: true });
+      }
+
+      const uploader = await interaction.client.users.fetch(sub.user_id).catch(() => null);
+      const showcaseEmbed = new EmbedBuilder()
+        .setDescription(sub.caption)
+        .setImage(sub.image_url)
+        .setColor(getBrandColorInt())
+        .addFields({ name: 'Uploaded By', value: `<@${sub.user_id}>`, inline: true })
+        .setTimestamp();
+
+      if (uploader) {
+        showcaseEmbed.setAuthor({
+          name: uploader.globalName || uploader.username,
+          iconURL: uploader.displayAvatarURL({ size: 128 }),
+        });
+      }
+
+      const posted = await showcaseChannel.send({ embeds: [showcaseEmbed] });
+      showcaseMsgId = posted.id;
+    }
+
+    await query(
+      `UPDATE media_submissions
+       SET status = $1, reviewer_id = $2, reviewer_tag = $3, showcase_message_id = $4, reviewed_at = NOW()
+       WHERE id = $5`,
+      [approve ? 'approved' : 'denied', interaction.user.id, interaction.user.tag, showcaseMsgId, subId]
+    );
+
+    const uploaderMember = await interaction.guild.members.fetch(sub.user_id).catch(() => null);
+    if (uploaderMember) {
+      await uploaderMember
+        .send(
+          approve
+            ? `Your media submission (#${subId}) was approved and posted to <#${mediaCfg.showcaseChannelId}>.`
+            : `Your media submission (#${subId}) was not approved by Executive Management.`
+        )
+        .catch(() => {});
+    }
+
+    const updatedEmbed = EmbedBuilder.from(interaction.message.embeds[0])
+      .setColor(approve ? 0x10b981 : 0xb91c1c)
+      .addFields({
+        name: approve ? 'Approved By' : 'Denied By',
+        value: `${interaction.user.tag} (<@${interaction.user.id}>)`,
+        inline: false,
+      });
+
+    return interaction.update({ embeds: [updatedEmbed], components: [] });
+  }
+
   // Role request approve / deny buttons.
   if (id.startsWith('rolereq_approve:') || id.startsWith('rolereq_deny:')) {
     if (!isStaffMember(interaction.member, interaction.guild)) {

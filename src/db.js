@@ -181,6 +181,21 @@ CREATE TABLE IF NOT EXISTS db_backups (
   snapshot JSONB NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+CREATE TABLE IF NOT EXISTS media_submissions (
+  id BIGSERIAL PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  user_tag TEXT NOT NULL,
+  caption TEXT NOT NULL,
+  image_url TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',
+  reviewer_id TEXT,
+  reviewer_tag TEXT,
+  approval_message_id TEXT,
+  showcase_message_id TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  reviewed_at TIMESTAMPTZ
+);
 `;
 
 export async function initDatabase() {

@@ -113,6 +113,14 @@ export function createDefaultConfig() {
         topicWithSubjectTemplate: '{rank} has initiated a topic change. New topic: {args}',
         custom: [],
       },
+      media: {
+        enabled: true,
+        mediaTeamRoleId: '',
+        managementMinRoleId: '',
+        approverMinRoleId: '',
+        approvalsChannelId: '',
+        showcaseChannelId: '',
+      },
     },
   };
 }
@@ -448,6 +456,17 @@ export async function updateSettings(patch, actorLabel = 'admin') {
         String(patch.dotCommands.topicWithSubjectTemplate || '').trim().slice(0, 500) ||
         '{rank} has initiated a topic change. New topic: {args}',
       custom: custom.slice(0, 50),
+    };
+  }
+
+  if (patch.media && typeof patch.media === 'object') {
+    sanitized.media = {
+      enabled: Boolean(patch.media.enabled),
+      mediaTeamRoleId: sanitizeId(patch.media.mediaTeamRoleId),
+      managementMinRoleId: sanitizeId(patch.media.managementMinRoleId),
+      approverMinRoleId: sanitizeId(patch.media.approverMinRoleId),
+      approvalsChannelId: sanitizeId(patch.media.approvalsChannelId),
+      showcaseChannelId: sanitizeId(patch.media.showcaseChannelId),
     };
   }
 
