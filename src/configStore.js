@@ -39,6 +39,7 @@ export function createDefaultConfig() {
         modLogs: '',
         memberLogs: '',
         messageLogs: '',
+        dotCommandLogs: '',
         roleLogs: '',
         voiceLogs: '',
         ticketLogs: '',
@@ -105,6 +106,12 @@ export function createDefaultConfig() {
       },
       backups: {
         autoDaily: true,
+      },
+      dotCommands: {
+        enabled: true,
+        topicTemplate: '{rank} has initiated a topic change. Please move on to a new conversation.',
+        topicWithSubjectTemplate: '{rank} has initiated a topic change. New topic: {args}',
+        custom: [],
       },
     },
   };
@@ -414,6 +421,33 @@ export async function updateSettings(patch, actorLabel = 'admin') {
   if (patch.backups && typeof patch.backups === 'object') {
     sanitized.backups = {
       autoDaily: Boolean(patch.backups.autoDaily),
+    };
+  }
+
+  if (patch.dotCommands && typeof patch.dotCommands === 'object') {
+    const rawCustom = Array.isArray(patch.dotCommands.custom) ? patch.dotCommands.custom : [];
+    const custom = [];
+    const seen = new Set();
+    for (const item of rawCustom) {
+      const name = String(item?.name || '').trim().replace(/^\./, '').toLowerCase();
+      const response = String(item?.response || '').trim().slice(0, 1800);
+      if (!/^[a-z0-9_-]{1,32}$/.test(name) || !response || seen.has(name)) continue;
+      seen.add(name);
+      custom.push({
+        name,
+        response,
+        minRoleId: sanitizeId(item?.minRoleId),
+      });
+    }
+    sanitized.dotCommands = {
+      enabled: Boolean(patch.dotCommands.enabled),
+      topicTemplate:
+        String(patch.dotCommands.topicTemplate || '').trim().slice(0, 500) ||
+        '{rank} has initiated a topic change. Please move on to a new conversation.',
+      topicWithSubjectTemplate:
+        String(patch.dotCommands.topicWithSubjectTemplate || '').trim().slice(0, 500) ||
+        '{rank} has initiated a topic change. New topic: {args}',
+      custom: custom.slice(0, 50),
     };
   }
 

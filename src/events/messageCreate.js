@@ -3,6 +3,7 @@ import { getConfig } from '../configStore.js';
 import { isDatabaseConnected, query } from '../db.js';
 import { isBotAdmin } from '../utils/permissions.js';
 import { sendAuditLog } from '../utils/auditLog.js';
+import { handleDotCommand } from '../utils/dotCommands.js';
 
 const spamTracker = new Map();
 const INVITE_REGEX = /(discord\.gg|discord\.com\/invite|discordapp\.com\/invite)\/[a-z0-9-]+/i;
@@ -11,6 +12,9 @@ export default {
   name: Events.MessageCreate,
   async execute(message) {
     if (!message.guild || message.author.bot) return;
+
+    // Dot commands take highest priority and auto-delete before any other handler runs.
+    if (await handleDotCommand(message)) return;
 
     const config = getConfig();
     const settings = config.settings || {};

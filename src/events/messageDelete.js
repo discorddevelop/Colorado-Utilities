@@ -1,10 +1,12 @@
 import { Events } from 'discord.js';
 import { sendAuditLog } from '../utils/auditLog.js';
+import { isSuppressedDelete } from '../utils/dotCommands.js';
 
 export default {
   name: Events.MessageDelete,
   async execute(message) {
     if (!message.guild || message.author?.bot) return;
+    if (isSuppressedDelete(message.id)) return;
 
     await sendAuditLog(message.client, 'messageLogs', {
       title: 'Message Deleted',
