@@ -22,6 +22,7 @@ import {
   hasEmbedContent,
   sanitizeEmbedData,
 } from '../utils/embedBuilder.js';
+import { BUILTIN_DOT_COMMAND_LIST } from '../utils/dotCommands.js';
 import {
   getConfig,
   getDevUserId,
@@ -408,6 +409,7 @@ export function createDashboardApp(client) {
     const config = getConfig();
     res.json({
       settings: config.settings,
+      builtinDotCommands: BUILTIN_DOT_COMMAND_LIST,
       storage: getStorageInfo(),
     });
   });

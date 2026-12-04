@@ -164,6 +164,7 @@ export function createDefaultConfig() {
         enabled: true,
         topicTemplate: '{rank} has initiated a topic change. Please move on to a new conversation.',
         topicWithSubjectTemplate: '{rank} has initiated a topic change. New topic: {args}',
+        builtinPermissions: {},
         custom: [],
       },
       media: {
@@ -569,6 +570,18 @@ export async function updateSettings(patch, actorLabel = 'admin') {
         minRoleId: sanitizeId(item?.minRoleId),
       });
     }
+    const rawBuiltinPerms =
+      patch.dotCommands.builtinPermissions && typeof patch.dotCommands.builtinPermissions === 'object'
+        ? patch.dotCommands.builtinPermissions
+        : {};
+    const builtinPermissions = {};
+    for (const [k, v] of Object.entries(rawBuiltinPerms)) {
+      const cmdKey = String(k || '').trim().toLowerCase().replace(/^\.+/, '').slice(0, 32);
+      const roleId = sanitizeId(v);
+      if (cmdKey && /^[a-z0-9_-]+$/.test(cmdKey) && roleId) {
+        builtinPermissions[cmdKey] = roleId;
+      }
+    }
     sanitized.dotCommands = {
       enabled: Boolean(patch.dotCommands.enabled),
       topicTemplate:
@@ -577,6 +590,7 @@ export async function updateSettings(patch, actorLabel = 'admin') {
       topicWithSubjectTemplate:
         String(patch.dotCommands.topicWithSubjectTemplate || '').trim().slice(0, 500) ||
         '{rank} has initiated a topic change. New topic: {args}',
+      builtinPermissions,
       custom: custom.slice(0, 50),
     };
   }

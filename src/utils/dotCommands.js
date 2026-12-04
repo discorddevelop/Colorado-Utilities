@@ -13,17 +13,64 @@ export function markSuppressedDelete(messageId) {
   setTimeout(() => suppressedDeleteIds.delete(messageId), 15_000);
 }
 
-const BUILTIN_DOT_COMMANDS = new Set([
-  'topic',
-  'purge',
-  'lock',
-  'unlock',
-  'slowmode',
-  'say',
-  'role',
-  'unrole',
-  'dotcommands',
-]);
+export const BUILTIN_DOT_COMMAND_LIST = [
+  {
+    name: 'topic',
+    usage: '.topic [new subject]',
+    description: 'Initiates a topic change in the current channel using your rank.',
+    defaultAccess: 'Staff / Manage Messages',
+  },
+  {
+    name: 'purge',
+    usage: '.purge <1-100>',
+    description: 'Bulk deletes recent messages in the current channel.',
+    defaultAccess: 'Staff / Manage Messages',
+  },
+  {
+    name: 'lock',
+    usage: '.lock [reason]',
+    description: 'Locks the current channel for @everyone.',
+    defaultAccess: 'Staff / Manage Messages',
+  },
+  {
+    name: 'unlock',
+    usage: '.unlock',
+    description: 'Unlocks the current channel for @everyone.',
+    defaultAccess: 'Staff / Manage Messages',
+  },
+  {
+    name: 'slowmode',
+    usage: '.slowmode <seconds>',
+    description: 'Sets channel slowmode between 0 and 21600 seconds.',
+    defaultAccess: 'Staff / Manage Messages',
+  },
+  {
+    name: 'say',
+    usage: '.say <message>',
+    description: 'Sends a message as the bot, preserving replies and attachments.',
+    defaultAccess: 'Staff / Manage Messages',
+  },
+  {
+    name: 'role',
+    usage: '.role <user> <role1, role2>',
+    description: 'Adds one or more roles to a member (supports fuzzy names and replies).',
+    defaultAccess: 'Staff / Manage Messages',
+  },
+  {
+    name: 'unrole',
+    usage: '.unrole <user> <role1, role2>',
+    description: 'Removes one or more roles from a member.',
+    defaultAccess: 'Staff / Manage Messages',
+  },
+  {
+    name: 'dotcommands',
+    usage: '.dotcommands',
+    description: 'Lists all available built-in and custom dot commands.',
+    defaultAccess: 'Everyone',
+  },
+];
+
+const BUILTIN_DOT_COMMANDS = new Set(BUILTIN_DOT_COMMAND_LIST.map((c) => c.name));
 
 export function isSuppressedDelete(messageId) {
   return suppressedDeleteIds.has(messageId);
@@ -231,8 +278,13 @@ export async function handleDotCommand(message) {
   if (!member) return false;
 
   // Permission check before deleting or executing.
+  const builtinMinRoleId = dotCfg.builtinPermissions?.[cmdName] || '';
   if (customCmd) {
     if (customCmd.minRoleId && !isBotAdmin(member, guild) && !hasRoleOrAbove(member, customCmd.minRoleId)) {
+      return false;
+    }
+  } else if (builtinMinRoleId) {
+    if (!isBotAdmin(member, guild) && !hasRoleOrAbove(member, builtinMinRoleId)) {
       return false;
     }
   } else if (cmdName !== 'dotcommands' && !isStaffOrAdmin(member, guild)) {
