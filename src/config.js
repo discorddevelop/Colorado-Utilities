@@ -3,7 +3,6 @@ export const APP_CONFIG = {
   guildId: '1495137429039087696',
   devUserId: '1229353018017841172',
   dataDir: './data',
-  // Set these once you have your Northflank & Cloudflare Pages URLs (no trailing slash)
-  dashboardBaseUrl: '',
-  adminPagesUrls: [],
+  dashboardBaseUrl: 'https://p01--texas-operations--77l9g622kkzm.code.run',
+  adminPagesUrls: ['https://texas-operations.pages.dev'],
 };
