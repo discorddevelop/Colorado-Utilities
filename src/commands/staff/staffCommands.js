@@ -244,6 +244,14 @@ export const commands = [
         const removed = await removeStaffRoles(interaction.guild, member, `${label} by ${interaction.user.tag}`);
         removedCount = removed.length;
 
+        if (next.stage === 'suspension' && infCfg.suspensionRoleId && interaction.guild.roles.cache.has(infCfg.suspensionRoleId)) {
+          await member.roles.add(infCfg.suspensionRoleId, `Suspension by ${interaction.user.tag}`).catch(() => {});
+        }
+
+        if (next.stage === 'termination' && infCfg.terminationRoleId && interaction.guild.roles.cache.has(infCfg.terminationRoleId)) {
+          await member.roles.add(infCfg.terminationRoleId, `Termination by ${interaction.user.tag}`).catch(() => {});
+        }
+
         if (next.stage === 'staff_blacklist') {
           if (infCfg.blacklistRoleId && interaction.guild.roles.cache.has(infCfg.blacklistRoleId)) {
             await member.roles.add(infCfg.blacklistRoleId, `Staff Blacklist by ${interaction.user.tag}`).catch(() => {});

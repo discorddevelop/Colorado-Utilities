@@ -208,6 +208,12 @@ export async function resolveInvestigation(guild, userId, actorUser, restoreRole
     if (infCfg.uiRoleId && member.roles.cache.has(infCfg.uiRoleId)) {
       await member.roles.remove(infCfg.uiRoleId, 'Investigation concluded').catch(() => {});
     }
+    if (restoreRoles && infCfg.suspensionRoleId && member.roles.cache.has(infCfg.suspensionRoleId)) {
+      await member.roles.remove(infCfg.suspensionRoleId, 'Investigation cleared').catch(() => {});
+    }
+    if (!restoreRoles && infCfg.terminationRoleId && guild.roles.cache.has(infCfg.terminationRoleId)) {
+      await member.roles.add(infCfg.terminationRoleId, `Terminated by ${actorUser.tag}`).catch(() => {});
+    }
     if (restoreRoles && savedRoles.length) {
       const botHighestPos = guild.members.me?.roles?.highest?.position ?? 0;
       const valid = savedRoles.filter((rId) => {
