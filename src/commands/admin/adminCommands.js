@@ -287,7 +287,7 @@ export const commands = [
       let lastUpdate = 0;
       const res = await indexRecentGuildMessages(interaction.guild, {
         maxTotal: 2000,
-        perChannel: 50,
+        perChannel: 400,
         async onProgress(p) {
           const now = Date.now();
           if (now - lastUpdate < 900 && p.indexed < p.targetMax && p.channelsScanned < p.totalChannels) return;

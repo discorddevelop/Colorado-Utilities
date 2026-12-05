@@ -35,7 +35,7 @@ export function getMessageCacheStats() {
   return { size: cache.size, max: MAX_CACHED_MESSAGES, indexing: indexingInProgress };
 }
 
-export async function indexRecentGuildMessages(guild, { maxTotal = 2000, perChannel = 50, onProgress = null } = {}) {
+export async function indexRecentGuildMessages(guild, { maxTotal = 2000, perChannel = 400, onProgress = null } = {}) {
   if (!guild) return { indexed: 0, channelsScanned: 0, totalChannels: 0, cacheSize: cache.size, max: MAX_CACHED_MESSAGES };
   if (indexingInProgress) {
     return { alreadyRunning: true, indexed: 0, channelsScanned: 0, totalChannels: 0, cacheSize: cache.size, max: MAX_CACHED_MESSAGES };
@@ -43,7 +43,7 @@ export async function indexRecentGuildMessages(guild, { maxTotal = 2000, perChan
 
   indexingInProgress = true;
   const targetMax = Math.min(Math.max(Number(maxTotal) || 2000, 100), 2000);
-  const perCh = Math.min(Math.max(Number(perChannel) || 50, 10), 100);
+  const perCh = Math.min(Math.max(Number(perChannel) || 400, 50), 1000);
   let indexed = 0;
   let channelsScanned = 0;
   let totalChannels = 0;
@@ -67,21 +67,33 @@ export async function indexRecentGuildMessages(guild, { maxTotal = 2000, perChan
 
     for (const ch of readableChannels) {
       if (indexed >= targetMax) break;
-      const remaining = targetMax - indexed;
-      const fetchLimit = Math.min(perCh, remaining);
-      const msgs = await ch.messages.fetch({ limit: fetchLimit }).catch(() => null);
       channelsScanned += 1;
 
-      if (msgs?.size) {
-        // Insert oldest-first so oldest indexed messages evict first as live traffic fills the 5,000 cap.
-        for (const msg of Array.from(msgs.values()).reverse()) {
+      const collected = [];
+      let beforeId = undefined;
+
+      while (collected.length < perCh && indexed + collected.length < targetMax) {
+        const pageLimit = Math.min(100, perCh - collected.length, targetMax - (indexed + collected.length));
+        const msgs = await ch.messages.fetch({ limit: pageLimit, ...(beforeId ? { before: beforeId } : {}) }).catch(() => null);
+        if (!msgs?.size) break;
+
+        for (const msg of msgs.values()) {
+          beforeId = msg.id;
           if (msg.author?.bot || typeof msg.content !== 'string') continue;
           if (!cache.has(msg.id)) {
-            cacheMessage(msg);
-            indexed += 1;
-            if (indexed >= targetMax) break;
+            collected.push(msg);
           }
         }
+
+        if (msgs.size < pageLimit) break;
+        await new Promise((r) => setTimeout(r, 150));
+      }
+
+      // Insert oldest-first so oldest indexed messages evict first as live traffic fills the 5,000 cap.
+      for (const msg of collected.reverse()) {
+        cacheMessage(msg);
+        indexed += 1;
+        if (indexed >= targetMax) break;
       }
 
       if (typeof onProgress === 'function') {
