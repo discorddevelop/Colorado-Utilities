@@ -1,6 +1,7 @@
 import { EmbedBuilder, SlashCommandBuilder } from 'discord.js';
 import { getConfig } from '../../configStore.js';
 import { getBrandColorInt } from '../../utils/auditLog.js';
+import { setUserAfk } from '../../utils/afkHelper.js';
 import { parseDurationMs } from '../../utils/duration.js';
 
 function safeEvaluateMath(expr) {
@@ -165,6 +166,22 @@ export const commands = [
       const label = interaction.options.getString('label') || 'Countdown';
       const ts = Math.floor((Date.now() + ms) / 1000);
       return interaction.reply(`**${label}:** <t:${ts}:R> (<t:${ts}:F>)`);
+    },
+  },
+  {
+    category: 'Utility',
+    defaultAccess: 'everyone',
+    data: new SlashCommandBuilder()
+      .setName('afk')
+      .setDescription('Set yourself as AFK so others are notified in chat if they ping or reply to you')
+      .addStringOption((o) => o.setName('reason').setDescription('Optional AFK message').setRequired(false)),
+    async execute(interaction) {
+      const reason = interaction.options.getString('reason')?.trim() || 'AFK';
+      await setUserAfk(interaction.user.id, reason);
+      return interaction.reply({
+        content: `<@${interaction.user.id}> is now AFK: ${reason}`,
+        allowedMentions: { users: [] },
+      });
     },
   },
   {

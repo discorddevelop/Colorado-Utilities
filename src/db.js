@@ -281,6 +281,13 @@ CREATE TABLE IF NOT EXISTS staff_loas (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   reviewed_at TIMESTAMPTZ
 );
+
+CREATE TABLE IF NOT EXISTS afk_status (
+  user_id TEXT PRIMARY KEY,
+  reason TEXT NOT NULL DEFAULT 'AFK',
+  since TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  notice_messages JSONB NOT NULL DEFAULT '[]'::jsonb
+);
 `;
 
 export async function initDatabase() {

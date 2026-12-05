@@ -2,6 +2,7 @@ import { Events } from 'discord.js';
 import { getConfig } from '../configStore.js';
 import { isDatabaseConnected, query } from '../db.js';
 import { runMessageAutomod } from '../utils/automod.js';
+import { handleAfkOnMessage } from '../utils/afkHelper.js';
 import { handleDotCommand } from '../utils/dotCommands.js';
 import { cacheMessage } from '../utils/messageCache.js';
 import { cacheTicketMediaAttachment, mirrorMediaToTicketArchive } from '../utils/ticketHelper.js';
@@ -48,6 +49,7 @@ export default {
       ).catch(() => {});
     }
 
+    await handleAfkOnMessage(message);
     await runMessageAutomod(message);
   },
 };
