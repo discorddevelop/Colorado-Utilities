@@ -5,6 +5,8 @@ import { fetchRecentAuditExecutor, sendAuditLog, shouldUseAuditLog } from '../ut
 export default {
   name: Events.GuildMemberUpdate,
   async execute(oldMember, newMember) {
+    // Ignore partial oldMember states (uncached members have empty old roles/nickname and would log fake diffs).
+    if (oldMember.partial) return;
     const useAudit = shouldUseAuditLog('members');
 
     if (oldMember.nickname !== newMember.nickname) {

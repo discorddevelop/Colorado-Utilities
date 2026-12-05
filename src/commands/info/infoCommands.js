@@ -86,8 +86,7 @@ export const commands = [
       .setDescription('Show current server member count'),
     async execute(interaction) {
       const g = interaction.guild;
-      const bots = g.members.cache.filter((m) => m.user.bot).size;
-      return interaction.reply(`**${g.name}** currently has **${g.memberCount}** total members (${bots} cached bots).`);
+      return interaction.reply(`**${g.name}** currently has **${g.memberCount}** members.`);
     },
   },
   {
