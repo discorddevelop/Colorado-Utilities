@@ -113,6 +113,191 @@ async function buildDraftPreviewPayload(guild, member, draft) {
 export async function handleComponentInteraction(interaction) {
   const id = interaction.customId || '';
 
+  // LOA approval, denial, and early-end buttons.
+  if (id.startsWith('loa_approve:') || id.startsWith('loa_deny:') || id.startsWith('loa_end:')) {
+    const config = getConfig();
+    const staffCfg = config.settings?.staff || {};
+    const loaApproverMinRoleId = staffCfg.loaApproverMinRoleId || '';
+    const isApprover =
+      isBotAdmin(interaction.member, interaction.guild) ||
+      Boolean(loaApproverMinRoleId && hasRoleOrAbove(interaction.member, loaApproverMinRoleId));
+
+    const loaId = Number(id.split(':')[1]);
+    if (!isDatabaseConnected()) return interaction.reply({ content: 'Database unavailable.', ephemeral: true });
+    const res = await query('SELECT * FROM staff_loas WHERE id = $1', [loaId]);
+    const loa = res.rows[0];
+    if (!loa) return interaction.reply({ content: `LOA #${loaId} not found.`, ephemeral: true });
+
+    if (id.startsWith('loa_end:')) {
+      if (!isApprover && interaction.user.id !== loa.user_id) {
+        return interaction.reply({ content: 'Only the LOA holder or an LOA approver can end this LOA.', ephemeral: true });
+      }
+      if (loa.status !== 'approved') {
+        return interaction.reply({ content: `LOA #${loaId} is already marked as \`${loa.status}\`.`, ephemeral: true });
+      }
+      await query(`UPDATE staff_loas SET status = 'ended' WHERE id = $1`, [loaId]);
+      const member = await interaction.guild.members.fetch(loa.user_id).catch(() => null);
+      if (member && staffCfg.loaRoleId && member.roles.cache.has(staffCfg.loaRoleId)) {
+        await member.roles.remove(staffCfg.loaRoleId, `LOA #${loaId} ended by ${interaction.user.tag}`).catch(() => {});
+      }
+      const endedEmbed = interaction.message?.embeds?.[0]
+        ? EmbedBuilder.from(interaction.message.embeds[0])
+            .setColor(0x64748b)
+            .setFooter({ text: `LOA Ended by ${interaction.user.tag} | #${loaId}` })
+        : null;
+      await interaction.update({
+        content: `LOA #${loaId} ended by <@${interaction.user.id}>.`,
+        ...(endedEmbed ? { embeds: [endedEmbed] } : {}),
+        components: [],
+      });
+      await sendAuditLog(interaction.client, 'staffLogs', {
+        title: `LOA Ended Early (#${loaId})`,
+        color: 0x10b981,
+        fields: [
+          { name: 'Staff Member', value: `${loa.user_tag} (${loa.user_id})`, inline: true },
+          { name: 'Ended By', value: interaction.user.tag, inline: true },
+        ],
+      });
+      return;
+    }
+
+    if (!isApprover) {
+      return interaction.reply({ content: 'You do not have permission to review LOA requests.', ephemeral: true });
+    }
+    if (loa.status !== 'pending') {
+      return interaction.reply({ content: `LOA #${loaId} is already marked as \`${loa.status}\`.`, ephemeral: true });
+    }
+
+    if (id.startsWith('loa_approve:')) {
+      await interaction.deferUpdate();
+      await query(
+        `UPDATE staff_loas SET status = 'approved', reviewed_by = $1, reviewed_at = NOW() WHERE id = $2`,
+        [interaction.user.tag, loaId]
+      );
+      const member = await interaction.guild.members.fetch(loa.user_id).catch(() => null);
+      if (member && staffCfg.loaRoleId && interaction.guild.roles.cache.has(staffCfg.loaRoleId)) {
+        await member.roles.add(staffCfg.loaRoleId, `LOA #${loaId} approved by ${interaction.user.tag}`).catch(() => {});
+      }
+
+      const endRow = new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setCustomId(`loa_end:${loaId}`).setLabel('End LOA').setStyle(ButtonStyle.Secondary)
+      );
+
+      const approvedEmbed = EmbedBuilder.from(interaction.message.embeds[0])
+        .setTitle(`Leave of Absence Approved (#${loaId})`)
+        .setColor(0x10b981)
+        .setFooter({ text: `Approved by ${interaction.user.tag} | #${loaId}` });
+
+      const loaNoticeChannelId = config.settings?.channels?.loaChannel || '';
+      const postedSeparately = loaNoticeChannelId && loaNoticeChannelId !== interaction.channelId;
+
+      await interaction.editReply({
+        content: `Approved LOA **#${loaId}** by <@${interaction.user.id}>.`,
+        embeds: [approvedEmbed],
+        components: postedSeparately ? [] : [endRow],
+      });
+
+      if (postedSeparately) {
+        const noticeCh =
+          interaction.guild.channels.cache.get(loaNoticeChannelId) ||
+          (await interaction.guild.channels.fetch(loaNoticeChannelId).catch(() => null));
+        if (noticeCh && noticeCh.isTextBased()) {
+          await noticeCh.send({ embeds: [approvedEmbed], components: [endRow] }).catch(() => {});
+        }
+      }
+
+      if (member) {
+        await sendMemberDm(member, interaction.guild, {
+          title: `LOA Request Approved (#${loaId})`,
+          description: `Your Leave of Absence request (${loa.duration}) has been approved by **${interaction.user.tag}**.`,
+          fields: [{ name: 'Reason', value: loa.reason, inline: false }],
+          color: 0x10b981,
+        });
+      }
+
+      await sendAuditLog(interaction.client, 'staffLogs', {
+        title: `LOA Approved (#${loaId})`,
+        color: 0x10b981,
+        fields: [
+          { name: 'Staff Member', value: `${loa.user_tag} (${loa.user_id})`, inline: true },
+          { name: 'Approved By', value: interaction.user.tag, inline: true },
+          { name: 'Duration', value: loa.duration, inline: true },
+        ],
+      });
+      return;
+    }
+
+    // loa_deny -> modal for optional reason.
+    const modal = new ModalBuilder().setCustomId(`loa_deny_modal:${loaId}`).setTitle(`Deny LOA Request #${loaId}`);
+    const reasonInput = new TextInputBuilder()
+      .setCustomId('loa_deny_reason')
+      .setLabel('Reason for Denial (optional)')
+      .setStyle(TextInputStyle.Paragraph)
+      .setPlaceholder('Explain why this LOA was denied...')
+      .setRequired(false)
+      .setMaxLength(500);
+    modal.addComponents(new ActionRowBuilder().addComponents(reasonInput));
+    return interaction.showModal(modal);
+  }
+
+  if (id.startsWith('loa_deny_modal:') && interaction.isModalSubmit()) {
+    const staffCfg = getConfig().settings?.staff || {};
+    const loaApproverMinRoleId = staffCfg.loaApproverMinRoleId || '';
+    const isApprover =
+      isBotAdmin(interaction.member, interaction.guild) ||
+      Boolean(loaApproverMinRoleId && hasRoleOrAbove(interaction.member, loaApproverMinRoleId));
+    if (!isApprover) {
+      return interaction.reply({ content: 'You do not have permission to deny LOA requests.', ephemeral: true });
+    }
+    const loaId = Number(id.split(':')[1]);
+    const denyReason = interaction.fields.getTextInputValue('loa_deny_reason').trim() || 'Denied by leadership';
+    const res = await query(
+      `UPDATE staff_loas SET status = 'denied', reviewed_by = $1, review_note = $2, reviewed_at = NOW()
+       WHERE id = $3 AND status = 'pending' RETURNING *`,
+      [interaction.user.tag, denyReason, loaId]
+    );
+    const loa = res.rows[0];
+    if (!loa) return interaction.reply({ content: `LOA #${loaId} is no longer pending.`, ephemeral: true });
+
+    const deniedEmbed = interaction.message?.embeds?.[0]
+      ? EmbedBuilder.from(interaction.message.embeds[0])
+          .setTitle(`Leave of Absence Denied (#${loaId})`)
+          .setColor(0xb91c1c)
+          .addFields({ name: 'Denied By', value: `${interaction.user.tag}: ${denyReason}`, inline: false })
+      : null;
+
+    if (interaction.isFromMessage() && deniedEmbed) {
+      await interaction.update({
+        content: `Denied LOA **#${loaId}** by <@${interaction.user.id}>.`,
+        embeds: [deniedEmbed],
+        components: [],
+      });
+    } else {
+      await interaction.reply({ content: `Denied LOA #${loaId}.`, ephemeral: true });
+    }
+
+    const user = await interaction.client.users.fetch(loa.user_id).catch(() => null);
+    if (user) {
+      await sendMemberDm(user, interaction.guild, {
+        title: `LOA Request Denied (#${loaId})`,
+        description: `Your Leave of Absence request (${loa.duration}) was denied by **${interaction.user.tag}**.`,
+        fields: [{ name: 'Reason', value: denyReason, inline: false }],
+        color: 0xb91c1c,
+      });
+    }
+
+    await sendAuditLog(interaction.client, 'staffLogs', {
+      title: `LOA Denied (#${loaId})`,
+      color: 0xb91c1c,
+      fields: [
+        { name: 'Staff Member', value: `${loa.user_tag} (${loa.user_id})`, inline: true },
+        { name: 'Denied By', value: interaction.user.tag, inline: true },
+        { name: 'Reason', value: denyReason, inline: false },
+      ],
+    });
+    return;
+  }
+
   // Interactive /infract draft modal submit.
   if (id.startsWith('infract_draft_modal:') && interaction.isModalSubmit()) {
     const draftId = id.split(':')[1];

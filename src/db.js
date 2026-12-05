@@ -261,6 +261,22 @@ CREATE TABLE IF NOT EXISTS staff_suspensions (
   reason TEXT NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+CREATE TABLE IF NOT EXISTS staff_loas (
+  id BIGSERIAL PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  user_tag TEXT NOT NULL,
+  duration TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',
+  ends_at TIMESTAMPTZ,
+  reviewed_by TEXT,
+  review_note TEXT,
+  channel_id TEXT,
+  message_id TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  reviewed_at TIMESTAMPTZ
+);
 `;
 
 export async function initDatabase() {

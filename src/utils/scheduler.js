@@ -118,6 +118,43 @@ async function processExpiredSuspensions(client) {
   }
 }
 
+async function processExpiredLoas(client) {
+  const res = await query(
+    `SELECT * FROM staff_loas WHERE status = 'approved' AND ends_at IS NOT NULL AND ends_at <= NOW() LIMIT 20`
+  );
+  if (!res.rows.length) return;
+
+  const guild = client.guilds.cache.get(getGuildId());
+  const loaRoleId = getConfig().settings?.staff?.loaRoleId;
+
+  for (const row of res.rows) {
+    await query(`UPDATE staff_loas SET status = 'ended' WHERE id = $1`, [row.id]);
+    if (!guild) continue;
+
+    const member = await guild.members.fetch(row.user_id).catch(() => null);
+    if (member) {
+      if (loaRoleId && member.roles.cache.has(loaRoleId)) {
+        await member.roles.remove(loaRoleId, `LOA #${row.id} expired`).catch(() => {});
+      }
+      await sendMemberDm(member, guild, {
+        title: `Leave of Absence Ended (#${row.id})`,
+        description: 'Your approved Leave of Absence has ended and your LOA role has been removed. Welcome back!',
+        fields: [{ name: 'Duration', value: row.duration, inline: true }],
+        color: 0x10b981,
+      });
+    }
+
+    await sendAuditLog(client, 'staffLogs', {
+      title: `LOA Expired (#${row.id})`,
+      fields: [
+        { name: 'Staff Member', value: `${row.user_tag} (${row.user_id})`, inline: true },
+        { name: 'Duration', value: row.duration, inline: true },
+      ],
+      color: 0x10b981,
+    });
+  }
+}
+
 async function processGiveaways(client) {
   const res = await query(
     `SELECT * FROM giveaways WHERE ended = FALSE AND ends_at <= NOW() LIMIT 10`
@@ -264,6 +301,7 @@ export function startScheduler(client) {
     try {
       await processExpiredPunishments(client);
       await processExpiredSuspensions(client);
+      await processExpiredLoas(client);
       await processGiveaways(client);
       await processPolls(client);
       await processReminders(client);

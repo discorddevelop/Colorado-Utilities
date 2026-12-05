@@ -154,6 +154,9 @@ export function createDefaultConfig() {
         hierarchyRoleIds: [],
         inactivityDays: 7,
         inactivityChannelId: '',
+        loaRoleId: '',
+        loaApproverMinRoleId: '',
+        loaApprovalsChannelId: '',
       },
       backups: {
         autoDaily: true,
@@ -586,6 +589,9 @@ export async function updateSettings(patch, actorLabel = 'admin') {
       hierarchyRoleIds: sanitizeIdList(patch.staff.hierarchyRoleIds),
       inactivityDays: Math.min(Math.max(Number(patch.staff.inactivityDays) || 7, 1), 90),
       inactivityChannelId: sanitizeId(patch.staff.inactivityChannelId),
+      loaRoleId: sanitizeId(patch.staff.loaRoleId),
+      loaApproverMinRoleId: sanitizeId(patch.staff.loaApproverMinRoleId),
+      loaApprovalsChannelId: sanitizeId(patch.staff.loaApprovalsChannelId),
     };
   }
 

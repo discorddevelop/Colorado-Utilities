@@ -1,9 +1,10 @@
-import { EmbedBuilder, SlashCommandBuilder } from 'discord.js';
+import { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, SlashCommandBuilder } from 'discord.js';
 import { getConfig } from '../../configStore.js';
 import { isDatabaseConnected, query } from '../../db.js';
 import { getBrandColorInt, sendAuditLog } from '../../utils/auditLog.js';
 import { sendMemberDm } from '../../utils/dmNotice.js';
 import { formatDuration, parseDurationMs } from '../../utils/duration.js';
+import { hasRoleOrAbove, isBotAdmin } from '../../utils/permissions.js';
 import {
   buildInfractionActionButtons,
   buildInfractionEmbed,
@@ -551,32 +552,118 @@ export const commands = [
     defaultAccess: 'staff',
     data: new SlashCommandBuilder()
       .setName('loa')
-      .setDescription('Submit a leave of absence notice')
-      .addStringOption((o) => o.setName('duration').setDescription('Expected length (e.g. 5 days, until May 10)').setRequired(true))
+      .setDescription('Submit a leave of absence request')
+      .addStringOption((o) => o.setName('duration').setDescription('Expected length (e.g. 5d, 2w, or until May 10)').setRequired(true))
       .addStringOption((o) => o.setName('reason').setDescription('Reason for leave').setRequired(true)),
     async execute(interaction) {
-      const duration = interaction.options.getString('duration', true);
-      const reason = interaction.options.getString('reason', true);
+      if (!isDatabaseConnected()) return interaction.reply({ content: 'Database unavailable.', ephemeral: true });
+      const duration = interaction.options.getString('duration', true).trim();
+      const reason = interaction.options.getString('reason', true).trim();
+
+      const config = getConfig();
+      const staffCfg = config.settings?.staff || {};
+      const loaRoleId = staffCfg.loaRoleId || '';
+      const loaApproverMinRoleId = staffCfg.loaApproverMinRoleId || '';
+      const loaChannelId = config.settings?.channels?.loaChannel || '';
+      const loaApprovalsChannelId = staffCfg.loaApprovalsChannelId || loaChannelId;
+
+      const isApprover =
+        isBotAdmin(interaction.member, interaction.guild) ||
+        Boolean(loaApproverMinRoleId && hasRoleOrAbove(interaction.member, loaApproverMinRoleId));
+
+      const durationMs = parseDurationMs(duration);
+      const endsAt = durationMs ? new Date(Date.now() + durationMs) : null;
+
       await recordStaffAction(interaction.user, interaction.user, 'loa', `Duration: ${duration} | Reason: ${reason}`);
 
-      const loaChannelId = getConfig().settings?.channels?.loaChannel || getConfig().settings?.channels?.staffLogs;
-      const targetCh = loaChannelId ? interaction.guild.channels.cache.get(loaChannelId) : null;
+      if (isApprover) {
+        const inserted = await query(
+          `INSERT INTO staff_loas (user_id, user_tag, duration, reason, status, ends_at, reviewed_by, reviewed_at)
+           VALUES ($1, $2, $3, $4, 'approved', $5, $6, NOW()) RETURNING id`,
+          [interaction.user.id, interaction.user.tag, duration, reason, endsAt, `${interaction.user.tag} (Auto-approved)`]
+        );
+        const loaId = inserted.rows[0].id;
+
+        if (loaRoleId && interaction.guild.roles.cache.has(loaRoleId)) {
+          await interaction.member.roles.add(loaRoleId, `LOA #${loaId} approved`).catch(() => {});
+        }
+
+        const embed = new EmbedBuilder()
+          .setTitle(`Leave of Absence Approved (#${loaId})`)
+          .setColor(0x10b981)
+          .addFields(
+            { name: 'Staff Member', value: `<@${interaction.user.id}> (${interaction.user.tag})`, inline: true },
+            { name: 'Duration', value: duration, inline: true },
+            { name: 'Status', value: 'Approved (Bypass)', inline: true },
+            { name: 'Reason', value: reason, inline: false }
+          )
+          .setTimestamp();
+        if (endsAt) {
+          embed.addFields({ name: 'Ends', value: `<t:${Math.floor(endsAt.getTime() / 1000)}:F>`, inline: true });
+        }
+
+        const endRow = new ActionRowBuilder().addComponents(
+          new ButtonBuilder().setCustomId(`loa_end:${loaId}`).setLabel('End LOA').setStyle(ButtonStyle.Secondary)
+        );
+
+        const targetCh = loaChannelId
+          ? interaction.guild.channels.cache.get(loaChannelId) || (await interaction.guild.channels.fetch(loaChannelId).catch(() => null))
+          : null;
+        if (targetCh && targetCh.isTextBased()) {
+          const sent = await targetCh.send({ embeds: [embed], components: [endRow] });
+          await query('UPDATE staff_loas SET channel_id = $1, message_id = $2 WHERE id = $3', [targetCh.id, sent.id, loaId]).catch(() => {});
+          return interaction.reply({ content: `LOA #${loaId} approved automatically and posted in <#${targetCh.id}>.`, ephemeral: true });
+        }
+        return interaction.reply({ embeds: [embed], components: [endRow] });
+      }
+
+      // Lower rank -> submit for approval.
+      const inserted = await query(
+        `INSERT INTO staff_loas (user_id, user_tag, duration, reason, status, ends_at)
+         VALUES ($1, $2, $3, $4, 'pending', $5) RETURNING id`,
+        [interaction.user.id, interaction.user.tag, duration, reason, endsAt]
+      );
+      const loaId = inserted.rows[0].id;
 
       const embed = new EmbedBuilder()
-        .setTitle('Leave of Absence Notice')
+        .setTitle(`Leave of Absence Request (#${loaId})`)
         .setColor(getBrandColorInt())
         .addFields(
           { name: 'Staff Member', value: `<@${interaction.user.id}> (${interaction.user.tag})`, inline: true },
           { name: 'Duration', value: duration, inline: true },
+          { name: 'Status', value: 'Pending Approval', inline: true },
           { name: 'Reason', value: reason, inline: false }
         )
         .setTimestamp();
-
-      if (targetCh && targetCh.isTextBased()) {
-        await targetCh.send({ embeds: [embed] });
-        return interaction.reply({ content: `LOA notice posted in <#${targetCh.id}>.`, ephemeral: true });
+      if (endsAt) {
+        embed.addFields({ name: 'Auto-Ends At', value: `<t:${Math.floor(endsAt.getTime() / 1000)}:F>`, inline: true });
       }
-      return interaction.reply({ embeds: [embed] });
+
+      const row = new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setCustomId(`loa_approve:${loaId}`).setLabel('Approve LOA').setStyle(ButtonStyle.Success),
+        new ButtonBuilder().setCustomId(`loa_deny:${loaId}`).setLabel('Deny LOA').setStyle(ButtonStyle.Danger)
+      );
+
+      const approvalCh = loaApprovalsChannelId
+        ? interaction.guild.channels.cache.get(loaApprovalsChannelId) ||
+          (await interaction.guild.channels.fetch(loaApprovalsChannelId).catch(() => null))
+        : null;
+
+      if (!approvalCh || !approvalCh.isTextBased()) {
+        return interaction.reply({
+          content: 'LOA Approvals / Notices channel is not configured yet. Ask an admin to set it in the Admin Panel.',
+          ephemeral: true,
+        });
+      }
+
+      const ping = loaApproverMinRoleId ? `<@&${loaApproverMinRoleId}> ` : '';
+      const sent = await approvalCh.send({ content: `${ping}New LOA request from <@${interaction.user.id}>`, embeds: [embed], components: [row] });
+      await query('UPDATE staff_loas SET channel_id = $1, message_id = $2 WHERE id = $3', [approvalCh.id, sent.id, loaId]).catch(() => {});
+
+      return interaction.reply({
+        content: `Your LOA request (**#${loaId}**) has been submitted for approval in <#${approvalCh.id}>.`,
+        ephemeral: true,
+      });
     },
   },
 ];
