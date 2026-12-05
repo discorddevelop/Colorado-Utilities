@@ -38,7 +38,7 @@ export default {
       openerTag: ticket.opener_tag,
       category: ticket.category,
       actorLabel,
-      reason: 'Ticket channel was deleted before using Close Ticket; archived from saved database records.',
+      reason: 'Ticket channel was deleted manually',
     });
   },
 };
