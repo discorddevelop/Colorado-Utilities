@@ -586,6 +586,28 @@
           </section>
 
           <section class="section-block">
+            <h2>Leave of Absence (/loa)</h2>
+            <p class="subtitle">Lower-rank LOA requests are sent for approval before taking effect. Bot Admins and LOA Approver+ bypass approval and are approved automatically.</p>
+            <div class="form-grid">
+              <div class="field-group">
+                <label for="st-loa-role">LOA Role</label>
+                <select id="st-loa-role" class="input-control"></select>
+                <p class="subtitle">Assigned automatically when an LOA is approved and removed when it ends or expires.</p>
+              </div>
+              <div class="field-group">
+                <label for="st-loa-approver-role">LOA Approver Minimum Role (&amp; Above)</label>
+                <select id="st-loa-approver-role" class="input-control"></select>
+                <p class="subtitle">Ranks at or above this role (and Bot Admins) can approve/deny LOA requests and bypass approval.</p>
+              </div>
+              <div class="field-group">
+                <label for="st-loa-approvals-channel">LOA Approvals Channel (optional)</label>
+                <select id="st-loa-approvals-channel" class="input-control"></select>
+                <p class="subtitle">Where pending LOA requests are sent with Approve / Deny buttons. Falls back to LOA Notices Channel if blank.</p>
+              </div>
+            </div>
+          </section>
+
+          <section class="section-block">
             <h2>Staff Roster &amp; Backups</h2>
             <p class="subtitle">Controls staff roster display, inactivity alerts, and automated PostgreSQL snapshots.</p>
             <div class="form-grid">

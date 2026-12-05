@@ -651,6 +651,9 @@ function hydrateSettingsForm() {
 
   const st = s.staff || {};
   el('st-inactivity-days').value = st.inactivityDays ?? 7;
+  attachSearchSelectToNative(el('st-loa-role'), roleOptions, st.loaRoleId || '');
+  attachSearchSelectToNative(el('st-loa-approver-role'), buildRoleOptions('Bot Admins only', ' & Above'), st.loaApproverMinRoleId || '');
+  attachSearchSelectToNative(el('st-loa-approvals-channel'), chOptions, st.loaApprovalsChannelId || '');
   state.staffHierarchyIds = new Set(st.hierarchyRoleIds || []);
   renderRoleChecklist('st-roles-list', 'st-role-search', state.staffHierarchyIds);
 
@@ -972,6 +975,9 @@ async function saveSettings() {
       },
       staff: {
         inactivityDays: Number(el('st-inactivity-days').value) || 7,
+        loaRoleId: el('st-loa-role').value,
+        loaApproverMinRoleId: el('st-loa-approver-role').value,
+        loaApprovalsChannelId: el('st-loa-approvals-channel').value,
         hierarchyRoleIds: Array.from(state.staffHierarchyIds),
       },
       media: {
