@@ -122,6 +122,21 @@ export function createDefaultConfig() {
         wordFilter: false,
         filteredWords: [],
       },
+      logging: {
+        enabled: true,
+        channelId: '',
+        ignoredChannelIds: [],
+        modules: {
+          moderation: { enabled: true },
+          automod: { enabled: true },
+          staff: { enabled: true },
+          messages: { enabled: true, logEdits: true, logDeletes: true },
+          members: { enabled: true, logJoins: true, logLeaves: true, logRoleChanges: true, logNickChanges: true },
+          voice: { enabled: true, logJoinLeave: true, logMoves: true },
+          tickets: { enabled: true, logTickets: true, logRoleRequests: true },
+          dotCommands: { enabled: true },
+        },
+      },
       roleRequests: {
         enabled: true,
         cooldownSeconds: 300,
@@ -493,6 +508,43 @@ export async function updateSettings(patch, actorLabel = 'admin') {
       allowInvitesInTickets: patch.automod.allowInvitesInTickets !== false,
       wordFilter: Boolean(patch.automod.wordFilter),
       filteredWords: Array.from(new Set(words)).slice(0, 200),
+    };
+  }
+
+  if (patch.logging && typeof patch.logging === 'object') {
+    const m = patch.logging.modules && typeof patch.logging.modules === 'object' ? patch.logging.modules : {};
+    sanitized.logging = {
+      enabled: patch.logging.enabled !== false,
+      channelId: sanitizeId(patch.logging.channelId),
+      ignoredChannelIds: sanitizeIdList(patch.logging.ignoredChannelIds),
+      modules: {
+        moderation: { enabled: m.moderation?.enabled !== false },
+        automod: { enabled: m.automod?.enabled !== false },
+        staff: { enabled: m.staff?.enabled !== false },
+        messages: {
+          enabled: m.messages?.enabled !== false,
+          logEdits: m.messages?.logEdits !== false,
+          logDeletes: m.messages?.logDeletes !== false,
+        },
+        members: {
+          enabled: m.members?.enabled !== false,
+          logJoins: m.members?.logJoins !== false,
+          logLeaves: m.members?.logLeaves !== false,
+          logRoleChanges: m.members?.logRoleChanges !== false,
+          logNickChanges: m.members?.logNickChanges !== false,
+        },
+        voice: {
+          enabled: m.voice?.enabled !== false,
+          logJoinLeave: m.voice?.logJoinLeave !== false,
+          logMoves: m.voice?.logMoves !== false,
+        },
+        tickets: {
+          enabled: m.tickets?.enabled !== false,
+          logTickets: m.tickets?.logTickets !== false,
+          logRoleRequests: m.tickets?.logRoleRequests !== false,
+        },
+        dotCommands: { enabled: m.dotCommands?.enabled !== false },
+      },
     };
   }
 

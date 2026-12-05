@@ -427,6 +427,7 @@ export function createDashboardApp(client) {
         if (raw.brandColor !== undefined) filtered.brandColor = raw.brandColor;
         if (raw.channels !== undefined) filtered.channels = raw.channels;
         if (raw.roles !== undefined) filtered.roles = raw.roles;
+        if (raw.logging !== undefined) filtered.logging = raw.logging;
       }
       if (perms.dotcommands?.edit && raw.dotCommands !== undefined) filtered.dotCommands = raw.dotCommands;
       if (perms.infractions?.edit && raw.infractions !== undefined) filtered.infractions = raw.infractions;

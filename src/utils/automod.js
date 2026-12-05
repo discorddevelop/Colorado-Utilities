@@ -165,7 +165,7 @@ export async function runMessageAutomod(message) {
     });
   }
 
-  await sendAuditLog(message.client, 'modLogs', {
+  await sendAuditLog(message.client, 'automodLogs', {
     title: appliedTimeout ? `Automod Timeout (${timeoutMins}m)` : 'Automod Action',
     fields: [
       { name: 'Member', value: `${message.author.tag} (${message.author.id})`, inline: true },
@@ -196,7 +196,7 @@ export async function runRaidCheck(member) {
     if (member.moderatable) {
       await member.timeout(10 * 60 * 1000, 'Automod: Anti-raid protection').catch(() => {});
     }
-    await sendAuditLog(member.client, 'modLogs', {
+    await sendAuditLog(member.client, 'automodLogs', {
       title: 'Anti-Raid Protection Triggered',
       description: `${recentJoins.length} accounts joined within ${automod.raidWindowSec || 15}s. Timed out ${member.user.tag} (${member.id}) for 10 minutes.`,
       color: 0xb91c1c,

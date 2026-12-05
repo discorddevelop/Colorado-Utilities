@@ -6,11 +6,107 @@ export function getBrandColorInt() {
   return parseInt(hex.replace('#', ''), 16) || 0x00a1d8;
 }
 
-export async function sendAuditLog(client, channelKey, { title, description, fields = [], color = null, footer = null }) {
+const MODULE_LABELS = {
+  moderation: 'Moderation',
+  automod: 'Automod',
+  staff: 'Staff & Infractions',
+  messages: 'Messages',
+  members: 'Members',
+  voice: 'Voice',
+  tickets: 'Tickets & Roles',
+  dotCommands: 'Dot Commands',
+};
+
+function resolveLogDecision(channelKey, title, subType, logging) {
+  const m = logging?.modules || {};
+  const t = String(title || '').toLowerCase();
+  const st = String(subType || '').toLowerCase();
+
+  if (channelKey === 'modLogs') {
+    return { allowed: m.moderation?.enabled !== false, module: 'moderation' };
+  }
+  if (channelKey === 'automodLogs') {
+    return { allowed: m.automod?.enabled !== false, module: 'automod' };
+  }
+  if (channelKey === 'staffLogs' || channelKey === 'staffReports') {
+    return { allowed: m.staff?.enabled !== false, module: 'staff' };
+  }
+  if (channelKey === 'dotCommandLogs') {
+    return { allowed: m.dotCommands?.enabled !== false, module: 'dotCommands' };
+  }
+  if (channelKey === 'ticketLogs') {
+    const allowed = m.tickets?.enabled !== false && m.tickets?.logTickets !== false;
+    return { allowed, module: 'tickets' };
+  }
+  if (channelKey === 'roleRequestLogs') {
+    const allowed = m.tickets?.enabled !== false && m.tickets?.logRoleRequests !== false;
+    return { allowed, module: 'tickets' };
+  }
+  if (channelKey === 'messageLogs') {
+    if (m.messages?.enabled === false) return { allowed: false, module: 'messages' };
+    if (st === 'edit' || t.includes('edited')) {
+      return { allowed: m.messages?.logEdits !== false, module: 'messages' };
+    }
+    if (st === 'delete' || t.includes('deleted')) {
+      return { allowed: m.messages?.logDeletes !== false, module: 'messages' };
+    }
+    return { allowed: true, module: 'messages' };
+  }
+  if (channelKey === 'memberLogs' || channelKey === 'roleLogs') {
+    if (m.members?.enabled === false) return { allowed: false, module: 'members' };
+    if (channelKey === 'roleLogs' || st === 'role' || t.includes('role')) {
+      return { allowed: m.members?.logRoleChanges !== false, module: 'members' };
+    }
+    if (st === 'nick' || t.includes('nickname')) {
+      return { allowed: m.members?.logNickChanges !== false, module: 'members' };
+    }
+    if (st === 'join' || t.includes('joined')) {
+      return { allowed: m.members?.logJoins !== false, module: 'members' };
+    }
+    if (st === 'leave' || t.includes('left')) {
+      return { allowed: m.members?.logLeaves !== false, module: 'members' };
+    }
+    return { allowed: true, module: 'members' };
+  }
+  if (channelKey === 'voiceLogs') {
+    if (m.voice?.enabled === false) return { allowed: false, module: 'voice' };
+    if (st === 'move' || t.includes('moved')) {
+      return { allowed: m.voice?.logMoves !== false, module: 'voice' };
+    }
+    return { allowed: m.voice?.logJoinLeave !== false, module: 'voice' };
+  }
+
+  return { allowed: true, module: 'moderation' };
+}
+
+export function isIgnoredLogSourceChannel(channelId) {
+  if (!channelId) return false;
+  const config = getConfig();
+  const logging = config.settings?.logging || {};
+  const ch = config.settings?.channels || {};
+  const masterId = logging.channelId || ch.logs;
+  if (masterId && channelId === masterId) return true;
+  if (Array.isArray(logging.ignoredChannelIds) && logging.ignoredChannelIds.includes(channelId)) return true;
+  return false;
+}
+
+export async function sendAuditLog(
+  client,
+  channelKey,
+  { title, description, fields = [], color = null, footer = null, subType = null, sourceChannelId = null }
+) {
   try {
     const config = getConfig();
+    const logging = config.settings?.logging || {};
+    if (logging.enabled === false) return;
+
+    if (sourceChannelId && isIgnoredLogSourceChannel(sourceChannelId)) return;
+
+    const decision = resolveLogDecision(channelKey, title, subType, logging);
+    if (!decision.allowed) return;
+
     const channels = config.settings?.channels || {};
-    const channelId = channels[channelKey] || channels.logs;
+    const channelId = logging.channelId || channels.logs || channels[channelKey];
     if (!channelId) return;
 
     const guild = client.guilds.cache.get(getGuildId());
@@ -19,14 +115,15 @@ export async function sendAuditLog(client, channelKey, { title, description, fie
     const channel = guild.channels.cache.get(channelId) || (await guild.channels.fetch(channelId).catch(() => null));
     if (!channel || !channel.isTextBased()) return;
 
+    const moduleLabel = MODULE_LABELS[decision.module] || 'Audit Log';
     const embed = new EmbedBuilder()
       .setTitle(title)
       .setColor(color ?? getBrandColorInt())
+      .setFooter({ text: footer || `Logging | ${moduleLabel}` })
       .setTimestamp();
 
     if (description) embed.setDescription(description);
     if (fields.length) embed.addFields(fields);
-    if (footer) embed.setFooter({ text: footer });
 
     await channel.send({ embeds: [embed] });
   } catch {
