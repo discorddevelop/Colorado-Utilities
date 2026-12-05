@@ -30,6 +30,7 @@ import {
   sanitizeEmbedData,
 } from '../utils/embedBuilder.js';
 import { BUILTIN_DOT_COMMAND_LIST } from '../utils/dotCommands.js';
+import { getMessageCacheStats } from '../utils/messageCache.js';
 import {
   getConfig,
   getDevUserId,
@@ -320,6 +321,83 @@ export function createDashboardApp(client) {
       res.json(await getSystemMetrics(client));
     } catch (err) {
       logError('devApi', err, { route: '/api/dev/metrics' });
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  const TABLE_LABELS = {
+    command_logs: 'Command Logs',
+    ticket_messages: 'Ticket Transcripts (Messages)',
+    tickets: 'Tickets',
+    db_backups: 'Database Backups',
+    staff_infractions: 'Staff Infractions',
+    staff_records: 'Staff Action Records',
+    staff_activity: 'Staff Activity Metrics',
+    staff_loas: 'Staff LOAs',
+    staff_suspensions: 'Staff Suspensions',
+    mod_cases: 'Moderation Cases',
+    role_requests: 'Role Requests',
+    saved_embeds: 'Saved Embeds',
+    media_submissions: 'Media Submissions',
+    bot_config: 'Bot Configuration',
+    afk_status: 'AFK Status',
+    member_history: 'Member History',
+    investigations: 'Investigations (UI)',
+    suggestions: 'Suggestions',
+    polls: 'Polls',
+    giveaways: 'Giveaways',
+    reminders: 'Reminders',
+    scheduled_announcements: 'Scheduled Announcements',
+    blacklist: 'Blacklist',
+  };
+
+  app.get('/api/dev/db-usage', requireDev, async (_req, res) => {
+    try {
+      const messageCache = getMessageCacheStats();
+      if (!isDatabaseConnected()) {
+        return res.json({
+          connected: false,
+          totalBytes: 0,
+          dataBytes: 0,
+          tables: [],
+          messageCache,
+        });
+      }
+
+      const [dbSizeRes, tablesRes] = await Promise.all([
+        query(`SELECT pg_database_size(current_database())::bigint AS total_bytes`),
+        query(
+          `SELECT
+             relname AS table_name,
+             n_live_tup::bigint AS row_count,
+             pg_total_relation_size(relid)::bigint AS total_bytes,
+             pg_relation_size(relid)::bigint AS table_bytes,
+             pg_indexes_size(relid)::bigint AS index_bytes
+           FROM pg_stat_user_tables
+           ORDER BY pg_total_relation_size(relid) DESC`
+        ),
+      ]);
+
+      const totalBytes = Number(dbSizeRes.rows[0]?.total_bytes || 0);
+      const tables = tablesRes.rows.map((r) => ({
+        name: r.table_name,
+        label: TABLE_LABELS[r.table_name] || r.table_name,
+        rowCount: Number(r.row_count || 0),
+        totalBytes: Number(r.total_bytes || 0),
+        tableBytes: Number(r.table_bytes || 0),
+        indexBytes: Number(r.index_bytes || 0),
+      }));
+      const dataBytes = tables.reduce((sum, t) => sum + t.totalBytes, 0);
+
+      res.json({
+        connected: true,
+        totalBytes,
+        dataBytes,
+        tables,
+        messageCache,
+      });
+    } catch (err) {
+      logError('devApi', err, { route: '/api/dev/db-usage' });
       res.status(500).json({ error: err.message });
     }
   });

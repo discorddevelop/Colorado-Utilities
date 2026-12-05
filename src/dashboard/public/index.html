@@ -108,6 +108,35 @@
             </div>
           </section>
         </div>
+
+        <section class="surface-block" style="margin-top:20px">
+          <div class="panel-head" style="margin-bottom:12px">
+            <div>
+              <h3>Database Storage Breakdown</h3>
+              <p class="subtitle" id="db-usage-summary">Loading PostgreSQL storage metrics...</p>
+            </div>
+            <span class="subtitle mono-cell" id="db-cache-summary">Message cache: --</span>
+          </div>
+          <div class="db-bar-track" aria-hidden="true">
+            <div class="db-bar-fill" id="db-total-bar" style="width:0%"></div>
+          </div>
+          <div class="table-wrap" style="margin-top:14px">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Data Category</th>
+                  <th>Table</th>
+                  <th>Rows</th>
+                  <th>Size</th>
+                  <th>Share</th>
+                </tr>
+              </thead>
+              <tbody id="db-usage-body">
+                <tr><td colspan="5" class="empty-state">Loading database breakdown...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
       </section>
 
       <section id="panel-commands" class="panel" aria-label="Command Logs" hidden>

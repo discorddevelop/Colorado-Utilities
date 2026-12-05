@@ -140,6 +140,69 @@ async function loadMetrics() {
   } catch (err) {
     el('metrics-updated').textContent = `Telemetry error: ${err.message}`;
   }
+  loadDbUsage();
+}
+
+function formatBytes(bytes) {
+  const b = Number(bytes || 0);
+  if (b < 1024) return `${b} B`;
+  if (b < 1024 * 1024) return `${(b / 1024).toFixed(1)} KB`;
+  if (b < 1024 * 1024 * 1024) return `${(b / (1024 * 1024)).toFixed(2)} MB`;
+  return `${(b / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+async function loadDbUsage() {
+  const summary = el('db-usage-summary');
+  const cacheSummary = el('db-cache-summary');
+  const bar = el('db-total-bar');
+  const tbody = el('db-usage-body');
+  if (!summary || !tbody) return;
+
+  try {
+    const data = await apiFetch('/api/dev/db-usage');
+    if (data.messageCache) {
+      cacheSummary.textContent = `Message cache: ${data.messageCache.size.toLocaleString()} / ${data.messageCache.max.toLocaleString()} slots`;
+    }
+    if (!data.connected) {
+      summary.textContent = 'PostgreSQL is not connected.';
+      tbody.innerHTML = '<tr><td colspan="5" class="empty-state">No database connected.</td></tr>';
+      return;
+    }
+
+    const freeQuotaBytes = 1024 * 1024 * 1024; // 1 GB reference
+    const pctOfQuota = Math.min(100, (data.totalBytes / freeQuotaBytes) * 100);
+    bar.style.width = `${Math.max(pctOfQuota, data.totalBytes > 0 ? 1 : 0).toFixed(2)}%`;
+    summary.textContent = `Total database size: ${formatBytes(data.totalBytes)} (${pctOfQuota.toFixed(2)}% of 1 GB reference) | User tables: ${formatBytes(data.dataBytes)}`;
+
+    if (!data.tables.length) {
+      tbody.innerHTML = '<tr><td colspan="5" class="empty-state">No tables found.</td></tr>';
+      return;
+    }
+
+    const denom = Math.max(data.dataBytes, 1);
+    tbody.innerHTML = data.tables
+      .map((t) => {
+        const share = (t.totalBytes / denom) * 100;
+        return `
+          <tr>
+            <td><strong>${escapeHtml(t.label)}</strong></td>
+            <td class="mono-cell">${escapeHtml(t.name)}</td>
+            <td class="mono-cell">${t.rowCount.toLocaleString()}</td>
+            <td class="mono-cell">${escapeHtml(formatBytes(t.totalBytes))}</td>
+            <td>
+              <div class="db-share-cell">
+                <div class="db-share-track"><div class="db-share-fill" style="width:${Math.min(100, share).toFixed(1)}%"></div></div>
+                <span class="mono-cell">${share.toFixed(1)}%</span>
+              </div>
+            </td>
+          </tr>
+        `;
+      })
+      .join('');
+  } catch (err) {
+    summary.textContent = `Database usage error: ${err.message}`;
+    tbody.innerHTML = `<tr><td colspan="5" class="empty-state">Error: ${escapeHtml(err.message)}</td></tr>`;
+  }
 }
 
 async function loadCommandLogs() {
