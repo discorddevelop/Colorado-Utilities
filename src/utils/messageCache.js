@@ -35,17 +35,18 @@ export function getMessageCacheStats() {
   return { size: cache.size, max: MAX_CACHED_MESSAGES, indexing: indexingInProgress };
 }
 
-export async function indexRecentGuildMessages(guild, { maxTotal = 2000, perChannel = 50 } = {}) {
-  if (!guild) return { indexed: 0, channelsScanned: 0, cacheSize: cache.size, max: MAX_CACHED_MESSAGES };
+export async function indexRecentGuildMessages(guild, { maxTotal = 2000, perChannel = 50, onProgress = null } = {}) {
+  if (!guild) return { indexed: 0, channelsScanned: 0, totalChannels: 0, cacheSize: cache.size, max: MAX_CACHED_MESSAGES };
   if (indexingInProgress) {
-    return { alreadyRunning: true, indexed: 0, channelsScanned: 0, cacheSize: cache.size, max: MAX_CACHED_MESSAGES };
+    return { alreadyRunning: true, indexed: 0, channelsScanned: 0, totalChannels: 0, cacheSize: cache.size, max: MAX_CACHED_MESSAGES };
   }
 
   indexingInProgress = true;
-  const targetMax = Math.min(Math.max(Number(maxTotal) || 2000, 100), 4000);
+  const targetMax = Math.min(Math.max(Number(maxTotal) || 2000, 100), 2000);
   const perCh = Math.min(Math.max(Number(perChannel) || 50, 10), 100);
   let indexed = 0;
   let channelsScanned = 0;
+  let totalChannels = 0;
 
   try {
     const me = guild.members.me;
@@ -61,6 +62,8 @@ export async function indexRecentGuildMessages(guild, { maxTotal = 2000, perChan
         const bId = b.lastMessageId ? BigInt(b.lastMessageId) : 0n;
         return aId < bId ? 1 : aId > bId ? -1 : 0;
       });
+
+    totalChannels = readableChannels.length;
 
     for (const ch of readableChannels) {
       if (indexed >= targetMax) break;
@@ -81,11 +84,23 @@ export async function indexRecentGuildMessages(guild, { maxTotal = 2000, perChan
         }
       }
 
+      if (typeof onProgress === 'function') {
+        await onProgress({
+          indexed,
+          targetMax,
+          channelsScanned,
+          totalChannels,
+          currentChannel: ch.name,
+          cacheSize: cache.size,
+          max: MAX_CACHED_MESSAGES,
+        }).catch(() => {});
+      }
+
       await new Promise((r) => setTimeout(r, 150));
     }
   } finally {
     indexingInProgress = false;
   }
 
-  return { indexed, channelsScanned, cacheSize: cache.size, max: MAX_CACHED_MESSAGES };
+  return { indexed, channelsScanned, totalChannels, cacheSize: cache.size, max: MAX_CACHED_MESSAGES };
 }

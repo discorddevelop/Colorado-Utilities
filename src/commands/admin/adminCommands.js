@@ -281,24 +281,29 @@ export const commands = [
     defaultAccess: 'admin',
     data: new SlashCommandBuilder()
       .setName('index-messages')
-      .setDescription('Index recent pre-restart messages into the edit/delete log cache')
-      .addIntegerOption((o) =>
-        o
-          .setName('limit')
-          .setDescription('Max messages to index (default 2000 out of 5000 cache slots)')
-          .setMinValue(100)
-          .setMaxValue(4000)
-          .setRequired(false)
-      ),
+      .setDescription('Index up to 2000 recent pre-restart messages into the edit/delete log cache'),
     async execute(interaction) {
-      const limit = interaction.options.getInteger('limit') || 2000;
-      await interaction.deferReply({ ephemeral: true });
-      const res = await indexRecentGuildMessages(interaction.guild, { maxTotal: limit, perChannel: 50 });
+      await interaction.reply({ content: 'Indexing recent messages... **0 / 2000**', ephemeral: true });
+      let lastUpdate = 0;
+      const res = await indexRecentGuildMessages(interaction.guild, {
+        maxTotal: 2000,
+        perChannel: 50,
+        async onProgress(p) {
+          const now = Date.now();
+          if (now - lastUpdate < 900 && p.indexed < p.targetMax && p.channelsScanned < p.totalChannels) return;
+          lastUpdate = now;
+          await interaction
+            .editReply(
+              `Indexing recent messages... **${p.indexed} / ${p.targetMax}** indexed (**${p.channelsScanned}/${p.totalChannels}** channels, scanning \`#${p.currentChannel}\` | cache: **${p.cacheSize}/${p.max}**)`
+            )
+            .catch(() => {});
+        },
+      });
       if (res.alreadyRunning) {
-        return interaction.editReply('Message indexing is already running in the background. Try again in a few seconds.');
+        return interaction.editReply('Message indexing is already running. Try again in a few seconds.');
       }
       return interaction.editReply(
-        `Indexed **${res.indexed}** recent message(s) across **${res.channelsScanned}** channel(s). Message cache: **${res.cacheSize}/${res.max}** slots used (oldest messages evict automatically as new messages arrive).`
+        `Finished! Indexed **${res.indexed} / 2000** recent message(s) across **${res.channelsScanned}** channel(s). Message cache: **${res.cacheSize}/${res.max}** slots used.`
       );
     },
   },
