@@ -647,6 +647,7 @@ function hydrateSettingsForm() {
   attachSearchSelectToNative(el('tk-category'), catOptions, tk.categoryId || '');
   attachSearchSelectToNative(el('tk-transcript-channel'), chOptions, tk.transcriptChannelId || '');
   attachSearchSelectToNative(el('tk-media-channel'), buildMediaArchiveChannelOptions('Not set'), tk.mediaChannelId || '');
+  attachSearchSelectToNative(el('tk-transcript-viewer-role'), buildRoleOptions('Admin Panel Admins only', ' & Above'), tk.transcriptViewerRoleId || '');
   el('tk-categories').value = (tk.categories || ['General Support']).join('\n');
   state.ticketCategoryRoles = { ...(tk.categoryRoles || {}) };
   renderTicketCategoryRoles();
@@ -984,6 +985,7 @@ async function saveSettings() {
         categoryId: el('tk-category').value,
         transcriptChannelId: el('tk-transcript-channel').value,
         mediaChannelId: el('tk-media-channel').value,
+        transcriptViewerRoleId: el('tk-transcript-viewer-role').value,
         categories: el('tk-categories').value,
         categoryRoles: state.ticketCategoryRoles,
       },

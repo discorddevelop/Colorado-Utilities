@@ -26,6 +26,7 @@
         <span class="role-badge" id="access-reason-badge">Authorized</span>
       </div>
       <div class="header-right">
+        <a href="./transcripts" class="btn btn-secondary btn-sm">Transcripts</a>
         <button type="button" class="btn btn-ghost btn-sm" id="theme-toggle-main">Dark Mode</button>
         <div class="user-chip" id="admin-user-chip"></div>
         <button type="button" class="btn btn-secondary btn-sm" id="signout-btn">Sign Out</button>
@@ -515,6 +516,11 @@
                 <label for="tk-media-channel">Ticket Media Archive Channel (Forum or Text)</label>
                 <select id="tk-media-channel" class="input-control"></select>
                 <p class="subtitle">In a Forum channel, the bot creates one post per ticket, mirrors media immediately as it is sent, and keeps a sticky Ticket Info embed at the bottom.</p>
+              </div>
+              <div class="field-group">
+                <label for="tk-transcript-viewer-role">Transcript Viewer Minimum Role (&amp; Above)</label>
+                <select id="tk-transcript-viewer-role" class="input-control"></select>
+                <p class="subtitle">Members with this role (and above) can sign into /transcripts to view ticket transcripts online without needing full Admin Panel access.</p>
               </div>
             </div>
             <div class="field-group">

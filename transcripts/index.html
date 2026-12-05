@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Ticket Transcripts | Texas State Roleplay</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div id="auth-view" class="auth-shell" hidden>
+    <div class="auth-card">
+      <h1>Ticket Transcripts</h1>
+      <p class="auth-sub">Sign in with Discord to view archived support ticket transcripts and media.</p>
+      <div id="auth-error" class="notice error" hidden></div>
+      <button type="button" class="btn btn-primary" id="discord-signin-btn">Sign in with Discord</button>
+    </div>
+  </div>
+
+  <div id="app-view" class="app-shell" hidden>
+    <header class="top-bar">
+      <div class="top-left">
+        <img id="guild-icon" class="guild-icon" alt="" hidden>
+        <div>
+          <div class="brand-row">
+            <strong id="server-name">Texas State Roleplay</strong>
+            <span class="pill" id="access-badge">Authorized</span>
+          </div>
+          <span class="top-sub">Ticket Transcripts</span>
+        </div>
+      </div>
+      <div class="top-right">
+        <a href="../" class="btn btn-secondary btn-sm">Admin Panel</a>
+        <div class="user-chip" id="user-chip"></div>
+        <button type="button" class="btn btn-secondary btn-sm" id="signout-btn">Sign Out</button>
+      </div>
+    </header>
+
+    <div id="status-banner" class="notice" role="status" hidden></div>
+
+    <!-- List View (/transcripts) -->
+    <main id="list-view" class="list-shell" hidden>
+      <div class="list-toolbar">
+        <input type="search" id="search-input" class="input" placeholder="Search by #number, channel name, opener, category, or closer...">
+        <select id="status-filter" class="input select-sm" aria-label="Filter by status">
+          <option value="all">All Tickets</option>
+          <option value="closed">Closed</option>
+          <option value="open">Open</option>
+        </select>
+        <button type="button" class="btn btn-secondary btn-sm" id="refresh-list-btn">Refresh</button>
+      </div>
+
+      <div id="transcripts-grid" class="transcripts-list">
+        <p class="empty-msg">Loading transcripts...</p>
+      </div>
+    </main>
+
+    <!-- Discord Channel Viewer (/transcripts?id=X) -->
+    <main id="viewer-view" class="dc-shell" hidden>
+      <div class="dc-channel-header">
+        <div class="dc-ch-left">
+          <button type="button" class="btn btn-secondary btn-sm" id="back-to-list-btn">All Transcripts</button>
+          <span class="dc-hash">#</span>
+          <h2 id="v-channel-name" class="dc-ch-title">ticket-0001</h2>
+          <span id="v-category-pill" class="dc-pill">Support</span>
+          <span id="v-status-pill" class="dc-pill">Closed</span>
+        </div>
+        <div class="dc-ch-right">
+          <button type="button" class="btn btn-secondary btn-sm" id="download-txt-btn">Download .txt</button>
+        </div>
+      </div>
+
+      <div class="dc-meta-bar" id="v-meta-bar"></div>
+
+      <div class="dc-messages" id="v-messages">
+        <p class="empty-msg">Loading messages...</p>
+      </div>
+
+      <section id="v-media-section" class="dc-media-section" hidden>
+        <div class="dc-media-head">
+          <h3>Archived Ticket Media</h3>
+          <span id="v-media-count" class="dc-muted">0 files</span>
+        </div>
+        <div id="v-media-grid" class="dc-media-grid"></div>
+      </section>
+    </main>
+  </div>
+
+  <script src="../config.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>
