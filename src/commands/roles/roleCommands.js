@@ -8,6 +8,7 @@ import {
 import { getConfig } from '../../configStore.js';
 import { isDatabaseConnected, query } from '../../db.js';
 import { getBrandColorInt, sendAuditLog } from '../../utils/auditLog.js';
+import { isBotAdmin } from '../../utils/permissions.js';
 
 export const commands = [
   {
@@ -43,6 +44,29 @@ export const commands = [
 
       if (!isDatabaseConnected()) {
         return interaction.reply({ content: 'Database is currently unavailable.', ephemeral: true });
+      }
+
+      // Bot Admins bypass role request approval and cooldown.
+      if (isBotAdmin(interaction.member, interaction.guild)) {
+        const botHighest = interaction.guild.members.me?.roles?.highest?.position ?? 0;
+        if (role.managed || role.position >= botHighest) {
+          return interaction.reply({ content: `I cannot assign **${role.name}** due to role hierarchy.`, ephemeral: true });
+        }
+        await interaction.member.roles.add(role.id, `Role request auto-approved (Bot Admin)`).catch(() => {});
+        const inserted = await query(
+          `INSERT INTO role_requests (user_id, user_tag, role_id, role_name, reason, status, reviewer_id, reviewer_tag, reviewed_at)
+           VALUES ($1, $2, $3, $4, $5, 'approved', $6, $7, NOW()) RETURNING id`,
+          [interaction.user.id, interaction.user.tag, role.id, role.name, reason, interaction.user.id, `${interaction.user.tag} (Auto-approved)`]
+        );
+        await sendAuditLog(interaction.client, 'roleRequestLogs', {
+          title: `Role Request #${inserted.rows[0].id} Auto-Approved`,
+          color: 0x10b981,
+          fields: [
+            { name: 'Member', value: `${interaction.user.tag} (${interaction.user.id})`, inline: true },
+            { name: 'Role', value: role.name, inline: true },
+          ],
+        });
+        return interaction.reply({ content: `Assigned **${role.name}** directly (Bot Admin bypass).`, ephemeral: true });
       }
 
       const dup = await query(
