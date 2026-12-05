@@ -249,12 +249,11 @@ async function openTranscriptViewer(ticketNumber) {
   el('viewer-view').hidden = false;
   showBanner('');
   el('v-messages').innerHTML = '<p class="empty-msg">Loading transcript...</p>';
-  el('v-media-section').hidden = true;
 
   try {
     const data = await apiFetch(`/api/admin/transcripts/${ticketNumber}`);
     state.activeTicket = data;
-    const { ticket, messages, media } = data;
+    const { ticket, messages } = data;
 
     const channelTitle = ticket.channelName || `ticket-${String(ticket.ticketNumber).padStart(4, '0')}`;
     el('v-channel-name').textContent = channelTitle;
@@ -405,23 +404,6 @@ async function openTranscriptViewer(ticketNumber) {
         row.appendChild(avCol);
         row.appendChild(body);
         msgContainer.appendChild(row);
-      }
-    }
-
-    if (Array.isArray(media) && media.length) {
-      el('v-media-section').hidden = false;
-      el('v-media-count').textContent = `${media.length} file${media.length === 1 ? '' : 's'}`;
-      const grid = el('v-media-grid');
-      grid.innerHTML = '';
-      for (const item of media) {
-        const card = document.createElement('div');
-        card.className = 'dc-media-card';
-        card.appendChild(renderAttachmentEl(item));
-        const nameEl = document.createElement('div');
-        nameEl.className = 'dc-media-card-name';
-        nameEl.textContent = item.name || 'media';
-        card.appendChild(nameEl);
-        grid.appendChild(card);
       }
     }
   } catch (err) {
