@@ -76,7 +76,6 @@ export function createDefaultConfig() {
         roleRequestChannel: '',
         roleRequestLogs: '',
         staffLogs: '',
-        staffReports: '',
         loaChannel: '',
         welcome: '',
         goodbye: '',

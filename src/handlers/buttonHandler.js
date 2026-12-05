@@ -14,8 +14,10 @@ import { sendMemberDm } from '../utils/dmNotice.js';
 import { isBotAdmin, hasRoleOrAbove } from '../utils/permissions.js';
 import {
   closeTicketChannel,
+  isStaffReportCategory,
   openTicketForUser,
   reopenTicketChannel,
+  resolveReportedMember,
 } from '../utils/ticketHelper.js';
 import {
   buildDraftButtons,
@@ -1005,10 +1007,61 @@ export async function handleComponentInteraction(interaction) {
   // Ticket panel open button or category select menu.
   if (id === 'ticket_open_panel' || id === 'ticket_category_select') {
     const category = interaction.isStringSelectMenu() ? interaction.values[0] : 'General Support';
+
+    // Staff Report tickets prompt for the reported staff member so they can be denied access immediately.
+    if (isStaffReportCategory(category)) {
+      const modal = new ModalBuilder()
+        .setCustomId(`ticket_staff_report_modal:${category.slice(0, 60)}`)
+        .setTitle('Staff Report Ticket');
+
+      const staffInput = new TextInputBuilder()
+        .setCustomId('reported_staff')
+        .setLabel('Reported Staff Member (username or ID)')
+        .setStyle(TextInputStyle.Short)
+        .setPlaceholder('Enter their Discord username or user ID...')
+        .setRequired(true)
+        .setMaxLength(100);
+
+      const detailsInput = new TextInputBuilder()
+        .setCustomId('report_details')
+        .setLabel('Reason, Details & Proof')
+        .setStyle(TextInputStyle.Paragraph)
+        .setPlaceholder('Describe the misconduct and include links to proof (you can also upload images in the ticket).')
+        .setRequired(true)
+        .setMaxLength(1000);
+
+      modal.addComponents(
+        new ActionRowBuilder().addComponents(staffInput),
+        new ActionRowBuilder().addComponents(detailsInput)
+      );
+      return interaction.showModal(modal);
+    }
+
     await interaction.deferReply({ ephemeral: true });
     try {
       const { channel, ticketNumber } = await openTicketForUser(interaction.guild, interaction.user, category);
       return interaction.editReply(`Created Ticket #${ticketNumber}: <#${channel.id}>`);
+    } catch (err) {
+      return interaction.editReply(`Could not open ticket: ${err.message}`);
+    }
+  }
+
+  if (id.startsWith('ticket_staff_report_modal:') && interaction.isModalSubmit()) {
+    const category = id.slice('ticket_staff_report_modal:'.length) || 'Staff Report';
+    const reportedInput = interaction.fields.getTextInputValue('reported_staff').trim();
+    const details = interaction.fields.getTextInputValue('report_details').trim();
+
+    await interaction.deferReply({ ephemeral: true });
+    try {
+      const deniedMember = await resolveReportedMember(interaction.guild, reportedInput);
+      const { channel, ticketNumber } = await openTicketForUser(interaction.guild, interaction.user, category, details, {
+        deniedMember,
+        reportedInput,
+      });
+      const denyNote = deniedMember
+        ? ` Access has been denied to **${deniedMember.user.tag}**.`
+        : '';
+      return interaction.editReply(`Created Staff Report Ticket #${ticketNumber}: <#${channel.id}>.${denyNote}`);
     } catch (err) {
       return interaction.editReply(`Could not open ticket: ${err.message}`);
     }

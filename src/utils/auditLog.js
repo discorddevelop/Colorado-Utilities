@@ -28,7 +28,7 @@ function resolveLogDecision(channelKey, title, subType, logging) {
   if (channelKey === 'automodLogs') {
     return { allowed: m.automod?.enabled !== false, module: 'automod' };
   }
-  if (channelKey === 'staffLogs' || channelKey === 'staffReports') {
+  if (channelKey === 'staffLogs') {
     return { allowed: m.staff?.enabled !== false, module: 'staff' };
   }
   if (channelKey === 'dotCommandLogs') {

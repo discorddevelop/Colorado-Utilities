@@ -11,7 +11,51 @@ import { getConfig } from '../configStore.js';
 import { isDatabaseConnected, query } from '../db.js';
 import { getBrandColorInt, sendAuditLog } from './auditLog.js';
 
-export async function openTicketForUser(guild, user, category = 'General Support', reason = 'No reason provided') {
+export function isStaffReportCategory(category) {
+  return /staff\s*report/i.test(String(category || ''));
+}
+
+export async function resolveReportedMember(guild, rawQuery) {
+  const token = String(rawQuery || '').trim();
+  if (!token || !guild) return null;
+
+  const idMatch = token.match(/^<@!?(\d{17,22})>$/) || token.match(/^(\d{17,22})$/);
+  if (idMatch) {
+    return guild.members.cache.get(idMatch[1]) || (await guild.members.fetch(idMatch[1]).catch(() => null));
+  }
+
+  if (guild.members.cache.size < guild.memberCount) {
+    await guild.members.fetch().catch(() => {});
+  }
+
+  const q = token.replace(/^@/, '').toLowerCase();
+  const all = Array.from(guild.members.cache.values());
+
+  const exact = all.find(
+    (m) =>
+      m.user.username.toLowerCase() === q ||
+      (m.user.globalName && m.user.globalName.toLowerCase() === q) ||
+      m.displayName.toLowerCase() === q
+  );
+  if (exact) return exact;
+
+  const partial = all.filter(
+    (m) =>
+      m.user.username.toLowerCase().includes(q) ||
+      (m.user.globalName && m.user.globalName.toLowerCase().includes(q)) ||
+      m.displayName.toLowerCase().includes(q)
+  );
+  return partial.length === 1 ? partial[0] : null;
+}
+
+export async function openTicketForUser(
+  guild,
+  user,
+  category = 'General Support',
+  reason = 'No reason provided',
+  options = {}
+) {
+  const { deniedMember = null, reportedInput = null } = options || {};
   const config = getConfig();
   const ticketCfg = config.settings?.tickets || {};
   if (!ticketCfg.enabled) {
@@ -69,11 +113,23 @@ export async function openTicketForUser(guild, user, category = 'General Support
     }
   }
 
+  // Explicitly deny the reported staff member access to this ticket channel.
+  if (deniedMember && deniedMember.id !== user.id && deniedMember.id !== guild.members.me.id) {
+    overwrites.push({
+      id: deniedMember.id,
+      deny: [
+        PermissionFlagsBits.ViewChannel,
+        PermissionFlagsBits.SendMessages,
+        PermissionFlagsBits.ReadMessageHistory,
+      ],
+    });
+  }
+
   const channel = await guild.channels.create({
     name: channelName,
     type: ChannelType.GuildText,
     parent: ticketCfg.categoryId || null,
-    topic: `opener:${user.id} | category:${category}`,
+    topic: `opener:${user.id} | category:${category}${deniedMember ? ` | reported:${deniedMember.id}` : ''}`,
     permissionOverwrites: overwrites,
   });
 
@@ -92,6 +148,25 @@ export async function openTicketForUser(guild, user, category = 'General Support
     )
     .setColor(getBrandColorInt())
     .setTimestamp();
+
+  if (deniedMember) {
+    const hasAdmin = deniedMember.permissions?.has(PermissionFlagsBits.Administrator);
+    embed.addFields({
+      name: 'Reported Staff Member',
+      value: `<@${deniedMember.id}> (${deniedMember.user.tag})\n${
+        hasAdmin
+          ? 'Note: Member has Discord Administrator permission (Discord does not allow channel overwrites to hide channels from Administrators).'
+          : 'Channel access has been explicitly denied for this member.'
+      }`,
+      inline: false,
+    });
+  } else if (reportedInput) {
+    embed.addFields({
+      name: 'Reported Staff Member',
+      value: `\`${reportedInput}\` (Could not auto-match a server member. Use \`/ticket-remove\` if you need to block access manually.)`,
+      inline: false,
+    });
+  }
 
   const row = new ActionRowBuilder().addComponents(
     new ButtonBuilder().setCustomId(`ticket_claim:${channel.id}`).setLabel('Claim').setStyle(ButtonStyle.Secondary),

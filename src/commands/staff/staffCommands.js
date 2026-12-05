@@ -481,35 +481,6 @@ export const commands = [
   },
   {
     category: 'Staff',
-    defaultAccess: 'everyone',
-    data: new SlashCommandBuilder()
-      .setName('staff-report')
-      .setDescription('Submit a confidential report about a staff member')
-      .addUserOption((o) => o.setName('member').setDescription('Staff member being reported').setRequired(true))
-      .addStringOption((o) => o.setName('details').setDescription('Explain what happened').setRequired(true)),
-    async execute(interaction) {
-      const user = interaction.options.getUser('member', true);
-      const details = interaction.options.getString('details', true);
-      await recordStaffAction(user, interaction.user, 'report', details);
-
-      await sendAuditLog(interaction.client, 'staffReports', {
-        title: 'Staff Report Submitted',
-        fields: [
-          { name: 'Reported Staff', value: `${user.tag} (${user.id})`, inline: true },
-          { name: 'Reporter', value: `${interaction.user.tag} (${interaction.user.id})`, inline: true },
-          { name: 'Details', value: details, inline: false },
-        ],
-        color: 0xb91c1c,
-      });
-
-      return interaction.reply({
-        content: 'Your staff report has been forwarded to high-rank leadership.',
-        ephemeral: true,
-      });
-    },
-  },
-  {
-    category: 'Staff',
     defaultAccess: 'staff',
     data: new SlashCommandBuilder()
       .setName('staff-activity')
