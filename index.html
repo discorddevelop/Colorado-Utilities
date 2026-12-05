@@ -457,8 +457,12 @@
             <label class="checkbox-row"><input type="checkbox" id="am-duplicate"><span>Anti-Duplicate Message Spam (3 identical msgs)</span></label>
             <label class="checkbox-row"><input type="checkbox" id="am-raid"><span>Anti-Raid Auto-Timeout (10m on join surge)</span></label>
             <label class="checkbox-row"><input type="checkbox" id="am-mention"><span>Anti-Mass-Mention Protection</span></label>
-            <label class="checkbox-row"><input type="checkbox" id="am-invite"><span>Block Unauthorized Discord Invites</span></label>
-            <label class="checkbox-row"><input type="checkbox" id="am-invite-tickets"><span>Allow Discord Invite Links Inside Ticket Channels (blocked everywhere else)</span></label>
+            <div data-log-parent="am-invite">
+              <label class="checkbox-row"><input type="checkbox" id="am-invite"><span>Block Discord Invites (allows your own server invite)</span></label>
+              <div class="log-sub-list">
+                <label class="checkbox-row"><input type="checkbox" id="am-invite-tickets"><span>Allow invites inside ticket channels</span></label>
+              </div>
+            </div>
             <label class="checkbox-row"><input type="checkbox" id="am-words"><span>Inappropriate Language Filter (catches leetspeak)</span></label>
           </div>
 
