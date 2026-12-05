@@ -63,6 +63,12 @@ export const BUILTIN_DOT_COMMAND_LIST = [
     defaultAccess: 'Staff / Manage Messages',
   },
   {
+    name: 'ping',
+    usage: '.ping',
+    description: 'Checks bot responsiveness and Discord gateway latency.',
+    defaultAccess: 'Everyone',
+  },
+  {
     name: 'dotcommands',
     usage: '.dotcommands',
     description: 'Lists all available built-in and custom dot commands.',
@@ -287,7 +293,7 @@ export async function handleDotCommand(message) {
     if (!isBotAdmin(member, guild) && !hasRoleOrAbove(member, builtinMinRoleId)) {
       return false;
     }
-  } else if (cmdName !== 'dotcommands' && !isStaffOrAdmin(member, guild)) {
+  } else if (cmdName !== 'dotcommands' && cmdName !== 'ping' && !isStaffOrAdmin(member, guild)) {
     return false;
   }
 
@@ -446,9 +452,16 @@ export async function handleDotCommand(message) {
         lines.push(warnings.join('\n'));
       }
       await message.channel.send({ content: lines.join('\n') || 'No role changes made.', allowedMentions: { parse: [] } });
+    } else if (cmdName === 'ping') {
+      const wsPing = Math.round(message.client.ws.ping);
+      await message.channel.send({
+        content: `Pong! Gateway latency: **${wsPing}ms**`,
+        allowedMentions: { parse: [] },
+      });
     } else if (cmdName === 'dotcommands') {
-      const customNames = customList.map((c) => `${prefix}${c.name}`).join(', ');
-      const listText = `Built-in: \`${prefix}topic\`, \`${prefix}purge\`, \`${prefix}lock\`, \`${prefix}unlock\`, \`${prefix}slowmode\`, \`${prefix}say\`, \`${prefix}role\`, \`${prefix}unrole\`${customNames ? `\nCustom: ${customNames}` : ''}`;
+      const builtinNames = BUILTIN_DOT_COMMAND_LIST.map((c) => `\`${prefix}${c.name}\``).join(', ');
+      const customNames = customList.map((c) => `\`${prefix}${c.name}\``).join(', ');
+      const listText = `Built-in: ${builtinNames}${customNames ? `\nCustom: ${customNames}` : ''}`;
       const note = await message.channel.send(listText);
       setTimeout(() => note.delete().catch(() => {}), 15_000);
     } else if (customCmd) {
