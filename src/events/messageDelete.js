@@ -7,35 +7,55 @@ import { deleteCachedMessage, getCachedMessage } from '../utils/messageCache.js'
 export default {
   name: Events.MessageDelete,
   async execute(message) {
-    if (!message.guild) return;
+    if (!message?.guild) return;
+
     const cached = getCachedMessage(message.id);
     deleteCachedMessage(message.id);
 
+    // Always mark deleted ticket messages in PostgreSQL (even if uncached after a restart or channel rename).
+    let ticketRow = null;
+    if (isDatabaseConnected()) {
+      const upd = await query(
+        `UPDATE ticket_messages
+         SET deleted = TRUE, deleted_at = NOW()
+         WHERE message_id = $1
+         RETURNING author_id, author_tag, content`,
+        [message.id]
+      ).catch(() => ({ rows: [] }));
+      ticketRow = upd.rows[0] || null;
+    }
+
     if (message.author?.bot) return;
-    if (!message.author && !cached) return;
     if (isIgnoredLogSourceChannel(message.channelId)) return;
+    if (isSuppressedDelete(message.id)) return;
 
-    const content = typeof message.content === 'string' && !message.partial ? message.content : cached?.content || '';
-    if (isSuppressedDelete(message.id) || isDotCommandContent(content)) return;
+    const content =
+      typeof message.content === 'string' && !message.partial
+        ? message.content
+        : cached?.content ?? ticketRow?.content ?? null;
 
-    const authorId = message.author?.id || cached?.authorId || null;
+    if (content && isDotCommandContent(content)) return;
+
+    const authorId = message.author?.id || cached?.authorId || ticketRow?.author_id || null;
     const authorDisplay = message.author
       ? `${message.author.tag} (${message.author.id})`
-      : `${cached.authorTag || 'Unknown'} (${cached.authorId || 'unknown'})`;
+      : cached?.authorTag
+      ? `${cached.authorTag} (${cached.authorId || 'unknown'})`
+      : ticketRow?.author_tag
+      ? `${ticketRow.author_tag} (${ticketRow.author_id || 'unknown'})`
+      : 'Unknown (sent before last bot restart)';
 
     const fields = [
       { name: 'Author', value: authorDisplay, inline: true },
       { name: 'Channel', value: `<#${message.channelId}>`, inline: true },
     ];
 
-    let deletedByTag = null;
-    if (shouldUseAuditLog('messages') && authorId) {
+    if (shouldUseAuditLog('messages')) {
       const audit = await fetchRecentAuditExecutor(message.guild, AuditLogEvent.MessageDelete, {
         targetId: authorId,
         channelId: message.channelId,
       });
       if (audit?.executor) {
-        deletedByTag = audit.executor.tag;
         fields.push({
           name: 'Deleted By',
           value: `<@${audit.executor.id}> (${audit.executor.tag})`,
@@ -44,14 +64,14 @@ export default {
       }
     }
 
-    if (message.channel?.name?.startsWith('ticket-') && isDatabaseConnected()) {
-      await query(
-        `UPDATE ticket_messages SET deleted = TRUE, deleted_at = NOW(), deleted_by = $1 WHERE message_id = $2`,
-        [deletedByTag, message.id]
-      ).catch(() => {});
-    }
-
-    fields.push({ name: 'Content', value: (content || '(no text content)').slice(0, 1000), inline: false });
+    fields.push({
+      name: 'Content',
+      value:
+        content === null
+          ? '*(unavailable: message was sent before last bot restart)*'
+          : (content || '(no text content)').slice(0, 1000),
+      inline: false,
+    });
 
     await sendAuditLog(message.client, 'messageLogs', {
       title: 'Message Deleted',
