@@ -19,6 +19,7 @@ export function getGuildSnapshot(client) {
       memberCount: 0,
       roles: [],
       channels: [],
+      forums: [],
       categories: [],
     };
   }
@@ -43,6 +44,16 @@ export function getGuildSnapshot(client) {
       type: c.type === ChannelType.GuildAnnouncement ? 'announcement' : 'text',
     }));
 
+  const forums = guild.channels.cache
+    .filter((c) => c.type === ChannelType.GuildForum)
+    .sort((a, b) => a.rawPosition - b.rawPosition)
+    .map((c) => ({
+      id: c.id,
+      name: c.name,
+      parentId: c.parentId,
+      type: 'forum',
+    }));
+
   const categories = guild.channels.cache
     .filter((c) => c.type === ChannelType.GuildCategory)
     .sort((a, b) => a.rawPosition - b.rawPosition)
@@ -60,6 +71,7 @@ export function getGuildSnapshot(client) {
     memberCount: guild.memberCount,
     roles,
     channels,
+    forums,
     categories,
   };
 }

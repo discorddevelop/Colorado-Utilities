@@ -144,7 +144,8 @@ export function createDefaultConfig() {
       tickets: {
         enabled: true,
         categoryId: '',
-        closedCategoryId: '',
+        transcriptChannelId: '',
+        mediaChannelId: '',
         staffRoleId: '',
         categories: ['General Support', 'Staff Report', 'Ban Appeal'],
         categoryRoles: {},
@@ -576,7 +577,8 @@ export async function updateSettings(patch, actorLabel = 'admin') {
     sanitized.tickets = {
       enabled: Boolean(patch.tickets.enabled),
       categoryId: sanitizeId(patch.tickets.categoryId),
-      closedCategoryId: sanitizeId(patch.tickets.closedCategoryId),
+      transcriptChannelId: sanitizeId(patch.tickets.transcriptChannelId),
+      mediaChannelId: sanitizeId(patch.tickets.mediaChannelId),
       staffRoleId: sanitizeId(patch.tickets.staffRoleId),
       categories,
       categoryRoles,
