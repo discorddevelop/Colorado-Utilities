@@ -9,7 +9,17 @@ const spamTracker = new Map();
 const duplicateTracker = new Map();
 const recentJoins = [];
 
-const INVITE_REGEX = /(?:https?:\/\/)?(?:www\.)?(?:discord(?:\.gg|app\.com\/invite|\.com\/invite)|dsc\.gg|invite\.gg)\s*\/\s*[a-z0-9-]+/i;
+const INVITE_REGEX = /(?:https?:\/\/)?(?:www\.)?(?:discord(?:\.gg|app\.com\/invite|\.com\/invite)|dsc\.gg|invite\.gg)\s*\/\s*([a-z0-9-]+)/gi;
+
+function hasDisallowedInvite(content, config) {
+  const matches = [...String(content || '').matchAll(INVITE_REGEX)];
+  if (!matches.length) return false;
+  const ownInviteRaw = String(config?.settings?.inviteUrl || '').trim();
+  const ownCodeMatch = ownInviteRaw.match(/(?:discord(?:\.gg|app\.com\/invite|\.com\/invite)|dsc\.gg|invite\.gg)\/([a-z0-9-]+)/i);
+  const ownCode = ownCodeMatch?.[1]?.toLowerCase() || null;
+  if (!ownCode) return true;
+  return matches.some((m) => (m[1] || '').toLowerCase() !== ownCode);
+}
 
 function isTicketChannel(channel, config) {
   if (!channel) return false;
@@ -56,8 +66,8 @@ export async function runMessageAutomod(message) {
   let forceTimeout = false;
 
   const allowInviteHere = automod.allowInvitesInTickets !== false && isTicketChannel(message.channel, config);
-  if (automod.antiInvite && !allowInviteHere && INVITE_REGEX.test(content)) {
-    violation = 'Unauthorized Discord invite link';
+  if (automod.antiInvite && !allowInviteHere && hasDisallowedInvite(content, config)) {
+    violation = 'Discord invite link';
   }
 
   if (!violation && automod.antiMassMention) {
