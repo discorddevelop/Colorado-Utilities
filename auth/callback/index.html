@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Signing In | Texas State Roleplay</title>
+  <style>
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      background: #1e1f22;
+      color: #f2f3f5;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    }
+    .box {
+      max-width: 400px;
+      width: 90%;
+      background: #2b2d31;
+      border: 1px solid #3f4147;
+      border-radius: 10px;
+      padding: 26px;
+      text-align: center;
+    }
+    .msg {
+      color: #949ba4;
+      font-size: 14px;
+      margin: 10px 0 0;
+      line-height: 1.5;
+    }
+    .err {
+      color: #ffd7d9;
+      background: rgba(218, 55, 60, 0.16);
+      border: 1px solid rgba(218, 55, 60, 0.45);
+      border-radius: 6px;
+      padding: 10px 12px;
+      margin-top: 14px;
+      font-size: 13px;
+    }
+    a {
+      display: inline-block;
+      margin-top: 16px;
+      color: #00a8fc;
+      text-decoration: none;
+      font-size: 13.5px;
+      font-weight: 600;
+    }
+  </style>
+</head>
+<body>
+  <div class="box">
+    <strong id="title">Completing Discord sign-in...</strong>
+    <p class="msg" id="status">Please wait a moment.</p>
+    <div id="err" class="err" hidden></div>
+    <a id="back-link" href="/" hidden>Return to Admin Panel</a>
+  </div>
+
+  <script src="/config.js"></script>
+  <script>
+    (async function () {
+      const TOKEN_KEY = 'txops_admin_token';
+      const params = new URLSearchParams(window.location.search);
+      const code = params.get('code');
+      const state = params.get('state');
+      const oauthError = params.get('error');
+
+      function showError(text) {
+        document.getElementById('title').textContent = 'Sign-in could not be completed';
+        document.getElementById('status').textContent = '';
+        const errEl = document.getElementById('err');
+        errEl.textContent = text;
+        errEl.hidden = false;
+        document.getElementById('back-link').hidden = false;
+      }
+
+      if (oauthError) {
+        showError('Discord authorization was cancelled.');
+        return;
+      }
+      if (!code || !state) {
+        showError('Missing sign-in parameters. Please start sign-in again.');
+        return;
+      }
+
+      try {
+        const base = (window.ADMIN_PORTAL_CONFIG?.apiBaseUrl || '').replace(/\/+$/, '');
+        const res = await fetch(`${base}/auth/admin/exchange`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ code, state }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.token) {
+          showError(data.error || 'Discord sign-in failed. Please try again.');
+          return;
+        }
+        localStorage.setItem(TOKEN_KEY, data.token);
+        sessionStorage.setItem(TOKEN_KEY, data.token);
+        window.location.replace(data.returnTo || '/');
+      } catch (err) {
+        showError(err?.message || 'Could not reach the authentication server.');
+      }
+    })();
+  </script>
+</body>
+</html>

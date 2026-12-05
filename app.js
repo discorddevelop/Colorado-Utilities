@@ -1633,10 +1633,23 @@ function bindEvents() {
     }
   });
 
-  el('discord-signin-btn').addEventListener('click', () => {
+  el('discord-signin-btn').addEventListener('click', async () => {
     const base = getApiBaseUrl();
-    const returnTo = `${window.location.origin}${window.location.pathname}`;
-    window.location.href = `${base}/auth/admin/login?returnTo=${encodeURIComponent(returnTo)}`;
+    const returnTo = `${window.location.origin}${window.location.pathname}${window.location.search}`;
+    const redirectUri = `${window.location.origin}/auth/callback`;
+    try {
+      const res = await fetch(
+        `${base}/auth/admin/start?returnTo=${encodeURIComponent(returnTo)}&redirectUri=${encodeURIComponent(redirectUri)}`
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.authorizeUrl) {
+        throw new Error(data.error || 'Could not start Discord sign-in.');
+      }
+      window.location.href = data.authorizeUrl;
+    } catch (err) {
+      el('auth-error').textContent = err.message;
+      el('auth-error').hidden = false;
+    }
   });
 
   document.querySelectorAll('[data-log-parent]').forEach((card) => {
