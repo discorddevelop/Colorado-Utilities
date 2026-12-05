@@ -256,11 +256,13 @@ async function openTranscriptViewer(ticketNumber) {
     state.activeTicket = data;
     const { ticket, messages, media } = data;
 
-    el('v-channel-name').textContent = ticket.channelName || `ticket-${String(ticket.ticketNumber).padStart(4, '0')}`;
+    const channelTitle = ticket.channelName || `ticket-${String(ticket.ticketNumber).padStart(4, '0')}`;
+    el('v-channel-name').textContent = channelTitle;
     el('v-category-pill').textContent = ticket.category || 'Support';
     const isOpen = String(ticket.status || '').toLowerCase() === 'open';
     el('v-status-pill').textContent = isOpen ? 'Open' : 'Closed';
     el('v-status-pill').className = `dc-pill ${isOpen ? 'open' : 'closed'}`;
+    el('v-readonly-bar').textContent = `You are viewing an archived transcript of #${channelTitle}`;
 
     const metaItems = [
       `<span class="dc-meta-item">Opened By:<strong>${escapeHtml(ticket.openerTag || ticket.openerId)}</strong></span>`,
@@ -274,21 +276,47 @@ async function openTranscriptViewer(ticketNumber) {
     el('v-meta-bar').innerHTML = metaItems.join('');
 
     const msgContainer = el('v-messages');
+    msgContainer.innerHTML = '';
+
+    const welcomeEl = document.createElement('div');
+    welcomeEl.className = 'dc-welcome';
+    welcomeEl.innerHTML = `
+      <div class="dc-welcome-icon">#</div>
+      <h3>Welcome to #${escapeHtml(channelTitle)}!</h3>
+      <p>This is the start of the #${escapeHtml(channelTitle)} channel. Opened by ${escapeHtml(ticket.openerTag || ticket.openerId)} on ${escapeHtml(formatDateTime(ticket.createdAt))}.</p>
+    `;
+    msgContainer.appendChild(welcomeEl);
+
     if (!messages.length) {
-      msgContainer.innerHTML = '<p class="empty-msg">No messages recorded in this ticket.</p>';
+      const emptyEl = document.createElement('p');
+      emptyEl.className = 'empty-msg';
+      emptyEl.textContent = 'No messages recorded in this ticket.';
+      msgContainer.appendChild(emptyEl);
     } else {
-      msgContainer.innerHTML = '';
       let prevAuthor = null;
       let prevTime = 0;
+      let prevDateKey = '';
 
       for (const m of messages) {
-        const msgTime = new Date(m.createdAt).getTime();
-        const isGroupStart = m.authorId !== prevAuthor || msgTime - prevTime > 5 * 60 * 1000;
-        prevAuthor = m.authorId;
+        const d = new Date(m.createdAt);
+        const msgTime = d.getTime();
+        const dateKey = Number.isNaN(msgTime) ? '' : d.toDateString();
+
+        if (dateKey && dateKey !== prevDateKey) {
+          prevDateKey = dateKey;
+          prevAuthor = null;
+          const divider = document.createElement('div');
+          divider.className = 'dc-date-divider';
+          divider.textContent = d.toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' });
+          msgContainer.appendChild(divider);
+        }
+
+        const isGroupStart = m.deleted || m.authorId !== prevAuthor || msgTime - prevTime > 5 * 60 * 1000;
+        prevAuthor = m.deleted ? null : m.authorId;
         prevTime = msgTime;
 
         const row = document.createElement('div');
-        row.className = `dc-msg ${isGroupStart ? 'group-start' : ''}`;
+        row.className = `dc-msg ${isGroupStart ? 'group-start' : ''} ${m.deleted ? 'is-deleted' : ''}`;
 
         const avCol = document.createElement('div');
         avCol.className = 'dc-avatar-col';
@@ -329,14 +357,40 @@ async function openTranscriptViewer(ticketNumber) {
 
           head.appendChild(author);
           head.appendChild(time);
+
+          if (m.deleted) {
+            const badge = document.createElement('span');
+            badge.className = 'dc-deleted-badge';
+            badge.textContent = 'Deleted';
+            head.appendChild(badge);
+          }
+
           body.appendChild(head);
         }
 
-        if (m.content) {
+        if (m.content || m.deleted) {
           const contentEl = document.createElement('div');
           contentEl.className = 'dc-content';
-          contentEl.innerHTML = formatDiscordContent(m.content);
+          contentEl.innerHTML = m.content ? formatDiscordContent(m.content) : '<em>(no text content)</em>';
+          if (m.edited) {
+            const edSpan = document.createElement('span');
+            edSpan.className = 'dc-edited-tag';
+            edSpan.textContent = '(edited)';
+            if (m.originalContent) {
+              edSpan.title = `Original: ${m.originalContent}`;
+            }
+            contentEl.appendChild(edSpan);
+          }
           body.appendChild(contentEl);
+        }
+
+        if (m.deleted) {
+          const noteEl = document.createElement('div');
+          noteEl.className = 'dc-deleted-note';
+          const who = m.deletedBy ? ` by ${m.deletedBy}` : '';
+          const when = m.deletedAt ? ` at ${formatDateTime(m.deletedAt)}` : '';
+          noteEl.textContent = `This message was deleted${who}${when}.`;
+          body.appendChild(noteEl);
         }
 
         if (Array.isArray(m.attachments) && m.attachments.length) {
@@ -391,7 +445,11 @@ function downloadActiveTranscriptTxt() {
   const lines = messages.map((m) => {
     const atts = (m.attachments || []).map((a) => a.url).filter(Boolean);
     const attStr = atts.length ? ` [Attachments: ${atts.join(', ')}]` : '';
-    return `[${new Date(m.createdAt).toISOString()}] ${m.authorTag} (${m.authorId}): ${m.content}${attStr}`;
+    const flags = [];
+    if (m.edited) flags.push('EDITED');
+    if (m.deleted) flags.push(m.deletedBy ? `DELETED by ${m.deletedBy}` : 'DELETED');
+    const flagStr = flags.length ? ` [${flags.join(' | ')}]` : '';
+    return `[${new Date(m.createdAt).toISOString()}] ${m.authorTag} (${m.authorId})${flagStr}: ${m.content}${attStr}`;
   });
   const blob = new Blob([[...header, ...lines].join('\n')], { type: 'text/plain;charset=utf-8' });
   const url = URL.createObjectURL(blob);

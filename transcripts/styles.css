@@ -394,10 +394,61 @@ a:hover {
   margin: 0 auto;
 }
 
+.dc-welcome {
+  padding: 20px 20px 18px;
+  border-bottom: 1px solid var(--dc-border);
+  margin-bottom: 12px;
+}
+
+.dc-welcome-icon {
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  background: var(--dc-bg-dark);
+  display: grid;
+  place-items: center;
+  font-size: 36px;
+  font-weight: 700;
+  color: var(--dc-text-bright);
+  margin-bottom: 12px;
+}
+
+.dc-welcome h3 {
+  margin: 0 0 6px;
+  font-size: 26px;
+  font-weight: 700;
+  color: var(--dc-text-bright);
+}
+
+.dc-welcome p {
+  margin: 0;
+  font-size: 14px;
+  color: var(--dc-muted);
+}
+
+.dc-date-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 18px 20px 8px;
+  color: var(--dc-muted);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.dc-date-divider::before,
+.dc-date-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--dc-border);
+}
+
 .dc-msg {
   display: flex;
   gap: 16px;
-  padding: 4px 20px;
+  padding: 3px 20px;
+  border-left: 3px solid transparent;
 }
 
 .dc-msg.group-start {
@@ -407,6 +458,59 @@ a:hover {
 
 .dc-msg:hover {
   background: var(--dc-hover);
+}
+
+.dc-msg.is-deleted {
+  background: rgba(218, 55, 60, 0.09);
+  border-left-color: var(--danger);
+}
+
+.dc-msg.is-deleted:hover {
+  background: rgba(218, 55, 60, 0.14);
+}
+
+.dc-deleted-badge {
+  display: inline-flex;
+  align-items: center;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: rgba(218, 55, 60, 0.25);
+  border: 1px solid rgba(218, 55, 60, 0.55);
+  color: #ff9ea2;
+}
+
+.dc-deleted-note {
+  font-size: 11.5px;
+  color: #f3a1a5;
+  margin-top: 2px;
+}
+
+.dc-edited-tag {
+  font-size: 11px;
+  color: var(--dc-muted);
+  margin-left: 5px;
+  cursor: help;
+}
+
+.dc-input-bar {
+  position: sticky;
+  bottom: 0;
+  background: var(--dc-bg);
+  padding: 12px 20px 18px;
+}
+
+.dc-input-box {
+  max-width: 1060px;
+  margin: 0 auto;
+  background: #383a40;
+  color: var(--dc-muted);
+  border-radius: 8px;
+  padding: 11px 16px;
+  font-size: 14px;
 }
 
 .dc-avatar-col {
