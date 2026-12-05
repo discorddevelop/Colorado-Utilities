@@ -605,17 +605,21 @@ function hydrateSettingsForm() {
   el('log-mod-messages').checked = lm.messages?.enabled !== false;
   el('log-msg-edits').checked = lm.messages?.logEdits !== false;
   el('log-msg-deletes').checked = lm.messages?.logDeletes !== false;
+  el('log-msg-audit').checked = lm.messages?.useAuditLog !== false;
   el('log-mod-members').checked = lm.members?.enabled !== false;
   el('log-mem-joins').checked = lm.members?.logJoins !== false;
   el('log-mem-leaves').checked = lm.members?.logLeaves !== false;
   el('log-mem-roles').checked = lm.members?.logRoleChanges !== false;
   el('log-mem-nicks').checked = lm.members?.logNickChanges !== false;
+  el('log-mem-audit').checked = lm.members?.useAuditLog !== false;
   el('log-mod-voice').checked = lm.voice?.enabled !== false;
   el('log-voice-joinleave').checked = lm.voice?.logJoinLeave !== false;
   el('log-voice-moves').checked = lm.voice?.logMoves !== false;
+  el('log-voice-audit').checked = lm.voice?.useAuditLog !== false;
   el('log-mod-tickets').checked = lm.tickets?.enabled !== false;
   el('log-tkt-tickets').checked = lm.tickets?.logTickets !== false;
   el('log-tkt-rolereq').checked = lm.tickets?.logRoleRequests !== false;
+  el('log-tkt-audit').checked = lm.tickets?.useAuditLog !== false;
   syncLogModuleSubStates();
 
   const am = s.automod || {};
@@ -925,6 +929,7 @@ async function saveSettings() {
             enabled: el('log-mod-messages').checked,
             logEdits: el('log-msg-edits').checked,
             logDeletes: el('log-msg-deletes').checked,
+            useAuditLog: el('log-msg-audit').checked,
           },
           members: {
             enabled: el('log-mod-members').checked,
@@ -932,16 +937,19 @@ async function saveSettings() {
             logLeaves: el('log-mem-leaves').checked,
             logRoleChanges: el('log-mem-roles').checked,
             logNickChanges: el('log-mem-nicks').checked,
+            useAuditLog: el('log-mem-audit').checked,
           },
           voice: {
             enabled: el('log-mod-voice').checked,
             logJoinLeave: el('log-voice-joinleave').checked,
             logMoves: el('log-voice-moves').checked,
+            useAuditLog: el('log-voice-audit').checked,
           },
           tickets: {
             enabled: el('log-mod-tickets').checked,
             logTickets: el('log-tkt-tickets').checked,
             logRoleRequests: el('log-tkt-rolereq').checked,
+            useAuditLog: el('log-tkt-audit').checked,
           },
         },
       },
