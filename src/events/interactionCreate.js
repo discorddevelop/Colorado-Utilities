@@ -25,7 +25,12 @@ function extractCommandOptions(interaction) {
 export default {
   name: Events.InteractionCreate,
   async execute(interaction) {
-    if (interaction.isButton() || interaction.isStringSelectMenu() || interaction.isModalSubmit()) {
+    if (
+      interaction.isButton() ||
+      interaction.isStringSelectMenu() ||
+      interaction.isUserSelectMenu() ||
+      interaction.isModalSubmit()
+    ) {
       try {
         await handleComponentInteraction(interaction);
       } catch (err) {

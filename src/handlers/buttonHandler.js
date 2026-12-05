@@ -13,11 +13,14 @@ import { getBrandColorInt, sendAuditLog } from '../utils/auditLog.js';
 import { sendMemberDm } from '../utils/dmNotice.js';
 import { isBotAdmin, hasRoleOrAbove } from '../utils/permissions.js';
 import {
+  buildStaffReportDraftPayload,
   closeTicketChannel,
+  createStaffReportDraft,
+  deleteStaffReportDraft,
+  getStaffReportDraft,
   isStaffReportCategory,
   openTicketForUser,
   reopenTicketChannel,
-  resolveReportedMember,
 } from '../utils/ticketHelper.js';
 import {
   buildDraftButtons,
@@ -1008,33 +1011,21 @@ export async function handleComponentInteraction(interaction) {
   if (id === 'ticket_open_panel' || id === 'ticket_category_select') {
     const category = interaction.isStringSelectMenu() ? interaction.values[0] : 'General Support';
 
-    // Staff Report tickets prompt for the reported staff member so they can be denied access immediately.
+    // Staff Report tickets open an interactive setup with a Staff Team dropdown, details, and mandatory proof.
     if (isStaffReportCategory(category)) {
-      const modal = new ModalBuilder()
-        .setCustomId(`ticket_staff_report_modal:${category.slice(0, 60)}`)
-        .setTitle('Staff Report Ticket');
-
-      const staffInput = new TextInputBuilder()
-        .setCustomId('reported_staff')
-        .setLabel('Reported Staff Member (username or ID)')
-        .setStyle(TextInputStyle.Short)
-        .setPlaceholder('Enter their Discord username or user ID...')
-        .setRequired(true)
-        .setMaxLength(100);
-
-      const detailsInput = new TextInputBuilder()
-        .setCustomId('report_details')
-        .setLabel('Reason, Details & Proof')
-        .setStyle(TextInputStyle.Paragraph)
-        .setPlaceholder('Describe the misconduct and include links to proof (you can also upload images in the ticket).')
-        .setRequired(true)
-        .setMaxLength(1000);
-
-      modal.addComponents(
-        new ActionRowBuilder().addComponents(staffInput),
-        new ActionRowBuilder().addComponents(detailsInput)
-      );
-      return interaction.showModal(modal);
+      await interaction.deferReply({ ephemeral: true });
+      const draft = createStaffReportDraft({
+        guildId: interaction.guildId,
+        openerId: interaction.user.id,
+        category,
+        reportedUserId: null,
+        details: '',
+        proofLink: '',
+        proofFileUrl: '',
+        proofFileName: '',
+      });
+      const payload = await buildStaffReportDraftPayload(interaction.guild, draft);
+      return interaction.editReply(payload);
     }
 
     await interaction.deferReply({ ephemeral: true });
@@ -1046,24 +1037,184 @@ export async function handleComponentInteraction(interaction) {
     }
   }
 
-  if (id.startsWith('ticket_staff_report_modal:') && interaction.isModalSubmit()) {
-    const category = id.slice('ticket_staff_report_modal:'.length) || 'Staff Report';
-    const reportedInput = interaction.fields.getTextInputValue('reported_staff').trim();
-    const details = interaction.fields.getTextInputValue('report_details').trim();
+  // Staff Report draft: member dropdown (StringSelect for Staff Team or UserSelect fallback).
+  if (id.startsWith('sr_draft_member:') && (interaction.isStringSelectMenu() || interaction.isUserSelectMenu())) {
+    const draftId = id.split(':')[1];
+    const draft = getStaffReportDraft(draftId);
+    if (!draft) {
+      return interaction.reply({ content: 'This Staff Report setup expired. Select Staff Report again.', ephemeral: true });
+    }
+    if (draft.openerId !== interaction.user.id) {
+      return interaction.reply({ content: 'Only the user who started this report can edit it.', ephemeral: true });
+    }
+    const selectedId = interaction.values?.[0] || null;
+    if (selectedId === interaction.user.id) {
+      return interaction.reply({ content: 'You cannot report yourself.', ephemeral: true });
+    }
+    draft.reportedUserId = selectedId;
+    const payload = await buildStaffReportDraftPayload(interaction.guild, draft);
+    return interaction.update(payload);
+  }
 
-    await interaction.deferReply({ ephemeral: true });
+  // Staff Report draft: details & proof link modal.
+  if (id.startsWith('sr_draft_details:')) {
+    const draftId = id.split(':')[1];
+    const draft = getStaffReportDraft(draftId);
+    if (!draft) {
+      return interaction.reply({ content: 'This Staff Report setup expired. Select Staff Report again.', ephemeral: true });
+    }
+    if (draft.openerId !== interaction.user.id) {
+      return interaction.reply({ content: 'Only the user who started this report can edit it.', ephemeral: true });
+    }
+
+    const modal = new ModalBuilder()
+      .setCustomId(`sr_draft_details_modal:${draft.id}`)
+      .setTitle('Staff Report Details & Proof Link');
+
+    const detailsInput = new TextInputBuilder()
+      .setCustomId('sr_details')
+      .setLabel('Details of the Misconduct')
+      .setStyle(TextInputStyle.Paragraph)
+      .setPlaceholder('Describe what happened in detail...')
+      .setRequired(true)
+      .setMaxLength(1000);
+    if (draft.details) detailsInput.setValue(draft.details.slice(0, 1000));
+
+    const linkInput = new TextInputBuilder()
+      .setCustomId('sr_proof_link')
+      .setLabel('Proof Link (optional if uploading a file)')
+      .setStyle(TextInputStyle.Short)
+      .setPlaceholder('https://... (screenshot, clip, or message link)')
+      .setRequired(false)
+      .setMaxLength(1000);
+    if (draft.proofLink) linkInput.setValue(draft.proofLink.slice(0, 1000));
+
+    modal.addComponents(
+      new ActionRowBuilder().addComponents(detailsInput),
+      new ActionRowBuilder().addComponents(linkInput)
+    );
+    return interaction.showModal(modal);
+  }
+
+  if (id.startsWith('sr_draft_details_modal:') && interaction.isModalSubmit()) {
+    const draftId = id.split(':')[1];
+    const draft = getStaffReportDraft(draftId);
+    if (!draft) {
+      return interaction.reply({ content: 'This Staff Report setup expired. Select Staff Report again.', ephemeral: true });
+    }
+    const details = interaction.fields.getTextInputValue('sr_details').trim();
+    const proofLink = interaction.fields.getTextInputValue('sr_proof_link').trim();
+    if (proofLink && !/^https?:\/\/.+/i.test(proofLink)) {
+      return interaction.reply({ content: 'Proof link must start with `http://` or `https://`.', ephemeral: true });
+    }
+    draft.details = details;
+    draft.proofLink = proofLink;
+
+    const payload = await buildStaffReportDraftPayload(interaction.guild, draft);
+    if (interaction.isFromMessage()) {
+      return interaction.update(payload);
+    }
+    return interaction.reply({ ...payload, ephemeral: true });
+  }
+
+  // Staff Report draft: upload proof file in channel (silently deleted).
+  if (id.startsWith('sr_draft_upload:')) {
+    const draftId = id.split(':')[1];
+    const draft = getStaffReportDraft(draftId);
+    if (!draft) {
+      return interaction.reply({ content: 'This Staff Report setup expired. Select Staff Report again.', ephemeral: true });
+    }
+    if (draft.openerId !== interaction.user.id) {
+      return interaction.reply({ content: 'Only the user who started this report can upload proof.', ephemeral: true });
+    }
+
+    await interaction.reply({
+      content: 'Upload your proof file (screenshot, image, or video) in this channel within **45 seconds**. The bot will attach it to your report and delete your message automatically.',
+      ephemeral: true,
+    });
+
     try {
-      const deniedMember = await resolveReportedMember(interaction.guild, reportedInput);
-      const { channel, ticketNumber } = await openTicketForUser(interaction.guild, interaction.user, category, details, {
-        deniedMember,
-        reportedInput,
+      const collected = await interaction.channel.awaitMessages({
+        filter: (m) => m.author.id === interaction.user.id && m.attachments.size > 0,
+        max: 1,
+        time: 45_000,
       });
-      const denyNote = deniedMember
-        ? ` Access has been denied to **${deniedMember.user.tag}**.`
-        : '';
-      return interaction.editReply(`Created Staff Report Ticket #${ticketNumber}: <#${channel.id}>.${denyNote}`);
+      const msg = collected.first();
+      const att = msg?.attachments?.first();
+      if (!msg || !att) {
+        return interaction.editReply('Timed out waiting for a file upload. Click **Upload Proof File** again to retry.');
+      }
+
+      draft.proofFileUrl = att.url;
+      draft.proofFileName = att.name || 'proof-file';
+      markSuppressedDelete(msg.id);
+      await msg.delete().catch(() => {});
+
+      const payload = await buildStaffReportDraftPayload(interaction.guild, draft);
+      return interaction.editReply({
+        content: `Attached proof file **${draft.proofFileName}**. Review and click **Submit Staff Report** below:`,
+        ...payload,
+      });
+    } catch {
+      return interaction.editReply('Timed out waiting for a file upload.').catch(() => {});
+    }
+  }
+
+  // Staff Report draft: cancel.
+  if (id.startsWith('sr_draft_cancel:')) {
+    const draftId = id.split(':')[1];
+    deleteStaffReportDraft(draftId);
+    return interaction.update({ content: 'Staff Report cancelled.', embeds: [], components: [] });
+  }
+
+  // Staff Report draft: submit (enforces reported member, details, AND proof).
+  if (id.startsWith('sr_draft_submit:')) {
+    const draftId = id.split(':')[1];
+    const draft = getStaffReportDraft(draftId);
+    if (!draft) {
+      return interaction.reply({ content: 'This Staff Report setup expired. Select Staff Report again.', ephemeral: true });
+    }
+    if (draft.openerId !== interaction.user.id) {
+      return interaction.reply({ content: 'Only the user who started this report can submit it.', ephemeral: true });
+    }
+
+    const missing = [];
+    if (!draft.reportedUserId) missing.push('select the **Reported Staff Member** from the dropdown');
+    if (!draft.details) missing.push('enter **Report Details**');
+    if (!draft.proofFileUrl && !draft.proofLink) missing.push('attach **Proof** (click **Upload Proof File** or add a **Proof Link**)');
+
+    if (missing.length) {
+      return interaction.reply({
+        content: `Before submitting, please ${missing.join(', ')}.`,
+        ephemeral: true,
+      });
+    }
+
+    await interaction.deferUpdate();
+    try {
+      const deniedMember = await interaction.guild.members.fetch(draft.reportedUserId).catch(() => null);
+      const { channel, ticketNumber } = await openTicketForUser(
+        interaction.guild,
+        interaction.user,
+        draft.category || 'Staff Report',
+        draft.details,
+        {
+          deniedMember,
+          reportedInput: draft.reportedUserId,
+          proofLink: draft.proofLink || null,
+          proofFileUrl: draft.proofFileUrl || null,
+          proofFileName: draft.proofFileName || null,
+        }
+      );
+      deleteStaffReportDraft(draftId);
+      const denyNote = deniedMember ? ` Access has been denied to **${deniedMember.user.tag}**.` : '';
+      return interaction.editReply({
+        content: `Created Staff Report Ticket #${ticketNumber}: <#${channel.id}>.${denyNote}`,
+        embeds: [],
+        components: [],
+      });
     } catch (err) {
-      return interaction.editReply(`Could not open ticket: ${err.message}`);
+      return interaction.followUp({ content: `Could not open ticket: ${err.message}`, ephemeral: true });
     }
   }
 

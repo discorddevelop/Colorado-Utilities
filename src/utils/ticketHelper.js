@@ -6,10 +6,137 @@ import {
   ChannelType,
   EmbedBuilder,
   PermissionFlagsBits,
+  StringSelectMenuBuilder,
+  UserSelectMenuBuilder,
 } from 'discord.js';
 import { getConfig } from '../configStore.js';
 import { isDatabaseConnected, query } from '../db.js';
 import { getBrandColorInt, sendAuditLog } from './auditLog.js';
+
+const pendingStaffReportDrafts = new Map();
+const SR_DRAFT_TTL_MS = 20 * 60 * 1000;
+
+export function createStaffReportDraft(data) {
+  const id = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+  const draft = {
+    id,
+    createdAt: Date.now(),
+    expiresAt: Date.now() + SR_DRAFT_TTL_MS,
+    ...data,
+  };
+  pendingStaffReportDrafts.set(id, draft);
+  return draft;
+}
+
+export function getStaffReportDraft(id) {
+  const draft = pendingStaffReportDrafts.get(id);
+  if (!draft) return null;
+  if (Date.now() > draft.expiresAt) {
+    pendingStaffReportDrafts.delete(id);
+    return null;
+  }
+  return draft;
+}
+
+export function deleteStaffReportDraft(id) {
+  pendingStaffReportDrafts.delete(id);
+}
+
+export async function buildStaffReportDraftPayload(guild, draft) {
+  const config = getConfig();
+  const staffRoleId = config.settings?.roles?.staff || '';
+
+  if (guild.members.cache.size < guild.memberCount) {
+    await guild.members.fetch().catch(() => {});
+  }
+
+  let staffMembers = [];
+  if (staffRoleId && guild.roles.cache.has(staffRoleId)) {
+    staffMembers = Array.from(guild.members.cache.values())
+      .filter((m) => !m.user.bot && m.id !== draft.openerId && m.roles.cache.has(staffRoleId))
+      .sort((a, b) => b.roles.highest.position - a.roles.highest.position);
+  }
+
+  const hasProof = Boolean(draft.proofFileUrl || draft.proofLink);
+  const proofLines = [];
+  if (draft.proofFileUrl) proofLines.push(`File: [${draft.proofFileName || 'Attached File'}](${draft.proofFileUrl})`);
+  if (draft.proofLink) proofLines.push(`Link: ${draft.proofLink}`);
+
+  const embed = new EmbedBuilder()
+    .setTitle('Staff Report Ticket Setup')
+    .setDescription(
+      'Select the staff member you are reporting, fill in the details, and attach proof (file upload or proof link). **Proof is required** before submitting.'
+    )
+    .setColor(getBrandColorInt())
+    .addFields(
+      {
+        name: '1. Reported Staff Member',
+        value: draft.reportedUserId ? `<@${draft.reportedUserId}>` : '*Not selected yet*',
+        inline: true,
+      },
+      {
+        name: '2. Proof Status (Required)',
+        value: hasProof ? proofLines.join('\n') : '*Missing (upload a file or add a proof link)*',
+        inline: true,
+      },
+      {
+        name: '3. Report Details',
+        value: draft.details ? draft.details.slice(0, 1000) : '*Not filled in yet*',
+        inline: false,
+      }
+    )
+    .setFooter({ text: 'The reported staff member will automatically be denied access to the ticket channel.' });
+
+  if (draft.proofFileUrl && /\.(png|jpe?g|gif|webp)(\?|$)/i.test(draft.proofFileUrl)) {
+    embed.setImage(draft.proofFileUrl);
+  } else if (draft.proofLink && /\.(png|jpe?g|gif|webp)(\?|$)/i.test(draft.proofLink)) {
+    embed.setImage(draft.proofLink);
+  }
+
+  let memberSelectRow;
+  if (staffMembers.length > 0 && staffMembers.length <= 25) {
+    const select = new StringSelectMenuBuilder()
+      .setCustomId(`sr_draft_member:${draft.id}`)
+      .setPlaceholder('Select the Staff Team member to report...')
+      .addOptions(
+        staffMembers.map((m) => ({
+          label: (m.displayName || m.user.username).slice(0, 100),
+          value: m.id,
+          description: `@${m.user.username} | ${m.roles.highest?.name || 'Staff'}`.slice(0, 100),
+          default: m.id === draft.reportedUserId,
+        }))
+      );
+    memberSelectRow = new ActionRowBuilder().addComponents(select);
+  } else {
+    const userSelect = new UserSelectMenuBuilder()
+      .setCustomId(`sr_draft_member:${draft.id}`)
+      .setPlaceholder('Select the staff member to report...')
+      .setMinValues(1)
+      .setMaxValues(1);
+    memberSelectRow = new ActionRowBuilder().addComponents(userSelect);
+  }
+
+  const btnRow = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId(`sr_draft_details:${draft.id}`)
+      .setLabel(draft.details ? 'Edit Details & Link' : 'Details & Proof Link')
+      .setStyle(ButtonStyle.Primary),
+    new ButtonBuilder()
+      .setCustomId(`sr_draft_upload:${draft.id}`)
+      .setLabel(draft.proofFileUrl ? 'Replace Proof File' : 'Upload Proof File')
+      .setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder()
+      .setCustomId(`sr_draft_submit:${draft.id}`)
+      .setLabel('Submit Staff Report')
+      .setStyle(ButtonStyle.Success),
+    new ButtonBuilder()
+      .setCustomId(`sr_draft_cancel:${draft.id}`)
+      .setLabel('Cancel')
+      .setStyle(ButtonStyle.Danger)
+  );
+
+  return { embeds: [embed], components: [memberSelectRow, btnRow] };
+}
 
 export function isStaffReportCategory(category) {
   return /staff\s*report/i.test(String(category || ''));
@@ -55,7 +182,13 @@ export async function openTicketForUser(
   reason = 'No reason provided',
   options = {}
 ) {
-  const { deniedMember = null, reportedInput = null } = options || {};
+  const {
+    deniedMember = null,
+    reportedInput = null,
+    proofLink = null,
+    proofFileUrl = null,
+    proofFileName = null,
+  } = options || {};
   const config = getConfig();
   const ticketCfg = config.settings?.tickets || {};
   if (!ticketCfg.enabled) {
@@ -166,6 +299,16 @@ export async function openTicketForUser(
       value: `\`${reportedInput}\` (Could not auto-match a server member. Use \`/ticket-remove\` if you need to block access manually.)`,
       inline: false,
     });
+  }
+
+  if (proofFileUrl || proofLink) {
+    const proofParts = [];
+    if (proofFileUrl) proofParts.push(`File: [${proofFileName || 'Attached Proof'}](${proofFileUrl})`);
+    if (proofLink) proofParts.push(`Link: ${proofLink}`);
+    embed.addFields({ name: 'Proof / Evidence', value: proofParts.join('\n'), inline: false });
+
+    const imgUrl = [proofFileUrl, proofLink].find((u) => u && /\.(png|jpe?g|gif|webp)(\?|$)/i.test(u));
+    if (imgUrl) embed.setImage(imgUrl);
   }
 
   const row = new ActionRowBuilder().addComponents(
