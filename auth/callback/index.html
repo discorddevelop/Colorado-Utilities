@@ -84,7 +84,7 @@
       }
 
       try {
-        const base = (window.ADMIN_PORTAL_CONFIG?.apiBaseUrl || '').replace(/\/+$/, '');
+        const base = (window.TXOPS_CONFIG?.API_BASE_URL || '').replace(/\/+$/, '');
         const res = await fetch(`${base}/auth/admin/exchange`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },

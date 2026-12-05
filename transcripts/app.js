@@ -8,7 +8,7 @@ const state = {
 const el = (id) => document.getElementById(id);
 
 function getApiBaseUrl() {
-  return (window.ADMIN_PORTAL_CONFIG?.apiBaseUrl || '').replace(/\/+$/, '');
+  return (window.TXOPS_CONFIG?.API_BASE_URL || '').replace(/\/+$/, '');
 }
 
 function getToken() {
