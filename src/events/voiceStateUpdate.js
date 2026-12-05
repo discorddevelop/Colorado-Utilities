@@ -1,7 +1,7 @@
-import { Events } from 'discord.js';
+import { AuditLogEvent, Events } from 'discord.js';
 import { getConfig } from '../configStore.js';
 import { isDatabaseConnected, query } from '../db.js';
-import { sendAuditLog } from '../utils/auditLog.js';
+import { fetchRecentAuditExecutor, sendAuditLog, shouldUseAuditLog } from '../utils/auditLog.js';
 
 const voiceJoinTimes = new Map();
 
@@ -42,22 +42,54 @@ export default {
         ).catch(() => {});
       }
 
+      const leaveFields = [
+        { name: 'Member', value: `${member.user.tag} (${member.id})`, inline: true },
+        { name: 'Channel', value: oldCh.name, inline: true },
+      ];
+      let leaveTitle = 'Voice Channel Left';
+      if (shouldUseAuditLog('voice')) {
+        const discAudit = await fetchRecentAuditExecutor(member.guild, AuditLogEvent.MemberDisconnect, {
+          maxAgeMs: 5000,
+        });
+        if (discAudit?.executor && discAudit.executor.id !== member.id) {
+          leaveTitle = 'Voice Channel Disconnected';
+          leaveFields.push({
+            name: 'Disconnected By',
+            value: `<@${discAudit.executor.id}> (${discAudit.executor.tag})`,
+            inline: true,
+          });
+        }
+      }
+
       await sendAuditLog(member.client, 'voiceLogs', {
-        title: 'Voice Channel Left',
-        fields: [
-          { name: 'Member', value: `${member.user.tag} (${member.id})`, inline: true },
-          { name: 'Channel', value: oldCh.name, inline: true },
-        ],
+        title: leaveTitle,
+        subType: 'leave',
+        fields: leaveFields,
         color: 0xb91c1c,
       });
     } else if (oldCh && newCh) {
+      const moveFields = [
+        { name: 'Member', value: `${member.user.tag} (${member.id})`, inline: true },
+        { name: 'From', value: oldCh.name, inline: true },
+        { name: 'To', value: newCh.name, inline: true },
+      ];
+      if (shouldUseAuditLog('voice')) {
+        const moveAudit = await fetchRecentAuditExecutor(member.guild, AuditLogEvent.MemberMove, {
+          channelId: newCh.id,
+          maxAgeMs: 5000,
+        });
+        if (moveAudit?.executor && moveAudit.executor.id !== member.id) {
+          moveFields.push({
+            name: 'Moved By',
+            value: `<@${moveAudit.executor.id}> (${moveAudit.executor.tag})`,
+            inline: true,
+          });
+        }
+      }
       await sendAuditLog(member.client, 'voiceLogs', {
         title: 'Voice Channel Moved',
-        fields: [
-          { name: 'Member', value: `${member.user.tag} (${member.id})`, inline: true },
-          { name: 'From', value: oldCh.name, inline: true },
-          { name: 'To', value: newCh.name, inline: true },
-        ],
+        subType: 'move',
+        fields: moveFields,
       });
     }
   },

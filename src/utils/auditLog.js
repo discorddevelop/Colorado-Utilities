@@ -1,9 +1,49 @@
-import { EmbedBuilder } from 'discord.js';
+import { EmbedBuilder, PermissionFlagsBits } from 'discord.js';
 import { getConfig, getGuildId } from '../configStore.js';
 
 export function getBrandColorInt() {
   const hex = getConfig().settings?.brandColor || '#00a1d8';
   return parseInt(hex.replace('#', ''), 16) || 0x00a1d8;
+}
+
+export function shouldUseAuditLog(moduleKey) {
+  const logging = getConfig().settings?.logging || {};
+  if (logging.enabled === false) return false;
+  const mod = logging.modules?.[moduleKey];
+  if (!mod) return true;
+  if (mod.enabled === false) return false;
+  return mod.useAuditLog !== false;
+}
+
+export async function fetchRecentAuditExecutor(
+  guild,
+  auditLogType,
+  { targetId = null, channelId = null, maxAgeMs = 8000, delayMs = 350 } = {}
+) {
+  try {
+    if (!guild || !guild.members?.me?.permissions?.has(PermissionFlagsBits.ViewAuditLog)) return null;
+    if (delayMs > 0) {
+      await new Promise((r) => setTimeout(r, delayMs));
+    }
+    const logs = await guild.fetchAuditLogs({ type: auditLogType, limit: 6 }).catch(() => null);
+    if (!logs?.entries?.size) return null;
+
+    const now = Date.now();
+    for (const entry of logs.entries.values()) {
+      if (now - entry.createdTimestamp > maxAgeMs) continue;
+      if (targetId && entry.target?.id && entry.target.id !== targetId) continue;
+      if (channelId && entry.extra?.channel?.id && entry.extra.channel.id !== channelId) continue;
+      if (entry.executor) {
+        return {
+          executor: entry.executor,
+          reason: entry.reason || null,
+        };
+      }
+    }
+  } catch {
+    // Non-fatal: audit log lookup should never block event logging.
+  }
+  return null;
 }
 
 const MODULE_LABELS = {

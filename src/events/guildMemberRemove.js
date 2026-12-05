@@ -1,7 +1,7 @@
-import { EmbedBuilder, Events } from 'discord.js';
+import { AuditLogEvent, EmbedBuilder, Events } from 'discord.js';
 import { getConfig } from '../configStore.js';
 import { isDatabaseConnected, query } from '../db.js';
-import { getBrandColorInt, sendAuditLog } from '../utils/auditLog.js';
+import { fetchRecentAuditExecutor, getBrandColorInt, sendAuditLog, shouldUseAuditLog } from '../utils/auditLog.js';
 
 export default {
   name: Events.GuildMemberRemove,
@@ -33,12 +33,37 @@ export default {
       }
     }
 
+    let title = 'Member Left';
+    const fields = [
+      { name: 'User', value: `${member.user?.tag || 'Unknown'} (${member.id})`, inline: true },
+      { name: 'Member Count', value: String(member.guild.memberCount), inline: true },
+    ];
+
+    if (shouldUseAuditLog('members')) {
+      const kickAudit = await fetchRecentAuditExecutor(member.guild, AuditLogEvent.MemberKick, {
+        targetId: member.id,
+      });
+      if (kickAudit?.executor) {
+        title = 'Member Kicked';
+        fields.push({ name: 'Kicked By', value: `<@${kickAudit.executor.id}> (${kickAudit.executor.tag})`, inline: true });
+        if (kickAudit.reason) fields.push({ name: 'Reason', value: kickAudit.reason, inline: false });
+      } else {
+        const banAudit = await fetchRecentAuditExecutor(member.guild, AuditLogEvent.MemberBanAdd, {
+          targetId: member.id,
+          delayMs: 0,
+        });
+        if (banAudit?.executor) {
+          title = 'Member Banned';
+          fields.push({ name: 'Banned By', value: `<@${banAudit.executor.id}> (${banAudit.executor.tag})`, inline: true });
+          if (banAudit.reason) fields.push({ name: 'Reason', value: banAudit.reason, inline: false });
+        }
+      }
+    }
+
     await sendAuditLog(member.client, 'memberLogs', {
-      title: 'Member Left',
-      fields: [
-        { name: 'User', value: `${member.user?.tag || 'Unknown'} (${member.id})`, inline: true },
-        { name: 'Member Count', value: String(member.guild.memberCount), inline: true },
-      ],
+      title,
+      subType: 'leave',
+      fields,
       color: 0xb91c1c,
     });
   },

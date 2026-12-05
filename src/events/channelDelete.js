@@ -1,5 +1,6 @@
-import { Events } from 'discord.js';
+import { AuditLogEvent, Events } from 'discord.js';
 import { isDatabaseConnected, query } from '../db.js';
+import { fetchRecentAuditExecutor, shouldUseAuditLog } from '../utils/auditLog.js';
 import { archiveTicketToLogs, isTicketAlreadyArchived } from '../utils/ticketHelper.js';
 
 export default {
@@ -19,6 +20,16 @@ export default {
       () => {}
     );
 
+    let actorLabel = 'Channel Deleted Manually';
+    if (shouldUseAuditLog('tickets')) {
+      const audit = await fetchRecentAuditExecutor(channel.guild, AuditLogEvent.ChannelDelete, {
+        targetId: channel.id,
+      });
+      if (audit?.executor) {
+        actorLabel = `${audit.executor.tag} (${audit.executor.id}) (Manual Delete)`;
+      }
+    }
+
     await archiveTicketToLogs(channel.guild, {
       channel: null,
       channelId: channel.id,
@@ -26,7 +37,7 @@ export default {
       openerId: ticket.opener_id,
       openerTag: ticket.opener_tag,
       category: ticket.category,
-      actorLabel: 'Channel Deleted Manually',
+      actorLabel,
       reason: 'Ticket channel was deleted before using Close Ticket; archived from saved database records.',
     });
   },

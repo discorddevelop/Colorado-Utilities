@@ -1,18 +1,30 @@
-import { Events } from 'discord.js';
+import { AuditLogEvent, Events } from 'discord.js';
 import { isDatabaseConnected, query } from '../db.js';
-import { sendAuditLog } from '../utils/auditLog.js';
+import { fetchRecentAuditExecutor, sendAuditLog, shouldUseAuditLog } from '../utils/auditLog.js';
 
 export default {
   name: Events.GuildMemberUpdate,
   async execute(oldMember, newMember) {
+    const useAudit = shouldUseAuditLog('members');
+
     if (oldMember.nickname !== newMember.nickname) {
+      const fields = [
+        { name: 'Member', value: `${newMember.user.tag} (${newMember.id})`, inline: true },
+        { name: 'Before', value: oldMember.nickname || '(none)', inline: true },
+        { name: 'After', value: newMember.nickname || '(none)', inline: true },
+      ];
+      if (useAudit) {
+        const audit = await fetchRecentAuditExecutor(newMember.guild, AuditLogEvent.MemberUpdate, {
+          targetId: newMember.id,
+        });
+        if (audit?.executor) {
+          fields.push({ name: 'Changed By', value: `<@${audit.executor.id}> (${audit.executor.tag})`, inline: true });
+        }
+      }
       await sendAuditLog(newMember.client, 'memberLogs', {
         title: 'Nickname Changed',
-        fields: [
-          { name: 'Member', value: `${newMember.user.tag} (${newMember.id})`, inline: true },
-          { name: 'Before', value: oldMember.nickname || '(none)', inline: true },
-          { name: 'After', value: newMember.nickname || '(none)', inline: true },
-        ],
+        subType: 'nick',
+        fields,
       });
     }
 
@@ -34,11 +46,23 @@ export default {
       }
 
       const fields = [{ name: 'Member', value: `${newMember.user.tag} (${newMember.id})`, inline: true }];
+      if (useAudit) {
+        const audit = await fetchRecentAuditExecutor(newMember.guild, AuditLogEvent.MemberRoleUpdate, {
+          targetId: newMember.id,
+        });
+        if (audit?.executor) {
+          fields.push({ name: 'Updated By', value: `<@${audit.executor.id}> (${audit.executor.tag})`, inline: true });
+        }
+        if (audit?.reason) {
+          fields.push({ name: 'Reason', value: audit.reason, inline: false });
+        }
+      }
       if (addedList) fields.push({ name: 'Added', value: addedList, inline: false });
       if (removedList) fields.push({ name: 'Removed', value: removedList, inline: false });
 
       await sendAuditLog(newMember.client, 'roleLogs', {
         title: 'Member Roles Updated',
+        subType: 'role',
         fields,
       });
     }
