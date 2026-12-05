@@ -52,21 +52,22 @@ export const commands = [
         if (role.managed || role.position >= botHighest) {
           return interaction.reply({ content: `I cannot assign **${role.name}** due to role hierarchy.`, ephemeral: true });
         }
-        await interaction.member.roles.add(role.id, `Role request auto-approved (Bot Admin)`).catch(() => {});
+        await interaction.member.roles.add(role.id, 'Role request approved by System').catch(() => {});
         const inserted = await query(
           `INSERT INTO role_requests (user_id, user_tag, role_id, role_name, reason, status, reviewer_id, reviewer_tag, reviewed_at)
            VALUES ($1, $2, $3, $4, $5, 'approved', $6, $7, NOW()) RETURNING id`,
-          [interaction.user.id, interaction.user.tag, role.id, role.name, reason, interaction.user.id, `${interaction.user.tag} (Auto-approved)`]
+          [interaction.user.id, interaction.user.tag, role.id, role.name, reason, interaction.client.user.id, 'System']
         );
         await sendAuditLog(interaction.client, 'roleRequestLogs', {
-          title: `Role Request #${inserted.rows[0].id} Auto-Approved`,
+          title: `Role Request #${inserted.rows[0].id} Approved`,
           color: 0x10b981,
           fields: [
             { name: 'Member', value: `${interaction.user.tag} (${interaction.user.id})`, inline: true },
             { name: 'Role', value: role.name, inline: true },
+            { name: 'Approved By', value: 'System', inline: true },
           ],
         });
-        return interaction.reply({ content: `Assigned **${role.name}** directly (Bot Admin bypass).`, ephemeral: true });
+        return interaction.reply({ content: `Assigned **${role.name}** (approved by System).`, ephemeral: true });
       }
 
       const dup = await query(

@@ -551,7 +551,7 @@ export const commands = [
         const inserted = await query(
           `INSERT INTO staff_loas (user_id, user_tag, duration, reason, status, ends_at, reviewed_by, reviewed_at)
            VALUES ($1, $2, $3, $4, 'approved', $5, $6, NOW()) RETURNING id`,
-          [interaction.user.id, interaction.user.tag, duration, reason, endsAt, `${interaction.user.tag} (Auto-approved)`]
+          [interaction.user.id, interaction.user.tag, duration, reason, endsAt, 'System']
         );
         const loaId = inserted.rows[0].id;
 
@@ -565,7 +565,7 @@ export const commands = [
           .addFields(
             { name: 'Staff Member', value: `<@${interaction.user.id}> (${interaction.user.tag})`, inline: true },
             { name: 'Duration', value: duration, inline: true },
-            { name: 'Status', value: 'Approved (Bypass)', inline: true },
+            { name: 'Approved By', value: 'System', inline: true },
             { name: 'Reason', value: reason, inline: false }
           )
           .setTimestamp();
@@ -583,7 +583,7 @@ export const commands = [
         if (targetCh && targetCh.isTextBased()) {
           const sent = await targetCh.send({ embeds: [embed], components: [endRow] });
           await query('UPDATE staff_loas SET channel_id = $1, message_id = $2 WHERE id = $3', [targetCh.id, sent.id, loaId]).catch(() => {});
-          return interaction.reply({ content: `LOA #${loaId} approved automatically and posted in <#${targetCh.id}>.`, ephemeral: true });
+          return interaction.reply({ content: `LOA #${loaId} approved by System and posted in <#${targetCh.id}>.`, ephemeral: true });
         }
         return interaction.reply({ embeds: [embed], components: [endRow] });
       }

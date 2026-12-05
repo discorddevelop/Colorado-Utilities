@@ -97,14 +97,15 @@ export async function execute(interaction) {
     const inserted = await query(
       `INSERT INTO media_submissions (user_id, user_tag, caption, image_url, status, showcase_message_id, reviewer_id, reviewer_tag, reviewed_at)
        VALUES ($1, $2, $3, $4, 'approved', $5, $6, $7, NOW()) RETURNING id`,
-      [interaction.user.id, interaction.user.tag, caption, photo.url, posted.id, interaction.user.id, `${interaction.user.tag} (Auto-approved)`]
+      [interaction.user.id, interaction.user.tag, caption, photo.url, posted.id, interaction.client.user.id, 'System']
     );
 
     await sendAuditLog(interaction.client, 'staffLogs', {
-      title: `Media Submission #${inserted.rows[0].id} Published Directly`,
+      title: `Media Submission #${inserted.rows[0].id} Approved`,
       color: 0x10b981,
       fields: [
         { name: 'Uploaded By', value: `${interaction.user.tag} (${interaction.user.id})`, inline: true },
+        { name: 'Approved By', value: 'System', inline: true },
         { name: 'Channel', value: `<#${showcaseChannel.id}>`, inline: true },
       ],
     });
