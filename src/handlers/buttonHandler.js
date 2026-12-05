@@ -3,7 +3,9 @@ import {
   ButtonBuilder,
   ButtonStyle,
   EmbedBuilder,
+  MessageFlags,
   ModalBuilder,
+  StringSelectMenuBuilder,
   TextInputBuilder,
   TextInputStyle,
 } from 'discord.js';
@@ -1007,13 +1009,66 @@ export async function handleComponentInteraction(interaction) {
     return;
   }
 
+  // Ticket panel button -> opens an ephemeral live category dropdown (never gets stuck on 1 selection).
+  if (id === 'ticket_open_menu') {
+    const categories = getConfig().settings?.tickets?.categories || ['General Support'];
+    if (categories.length <= 1) {
+      const onlyCat = categories[0] || 'General Support';
+      if (isStaffReportCategory(onlyCat)) {
+        await interaction.deferReply({ ephemeral: true });
+        const draft = createStaffReportDraft({
+          guildId: interaction.guildId,
+          openerId: interaction.user.id,
+          category: onlyCat,
+          reportedUserId: null,
+          details: '',
+          proofLink: '',
+          proofFileUrl: '',
+          proofFileName: '',
+        });
+        const payload = await buildStaffReportDraftPayload(interaction.guild, draft);
+        return interaction.editReply(payload);
+      }
+      await interaction.deferReply({ ephemeral: true });
+      try {
+        const { channel, ticketNumber } = await openTicketForUser(interaction.guild, interaction.user, onlyCat);
+        return interaction.editReply(`Created Ticket #${ticketNumber}: <#${channel.id}>`);
+      } catch (err) {
+        return interaction.editReply(`Could not open ticket: ${err.message}`);
+      }
+    }
+
+    const selectRow = new ActionRowBuilder().addComponents(
+      new StringSelectMenuBuilder()
+        .setCustomId('ticket_category_select')
+        .setPlaceholder('Choose a ticket category...')
+        .addOptions(categories.slice(0, 25).map((c) => ({ label: c, value: c })))
+    );
+
+    return interaction.reply({
+      content: 'Select the category that best fits your inquiry:',
+      components: [selectRow],
+      ephemeral: true,
+    });
+  }
+
   // Ticket panel open button or category select menu.
   if (id === 'ticket_open_panel' || id === 'ticket_category_select') {
     const category = interaction.isStringSelectMenu() ? interaction.values[0] : 'General Support';
+    const isEphemeralSource = Boolean(interaction.message?.flags?.has(MessageFlags.Ephemeral));
+
+    // Reset older public select menus so they never stay stuck on one selection.
+    if (interaction.isStringSelectMenu() && !isEphemeralSource) {
+      interaction.message.edit({ components: interaction.message.components }).catch(() => {});
+    }
 
     // Staff Report tickets open an interactive setup with a Staff Team dropdown, details, and mandatory proof.
     if (isStaffReportCategory(category)) {
-      await interaction.deferReply({ ephemeral: true });
+      if (isEphemeralSource) {
+        await interaction.deferUpdate();
+      } else {
+        await interaction.deferReply({ ephemeral: true });
+      }
       const draft = createStaffReportDraft({
         guildId: interaction.guildId,
         openerId: interaction.user.id,
@@ -1025,15 +1080,23 @@ export async function handleComponentInteraction(interaction) {
         proofFileName: '',
       });
       const payload = await buildStaffReportDraftPayload(interaction.guild, draft);
-      return interaction.editReply(payload);
+      return interaction.editReply({ content: '', ...payload });
     }
 
-    await interaction.deferReply({ ephemeral: true });
+    if (isEphemeralSource) {
+      await interaction.deferUpdate();
+    } else {
+      await interaction.deferReply({ ephemeral: true });
+    }
     try {
       const { channel, ticketNumber } = await openTicketForUser(interaction.guild, interaction.user, category);
-      return interaction.editReply(`Created Ticket #${ticketNumber}: <#${channel.id}>`);
+      return interaction.editReply({
+        content: `Created Ticket #${ticketNumber}: <#${channel.id}>`,
+        embeds: [],
+        components: [],
+      });
     } catch (err) {
-      return interaction.editReply(`Could not open ticket: ${err.message}`);
+      return interaction.editReply({ content: `Could not open ticket: ${err.message}`, embeds: [], components: [] });
     }
   }
 
