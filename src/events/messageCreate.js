@@ -3,6 +3,7 @@ import { getConfig } from '../configStore.js';
 import { isDatabaseConnected, query } from '../db.js';
 import { runMessageAutomod } from '../utils/automod.js';
 import { handleDotCommand } from '../utils/dotCommands.js';
+import { cacheMessage } from '../utils/messageCache.js';
 
 export default {
   name: Events.MessageCreate,
@@ -11,6 +12,8 @@ export default {
 
     // Dot commands take highest priority and auto-delete before any other handler runs.
     if (await handleDotCommand(message)) return;
+
+    cacheMessage(message);
 
     const config = getConfig();
     const settings = config.settings || {};
