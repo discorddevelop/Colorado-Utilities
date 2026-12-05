@@ -117,7 +117,7 @@ export function clearDevSessionCookie(res, req) {
   res.setHeader('Set-Cookie', parts.join('; '));
 }
 
-export function createOAuthState(target, returnTo = null) {
+export function createOAuthState(target, returnTo = null, redirectUri = null) {
   const now = Date.now();
   for (const [key, value] of oauthStates.entries()) {
     if (now - value.createdAt > STATE_TTL_MS) {
@@ -125,7 +125,7 @@ export function createOAuthState(target, returnTo = null) {
     }
   }
   const state = crypto.randomBytes(24).toString('hex');
-  oauthStates.set(state, { target, returnTo, createdAt: now });
+  oauthStates.set(state, { target, returnTo, redirectUri, createdAt: now });
   return state;
 }
 
@@ -150,14 +150,14 @@ export function getCallbackUrl(req) {
   return `${proto}://${host}/auth/discord/callback`;
 }
 
-export function buildDiscordAuthorizeUrl(req, state) {
+export function buildDiscordAuthorizeUrl(req, state, overrideRedirectUri = null) {
   const clientId = process.env.DISCORD_CLIENT_ID;
   if (!clientId) {
     throw new Error('DISCORD_CLIENT_ID is not configured.');
   }
   const params = new URLSearchParams({
     client_id: clientId,
-    redirect_uri: getCallbackUrl(req),
+    redirect_uri: overrideRedirectUri || getCallbackUrl(req),
     response_type: 'code',
     scope: 'identify',
     state,
@@ -165,7 +165,7 @@ export function buildDiscordAuthorizeUrl(req, state) {
   return `https://discord.com/oauth2/authorize?${params.toString()}`;
 }
 
-export async function exchangeCodeForDiscordUser(req, code) {
+export async function exchangeCodeForDiscordUser(req, code, overrideRedirectUri = null) {
   const clientId = process.env.DISCORD_CLIENT_ID;
   const clientSecret = process.env.DISCORD_CLIENT_SECRET;
   if (!clientId || !clientSecret) {
@@ -180,7 +180,7 @@ export async function exchangeCodeForDiscordUser(req, code) {
       client_secret: clientSecret,
       grant_type: 'authorization_code',
       code,
-      redirect_uri: getCallbackUrl(req),
+      redirect_uri: overrideRedirectUri || getCallbackUrl(req),
     }),
   });
 

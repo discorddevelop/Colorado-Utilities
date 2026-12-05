@@ -158,6 +158,77 @@ export function createDashboardApp(client) {
     }
   });
 
+  // Returns Discord OAuth URL using the Admin Panel's own callback URL so the Bot Admin Panel URL is never shown.
+  app.get('/auth/admin/start', (req, res) => {
+    try {
+      const primaryUrl = getPrimaryAdminUrl();
+      const allowedOrigins = getAllowedAdminOrigins();
+      const requestedReturn = typeof req.query.returnTo === 'string' ? req.query.returnTo.trim() : '';
+      const requestedRedirect = typeof req.query.redirectUri === 'string' ? req.query.redirectUri.trim() : '';
+
+      let safeReturn = primaryUrl;
+      if (requestedReturn) {
+        try {
+          const parsed = new URL(requestedReturn);
+          if (allowedOrigins.includes(parsed.origin)) safeReturn = requestedReturn;
+        } catch {}
+      }
+
+      let safeRedirect = `${primaryUrl.replace(/\/+$/, '')}/auth/callback`;
+      if (requestedRedirect) {
+        try {
+          const parsed = new URL(requestedRedirect);
+          if (allowedOrigins.includes(parsed.origin)) safeRedirect = requestedRedirect;
+        } catch {}
+      }
+
+      const state = createOAuthState('admin', safeReturn, safeRedirect);
+      const authorizeUrl = buildDiscordAuthorizeUrl(req, state, safeRedirect);
+      return res.json({ authorizeUrl });
+    } catch (err) {
+      logError('auth', err, { route: '/auth/admin/start' });
+      return res.status(500).json({ error: `OAuth2 configuration error: ${err.message}` });
+    }
+  });
+
+  // Exchanges OAuth code received at https://texas-operations.pages.dev/auth/callback for a signed session token.
+  app.post('/auth/admin/exchange', async (req, res) => {
+    const code = typeof req.body?.code === 'string' ? req.body.code.trim() : '';
+    const state = typeof req.body?.state === 'string' ? req.body.state.trim() : '';
+    const stateData = consumeOAuthState(state);
+
+    if (!code || !stateData || stateData.target !== 'admin') {
+      return res.status(400).json({ error: 'Invalid or expired sign-in session. Please try again.' });
+    }
+
+    try {
+      const user = await exchangeCodeForDiscordUser(req, code, stateData.redirectUri || null);
+      const returnTo = stateData.returnTo || getPrimaryAdminUrl();
+      const isTranscriptReturn = /\/transcripts(\/|\?|$)/i.test(returnTo);
+      const access = await evaluateAdminAccess(client, user.id);
+
+      if (!access.allowed) {
+        if (isTranscriptReturn) {
+          const tAccess = await evaluateTranscriptAccess(client, user.id);
+          if (tAccess.allowed) {
+            const token = signSession({ scope: 'transcripts', user });
+            logInfo('auth', `User signed into Transcripts Viewer: ${user.username} (${user.id}) via ${tAccess.reason}`);
+            return res.json({ token, returnTo });
+          }
+        }
+        logWarn('auth', `Denied Admin Panel login for ${user.username} (${user.id}): ${access.reason}`);
+        return res.status(403).json({ error: access.reason, returnTo });
+      }
+
+      const token = signSession({ scope: 'admin', user });
+      logInfo('auth', `Admin signed into Admin Panel: ${user.username} (${user.id}) via ${access.reason}`);
+      return res.json({ token, returnTo });
+    } catch (err) {
+      logError('auth', err, { route: '/auth/admin/exchange' });
+      return res.status(500).json({ error: 'Discord sign-in failed. Make sure the callback URL is added in Discord Developer Portal.' });
+    }
+  });
+
   app.get('/auth/discord/callback', async (req, res) => {
     const code = typeof req.query.code === 'string' ? req.query.code : '';
     const state = typeof req.query.state === 'string' ? req.query.state : '';
