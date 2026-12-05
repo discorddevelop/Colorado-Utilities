@@ -4,6 +4,7 @@ import { isDatabaseConnected, query } from '../db.js';
 import { runMessageAutomod } from '../utils/automod.js';
 import { handleDotCommand } from '../utils/dotCommands.js';
 import { cacheMessage } from '../utils/messageCache.js';
+import { cacheTicketMediaAttachment } from '../utils/ticketHelper.js';
 
 export default {
   name: Events.MessageCreate,
@@ -18,13 +19,18 @@ export default {
     const config = getConfig();
     const settings = config.settings || {};
 
-    if (message.channel.name?.startsWith('ticket-') && isDatabaseConnected()) {
-      const attachments = Array.from(message.attachments.values()).map((a) => a.url);
-      await query(
-        `INSERT INTO ticket_messages (channel_id, author_id, author_tag, content, attachments)
-         VALUES ($1, $2, $3, $4, $5::jsonb)`,
-        [message.channel.id, message.author.id, message.author.tag, message.content || '', JSON.stringify(attachments)]
-      ).catch(() => {});
+    if (message.channel.name?.startsWith('ticket-')) {
+      for (const att of message.attachments.values()) {
+        cacheTicketMediaAttachment(message.channel.id, att.url, att.name).catch(() => {});
+      }
+      if (isDatabaseConnected()) {
+        const attachments = Array.from(message.attachments.values()).map((a) => a.url);
+        await query(
+          `INSERT INTO ticket_messages (channel_id, author_id, author_tag, content, attachments)
+           VALUES ($1, $2, $3, $4, $5::jsonb)`,
+          [message.channel.id, message.author.id, message.author.tag, message.content || '', JSON.stringify(attachments)]
+        ).catch(() => {});
+      }
     }
 
     const staffRoleId = settings.roles?.staff;

@@ -45,7 +45,9 @@ export const commands = [
       const reason = interaction.options.getString('reason') || 'Closed by staff';
       await interaction.deferReply({ ephemeral: true });
       await closeTicketChannel(interaction.channel, interaction.user, reason);
-      return interaction.editReply('Ticket closed and transcript attached.');
+      return interaction
+        .editReply('Ticket transcript and media archived to the logging channel. Deleting this ticket channel...')
+        .catch(() => {});
     },
   },
   {

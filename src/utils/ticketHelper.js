@@ -12,9 +12,36 @@ import {
 import { getConfig } from '../configStore.js';
 import { isDatabaseConnected, query } from '../db.js';
 import { getBrandColorInt, sendAuditLog } from './auditLog.js';
+import { sendMemberDm } from './dmNotice.js';
 
 const pendingStaffReportDrafts = new Map();
 const SR_DRAFT_TTL_MS = 20 * 60 * 1000;
+const archivedTicketChannels = new Set();
+const cachedTicketMedia = new Map(); // channelId -> Array<{ url, name, buffer }>
+
+export function isTicketAlreadyArchived(channelId) {
+  return archivedTicketChannels.has(channelId);
+}
+
+export async function cacheTicketMediaAttachment(channelId, url, name = null) {
+  if (!channelId || !url || !/^https?:\/\/.+/i.test(url)) return;
+  try {
+    const existing = cachedTicketMedia.get(channelId) || [];
+    if (existing.some((item) => item.url === url) || existing.length >= 30) return;
+    const res = await fetch(url);
+    if (!res.ok) return;
+    const arrBuf = await res.arrayBuffer();
+    if (arrBuf.byteLength > 8 * 1024 * 1024) return;
+    existing.push({
+      url,
+      name: name || guessFileNameFromUrl(url, existing.length),
+      buffer: Buffer.from(arrBuf),
+    });
+    cachedTicketMedia.set(channelId, existing);
+  } catch {
+    // Non-fatal: fallback fetch still runs at archive time.
+  }
+}
 
 export function createStaffReportDraft(data) {
   const id = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
@@ -272,6 +299,18 @@ export async function openTicketForUser(
        VALUES ($1, $2, $3, $4, 'open')`,
       [channel.id, user.id, user.tag || user.username, category]
     );
+    if (proofFileUrl || proofLink) {
+      const initialAttachments = proofFileUrl ? [proofFileUrl] : [];
+      const initialContent = `[Initial Ticket Submission] Reason: ${reason}${proofLink ? ` | Proof Link: ${proofLink}` : ''}`;
+      await query(
+        `INSERT INTO ticket_messages (channel_id, author_id, author_tag, content, attachments)
+         VALUES ($1, $2, $3, $4, $5::jsonb)`,
+        [channel.id, user.id, user.tag || user.username, initialContent, JSON.stringify(initialAttachments)]
+      ).catch(() => {});
+    }
+  }
+  if (proofFileUrl) {
+    cacheTicketMediaAttachment(channel.id, proofFileUrl, proofFileName).catch(() => {});
   }
 
   const embed = new EmbedBuilder()
@@ -331,22 +370,101 @@ export async function openTicketForUser(
   return { channel, ticketNumber: padded };
 }
 
-export async function generateTranscriptAttachment(channel) {
-  let lines = [];
-  if (isDatabaseConnected()) {
+function guessFileNameFromUrl(url, idx) {
+  try {
+    const pathname = new URL(url).pathname;
+    const base = pathname.split('/').pop();
+    if (base && base.includes('.')) return base.slice(0, 80);
+  } catch {}
+  return `ticket-media-${idx + 1}.bin`;
+}
+
+async function collectTicketMediaAttachments(channel, channelId, dbRows = []) {
+  const cachedList = cachedTicketMedia.get(channelId) || [];
+  const cachedByUrl = new Map(cachedList.map((item) => [item.url, item]));
+  const urlMap = new Map();
+
+  for (const item of cachedList) {
+    urlMap.set(item.url, item.name);
+  }
+
+  for (const r of dbRows) {
+    if (Array.isArray(r.attachments)) {
+      for (const rawUrl of r.attachments) {
+        const u = String(rawUrl || '').trim();
+        if (/^https?:\/\/.+/i.test(u) && !urlMap.has(u)) {
+          urlMap.set(u, guessFileNameFromUrl(u, urlMap.size));
+        }
+      }
+    }
+  }
+
+  if (channel && typeof channel.messages?.fetch === 'function') {
+    const fetched = await channel.messages.fetch({ limit: 100 }).catch(() => null);
+    if (fetched) {
+      for (const msg of Array.from(fetched.values()).reverse()) {
+        for (const att of msg.attachments.values()) {
+          if (att.url && !urlMap.has(att.url)) {
+            urlMap.set(att.url, att.name || guessFileNameFromUrl(att.url, urlMap.size));
+          }
+        }
+      }
+    }
+  }
+
+  const files = [];
+  const skippedUrls = [];
+  let idx = 0;
+
+  for (const [url, name] of urlMap.entries()) {
+    idx += 1;
+    const preCached = cachedByUrl.get(url);
+    if (preCached?.buffer) {
+      files.push(new AttachmentBuilder(preCached.buffer, { name: `${idx}-${preCached.name}`.slice(0, 90) }));
+      continue;
+    }
+    try {
+      const res = await fetch(url);
+      if (!res.ok) {
+        skippedUrls.push(url);
+        continue;
+      }
+      const arrBuf = await res.arrayBuffer();
+      if (arrBuf.byteLength > 8 * 1024 * 1024) {
+        skippedUrls.push(url);
+        continue;
+      }
+      files.push(new AttachmentBuilder(Buffer.from(arrBuf), { name: `${idx}-${name}`.slice(0, 90) }));
+    } catch {
+      skippedUrls.push(url);
+    }
+  }
+
+  cachedTicketMedia.delete(channelId);
+  return { files, totalFound: urlMap.size, skippedUrls };
+}
+
+export async function generateTranscriptAttachment(channel, preloadedRows = null) {
+  const channelId = channel.id;
+  const channelName = channel.name || channelId;
+  let dbRows = Array.isArray(preloadedRows) ? preloadedRows : [];
+
+  if (!dbRows.length && isDatabaseConnected()) {
     const res = await query(
       `SELECT author_tag, author_id, content, attachments, created_at
        FROM ticket_messages WHERE channel_id = $1 ORDER BY id ASC`,
-      [channel.id]
+      [channelId]
     );
-    lines = res.rows.map((r) => {
-      const ts = new Date(r.created_at).toISOString();
-      const atts = Array.isArray(r.attachments) && r.attachments.length ? ` [Attachments: ${r.attachments.join(', ')}]` : '';
-      return `[${ts}] ${r.author_tag} (${r.author_id}): ${r.content}${atts}`;
-    });
+    dbRows = res.rows;
   }
 
-  if (!lines.length) {
+  let lines = dbRows.map((r) => {
+    const ts = new Date(r.created_at).toISOString();
+    const atts = Array.isArray(r.attachments) && r.attachments.length ? ` [Attachments: ${r.attachments.join(', ')}]` : '';
+    return `[${ts}] ${r.author_tag} (${r.author_id}): ${r.content}${atts}`;
+  });
+
+  if (!lines.length && typeof channel.messages?.fetch === 'function') {
     const fetched = await channel.messages.fetch({ limit: 100 }).catch(() => null);
     if (fetched) {
       lines = Array.from(fetched.values())
@@ -358,56 +476,131 @@ export async function generateTranscriptAttachment(channel) {
     }
   }
 
-  const body = `Ticket Transcript: #${channel.name} (${channel.id})\nGenerated: ${new Date().toISOString()}\n\n${lines.join('\n') || 'No messages recorded.'}`;
-  return new AttachmentBuilder(Buffer.from(body, 'utf8'), { name: `transcript-${channel.name}.txt` });
+  const body = `Ticket Transcript: #${channelName} (${channelId})\nGenerated: ${new Date().toISOString()}\n\n${lines.join('\n') || 'No messages recorded.'}`;
+  return new AttachmentBuilder(Buffer.from(body, 'utf8'), { name: `transcript-${channelName}.txt` });
+}
+
+export async function archiveTicketToLogs(guild, { channel = null, channelId, channelName, openerId = null, openerTag = null, category = null, actorLabel = 'Staff', reason = 'Closed by staff' }) {
+  if (!channelId || archivedTicketChannels.has(channelId)) return { archived: false, mediaCount: 0 };
+  archivedTicketChannels.add(channelId);
+  setTimeout(() => archivedTicketChannels.delete(channelId), 10 * 60 * 1000);
+
+  let dbRows = [];
+  if (isDatabaseConnected()) {
+    const msgRes = await query(
+      `SELECT author_tag, author_id, content, attachments, created_at
+       FROM ticket_messages WHERE channel_id = $1 ORDER BY id ASC`,
+      [channelId]
+    ).catch(() => ({ rows: [] }));
+    dbRows = msgRes.rows || [];
+  }
+
+  const channelLike = channel || { id: channelId, name: channelName || channelId };
+  const transcript = await generateTranscriptAttachment(channelLike, dbRows);
+  const { files: mediaFiles, totalFound, skippedUrls } = await collectTicketMediaAttachments(channel, channelId, dbRows);
+
+  const config = getConfig();
+  const logging = config.settings?.logging || {};
+  const channels = config.settings?.channels || {};
+  const logChannelId = logging.channelId || channels.logs || channels.ticketLogs;
+
+  if (logChannelId && guild) {
+    const logChannel =
+      guild.channels.cache.get(logChannelId) || (await guild.channels.fetch(logChannelId).catch(() => null));
+
+    if (logChannel && logChannel.isTextBased()) {
+      const fields = [
+        { name: 'Ticket', value: `#${channelName || channelId}`, inline: true },
+        { name: 'Closed By', value: actorLabel, inline: true },
+      ];
+      if (openerId || openerTag) {
+        fields.push({ name: 'Opener', value: openerId ? `<@${openerId}> (${openerTag || openerId})` : openerTag, inline: true });
+      }
+      if (category) {
+        fields.push({ name: 'Category', value: category, inline: true });
+      }
+      fields.push({ name: 'Media Archived', value: `${mediaFiles.length}/${totalFound} file(s) re-uploaded`, inline: true });
+      fields.push({ name: 'Reason', value: reason || 'Closed by staff', inline: false });
+      if (skippedUrls.length) {
+        fields.push({
+          name: 'Skipped Media (too large or expired)',
+          value: skippedUrls.slice(0, 5).join('\n').slice(0, 1000),
+          inline: false,
+        });
+      }
+
+      const embed = new EmbedBuilder()
+        .setTitle(`Ticket Closed & Archived (#${channelName || channelId})`)
+        .setColor(0xb91c1c)
+        .addFields(fields)
+        .setFooter({ text: 'Logging | Tickets & Roles' })
+        .setTimestamp();
+
+      // First log message carries the embed + transcript + up to 9 media files (Discord max = 10 files/msg).
+      const firstBatch = [transcript, ...mediaFiles.slice(0, 9)];
+      await logChannel.send({ embeds: [embed], files: firstBatch }).catch(() => {});
+
+      // Any remaining media files are re-uploaded in follow-up batches of 10 so nothing is lost.
+      for (let i = 9; i < mediaFiles.length; i += 10) {
+        const batch = mediaFiles.slice(i, i + 10);
+        await logChannel
+          .send({ content: `Archived media (cont.) for **#${channelName || channelId}**:`, files: batch })
+          .catch(() => {});
+      }
+    }
+  }
+
+  return { archived: true, mediaCount: mediaFiles.length };
 }
 
 export async function closeTicketChannel(channel, actorUser, reason = 'Closed by staff') {
-  const config = getConfig();
-  const ticketCfg = config.settings?.tickets || {};
-
   let openerId = null;
+  let openerTag = null;
+  let category = null;
   const topicMatch = channel.topic?.match(/opener:(\d{17,22})/);
   if (topicMatch) openerId = topicMatch[1];
 
   if (isDatabaseConnected()) {
-    const res = await query('SELECT opener_id FROM tickets WHERE channel_id = $1', [channel.id]);
-    if (res.rows[0]?.opener_id) openerId = res.rows[0].opener_id;
-    await query(
-      `UPDATE tickets SET status = 'closed', closed_at = NOW() WHERE channel_id = $1`,
-      [channel.id]
-    );
+    const res = await query('SELECT opener_id, opener_tag, category FROM tickets WHERE channel_id = $1', [channel.id]);
+    if (res.rows[0]) {
+      openerId = res.rows[0].opener_id || openerId;
+      openerTag = res.rows[0].opener_tag || null;
+      category = res.rows[0].category || null;
+    }
+    await query(`UPDATE tickets SET status = 'closed', closed_at = NOW() WHERE channel_id = $1`, [channel.id]);
   }
+
+  // Archive transcript + re-upload all ticket media to the Logging Channel BEFORE deleting the ticket channel.
+  await archiveTicketToLogs(channel.guild, {
+    channel,
+    channelId: channel.id,
+    channelName: channel.name,
+    openerId,
+    openerTag,
+    category,
+    actorLabel: `${actorUser.tag || actorUser.username} (${actorUser.id})`,
+    reason,
+  });
 
   if (openerId) {
-    await channel.permissionOverwrites.edit(openerId, { ViewChannel: false, SendMessages: false }).catch(() => {});
+    const openerUser = await channel.client.users.fetch(openerId).catch(() => null);
+    if (openerUser) {
+      await sendMemberDm(openerUser, channel.guild, {
+        title: `Ticket Closed (#${channel.name})`,
+        description: 'Your support ticket has been closed and archived by staff.',
+        fields: [
+          { name: 'Closed By', value: actorUser.tag || actorUser.username, inline: true },
+          { name: 'Reason', value: reason, inline: false },
+        ],
+        color: getBrandColorInt(),
+      });
+    }
   }
-  if (ticketCfg.closedCategoryId) {
-    await channel.setParent(ticketCfg.closedCategoryId, { lockPermissions: false }).catch(() => {});
-  }
 
-  const transcript = await generateTranscriptAttachment(channel);
-  const embed = new EmbedBuilder()
-    .setTitle('Ticket Closed')
-    .setDescription(`Closed by <@${actorUser.id}>\n**Reason:** ${reason}`)
-    .setColor(0xb91c1c)
-    .setTimestamp();
-
-  const row = new ActionRowBuilder().addComponents(
-    new ButtonBuilder().setCustomId(`ticket_reopen:${channel.id}`).setLabel('Reopen').setStyle(ButtonStyle.Secondary),
-    new ButtonBuilder().setCustomId(`ticket_delete:${channel.id}`).setLabel('Delete Channel').setStyle(ButtonStyle.Danger)
-  );
-
-  await channel.send({ embeds: [embed], components: [row], files: [transcript] });
-
-  await sendAuditLog(channel.client, 'ticketLogs', {
-    title: `Ticket Closed (#${channel.name})`,
-    fields: [
-      { name: 'Closed By', value: `${actorUser.tag || actorUser.username} (${actorUser.id})`, inline: true },
-      { name: 'Reason', value: reason, inline: false },
-    ],
-    color: 0xb91c1c,
-  });
+  // Delete the ticket channel after a brief pause so any ephemeral reply finishes cleanly.
+  setTimeout(() => {
+    channel.delete(`Ticket closed by ${actorUser.tag || actorUser.username}: ${reason}`).catch(() => {});
+  }, 2500);
 }
 
 export async function reopenTicketChannel(channel, actorUser) {

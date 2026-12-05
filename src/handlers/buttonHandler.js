@@ -1234,7 +1234,9 @@ export async function handleComponentInteraction(interaction) {
   if (id.startsWith('ticket_close:')) {
     await interaction.deferReply({ ephemeral: true });
     await closeTicketChannel(interaction.channel, interaction.user, 'Closed via button');
-    return interaction.editReply('Ticket closed and transcript attached.');
+    return interaction
+      .editReply('Ticket transcript and media archived to the logging channel. Deleting this ticket channel...')
+      .catch(() => {});
   }
 
   if (id.startsWith('ticket_reopen:')) {
