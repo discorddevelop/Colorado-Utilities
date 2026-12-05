@@ -118,6 +118,7 @@ export function createDefaultConfig() {
         antiMassMention: false,
         maxMentions: 5,
         antiInvite: false,
+        allowInvitesInTickets: true,
         wordFilter: false,
         filteredWords: [],
       },
@@ -489,6 +490,7 @@ export async function updateSettings(patch, actorLabel = 'admin') {
       antiMassMention: Boolean(patch.automod.antiMassMention),
       maxMentions: Math.min(Math.max(Number(patch.automod.maxMentions) || 5, 2), 30),
       antiInvite: Boolean(patch.automod.antiInvite),
+      allowInvitesInTickets: patch.automod.allowInvitesInTickets !== false,
       wordFilter: Boolean(patch.automod.wordFilter),
       filteredWords: Array.from(new Set(words)).slice(0, 200),
     };

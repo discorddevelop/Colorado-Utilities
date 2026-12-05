@@ -11,6 +11,17 @@ const recentJoins = [];
 
 const INVITE_REGEX = /(?:https?:\/\/)?(?:www\.)?(?:discord(?:\.gg|app\.com\/invite|\.com\/invite)|dsc\.gg|invite\.gg)\s*\/\s*[a-z0-9-]+/i;
 
+function isTicketChannel(channel, config) {
+  if (!channel) return false;
+  const ticketCategoryId = config?.settings?.tickets?.categoryId;
+  if (ticketCategoryId && channel.parentId === ticketCategoryId) return true;
+  const topic = String(channel.topic || '').toLowerCase();
+  if (topic.startsWith('ticket:')) return true;
+  const name = String(channel.name || '').toLowerCase();
+  if (name.startsWith('ticket-') || name.startsWith('closed-')) return true;
+  return false;
+}
+
 function isExempt(member, guild, automod) {
   if (!member || !guild) return true;
   if (isBotAdmin(member, guild)) return true;
@@ -44,7 +55,8 @@ export async function runMessageAutomod(message) {
   let violation = null;
   let forceTimeout = false;
 
-  if (automod.antiInvite && INVITE_REGEX.test(content)) {
+  const allowInviteHere = automod.allowInvitesInTickets !== false && isTicketChannel(message.channel, config);
+  if (automod.antiInvite && !allowInviteHere && INVITE_REGEX.test(content)) {
     violation = 'Unauthorized Discord invite link';
   }
 
