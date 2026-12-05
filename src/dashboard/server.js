@@ -871,7 +871,8 @@ export function createDashboardApp(client) {
       if (!ticket) return res.status(404).json({ error: `Ticket #${num} not found.` });
 
       const msgRes = await query(
-        `SELECT id, author_id, author_tag, author_avatar, content, attachments, created_at
+        `SELECT id, message_id, author_id, author_tag, author_avatar, content, original_content,
+                attachments, deleted, deleted_at, deleted_by, edited, edited_at, created_at
          FROM ticket_messages WHERE channel_id = $1 ORDER BY id ASC`,
         [ticket.channel_id]
       );
@@ -961,12 +962,19 @@ export function createDashboardApp(client) {
 
         messages.push({
           id: m.id,
+          messageId: m.message_id || null,
           authorId: m.author_id,
           authorTag: m.author_tag,
           displayName: meta.displayName,
           avatar: meta.avatar,
           roleColor: meta.roleColor,
           content: m.content || '',
+          originalContent: m.original_content || null,
+          deleted: Boolean(m.deleted),
+          deletedAt: m.deleted_at || null,
+          deletedBy: m.deleted_by || null,
+          edited: Boolean(m.edited),
+          editedAt: m.edited_at || null,
           attachments: resolvedAtts,
           createdAt: m.created_at,
         });

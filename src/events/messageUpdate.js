@@ -1,4 +1,5 @@
 import { Events } from 'discord.js';
+import { isDatabaseConnected, query } from '../db.js';
 import { isIgnoredLogSourceChannel, sendAuditLog } from '../utils/auditLog.js';
 import { runMessageAutomod } from '../utils/automod.js';
 import { cacheMessage, getCachedMessage } from '../utils/messageCache.js';
@@ -26,6 +27,19 @@ export default {
     if (beforeContent !== null && beforeContent === afterContent) return;
 
     if (await runMessageAutomod(newMessage)) return;
+
+    if (newMessage.channel?.name?.startsWith('ticket-') && isDatabaseConnected()) {
+      await query(
+        `UPDATE ticket_messages
+         SET original_content = COALESCE(original_content, content),
+             content = $1,
+             edited = TRUE,
+             edited_at = NOW()
+         WHERE message_id = $2`,
+        [afterContent, newMessage.id]
+      ).catch(() => {});
+    }
+
     if (isIgnoredLogSourceChannel(newMessage.channelId)) return;
 
     const beforeDisplay =
