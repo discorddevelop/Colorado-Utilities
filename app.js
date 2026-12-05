@@ -578,6 +578,30 @@ function hydrateSettingsForm() {
   state.customDotCommands = Array.isArray(dot.custom) ? dot.custom.map((c) => ({ ...c })) : [];
   renderDotCommands();
 
+  const logCfg = s.logging || {};
+  const lm = logCfg.modules || {};
+  el('log-enabled').checked = logCfg.enabled !== false;
+  attachSearchSelectToNative(el('log-channel'), chOptions, logCfg.channelId || s.channels?.logs || '');
+  el('log-mod-moderation').checked = lm.moderation?.enabled !== false;
+  el('log-mod-automod').checked = lm.automod?.enabled !== false;
+  el('log-mod-staff').checked = lm.staff?.enabled !== false;
+  el('log-mod-dotcommands').checked = lm.dotCommands?.enabled !== false;
+  el('log-mod-messages').checked = lm.messages?.enabled !== false;
+  el('log-msg-edits').checked = lm.messages?.logEdits !== false;
+  el('log-msg-deletes').checked = lm.messages?.logDeletes !== false;
+  el('log-mod-members').checked = lm.members?.enabled !== false;
+  el('log-mem-joins').checked = lm.members?.logJoins !== false;
+  el('log-mem-leaves').checked = lm.members?.logLeaves !== false;
+  el('log-mem-roles').checked = lm.members?.logRoleChanges !== false;
+  el('log-mem-nicks').checked = lm.members?.logNickChanges !== false;
+  el('log-mod-voice').checked = lm.voice?.enabled !== false;
+  el('log-voice-joinleave').checked = lm.voice?.logJoinLeave !== false;
+  el('log-voice-moves').checked = lm.voice?.logMoves !== false;
+  el('log-mod-tickets').checked = lm.tickets?.enabled !== false;
+  el('log-tkt-tickets').checked = lm.tickets?.logTickets !== false;
+  el('log-tkt-rolereq').checked = lm.tickets?.logRoleRequests !== false;
+  syncLogModuleSubStates();
+
   const am = s.automod || {};
   el('am-enabled').checked = Boolean(am.enabled);
   el('am-action').value = am.action || 'delete_warn';
@@ -784,14 +808,28 @@ async function loadAllData() {
   }
 }
 
+function syncLogModuleSubStates() {
+  document.querySelectorAll('[data-log-parent]').forEach((card) => {
+    const parentInput = el(card.dataset.logParent);
+    const subList = card.querySelector('.log-sub-list');
+    if (!parentInput || !subList) return;
+    const active = parentInput.checked;
+    subList.classList.toggle('is-dimmed', !active);
+    subList.querySelectorAll('input[type="checkbox"]').forEach((sub) => {
+      sub.disabled = !active;
+    });
+  });
+}
+
 function applySectionPermissions() {
   const perms = state.sectionPermissions || {};
-  const allTabs = ['commands', 'dotcommands', 'infractions', 'embeds', 'general', 'automod', 'tickets', 'community'];
+  const allTabs = ['commands', 'dotcommands', 'infractions', 'embeds', 'general', 'logging', 'automod', 'tickets', 'community'];
   let firstVisible = null;
   let canEditAnySetting = false;
 
   for (const id of allTabs) {
-    const rule = perms[id] || { view: true, edit: true };
+    const permKey = id === 'logging' ? 'general' : id;
+    const rule = perms[permKey] || { view: true, edit: true };
     const btn = document.querySelector(`.tab-btn[data-tab="${id}"]`);
     const panel = el(`tab-${id}`);
     if (!btn || !panel) continue;
@@ -849,6 +887,38 @@ async function saveSettings() {
       brandColor: el('setting-brand-color').value.trim(),
       channels,
       roles,
+      logging: {
+        enabled: el('log-enabled').checked,
+        channelId: el('log-channel').value,
+        modules: {
+          moderation: { enabled: el('log-mod-moderation').checked },
+          automod: { enabled: el('log-mod-automod').checked },
+          staff: { enabled: el('log-mod-staff').checked },
+          dotCommands: { enabled: el('log-mod-dotcommands').checked },
+          messages: {
+            enabled: el('log-mod-messages').checked,
+            logEdits: el('log-msg-edits').checked,
+            logDeletes: el('log-msg-deletes').checked,
+          },
+          members: {
+            enabled: el('log-mod-members').checked,
+            logJoins: el('log-mem-joins').checked,
+            logLeaves: el('log-mem-leaves').checked,
+            logRoleChanges: el('log-mem-roles').checked,
+            logNickChanges: el('log-mem-nicks').checked,
+          },
+          voice: {
+            enabled: el('log-mod-voice').checked,
+            logJoinLeave: el('log-voice-joinleave').checked,
+            logMoves: el('log-voice-moves').checked,
+          },
+          tickets: {
+            enabled: el('log-mod-tickets').checked,
+            logTickets: el('log-tkt-tickets').checked,
+            logRoleRequests: el('log-tkt-rolereq').checked,
+          },
+        },
+      },
       dotCommands: {
         enabled: el('dot-enabled').checked,
         topicTemplate: state.topicTemplate.trim(),
@@ -968,7 +1038,7 @@ function switchTab(name) {
   document.querySelectorAll('.tab-btn').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.tab === name);
   });
-  ['commands', 'dotcommands', 'infractions', 'embeds', 'general', 'automod', 'tickets', 'community'].forEach((id) => {
+  ['commands', 'dotcommands', 'infractions', 'embeds', 'general', 'logging', 'automod', 'tickets', 'community'].forEach((id) => {
     el(`tab-${id}`).hidden = id !== name;
   });
 }
@@ -1523,6 +1593,13 @@ function bindEvents() {
     const base = getApiBaseUrl();
     const returnTo = `${window.location.origin}${window.location.pathname}`;
     window.location.href = `${base}/auth/admin/login?returnTo=${encodeURIComponent(returnTo)}`;
+  });
+
+  document.querySelectorAll('[data-log-parent]').forEach((card) => {
+    const parentInput = el(card.dataset.logParent);
+    if (parentInput) {
+      parentInput.addEventListener('change', syncLogModuleSubStates);
+    }
   });
 
   el('reload-data-btn').addEventListener('click', loadAllData);

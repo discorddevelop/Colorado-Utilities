@@ -38,6 +38,7 @@
       <button type="button" class="tab-btn" data-tab="infractions">Infractions</button>
       <button type="button" class="tab-btn" data-tab="embeds">Embeds</button>
       <button type="button" class="tab-btn" data-tab="general">General &amp; Channels</button>
+      <button type="button" class="tab-btn" data-tab="logging">Logging</button>
       <button type="button" class="tab-btn" data-tab="automod">Automod</button>
       <button type="button" class="tab-btn" data-tab="tickets">Tickets &amp; Role Requests</button>
       <button type="button" class="tab-btn" data-tab="community">Welcome, Verify &amp; Staff</button>
@@ -347,26 +348,98 @@
           </section>
 
           <section class="section-block">
-            <h2>Logging &amp; Feature Channels</h2>
-            <p class="subtitle">Specific log channels fall back to Default Logs if left unset.</p>
+            <h2>Feature Channels</h2>
+            <p class="subtitle">Functional channels for welcome messages, suggestions, LOAs, and reviews. Audit logging is configured in the Logging tab.</p>
             <div class="form-grid">
-              <div class="field-group"><label for="ch-logs">Default Logs</label><select id="ch-logs" class="input-control" data-channel-key="logs"></select></div>
-              <div class="field-group"><label for="ch-modLogs">Moderation Logs</label><select id="ch-modLogs" class="input-control" data-channel-key="modLogs"></select></div>
-              <div class="field-group"><label for="ch-memberLogs">Member Join / Leave / Nickname Logs</label><select id="ch-memberLogs" class="input-control" data-channel-key="memberLogs"></select></div>
-              <div class="field-group"><label for="ch-messageLogs">Message Delete / Edit Logs</label><select id="ch-messageLogs" class="input-control" data-channel-key="messageLogs"></select></div>
-              <div class="field-group"><label for="ch-dotCommandLogs">Dot Command Logs</label><select id="ch-dotCommandLogs" class="input-control" data-channel-key="dotCommandLogs"></select></div>
-              <div class="field-group"><label for="ch-roleLogs">Role Change Logs</label><select id="ch-roleLogs" class="input-control" data-channel-key="roleLogs"></select></div>
-              <div class="field-group"><label for="ch-voiceLogs">Voice Activity Logs</label><select id="ch-voiceLogs" class="input-control" data-channel-key="voiceLogs"></select></div>
-              <div class="field-group"><label for="ch-ticketLogs">Ticket Activity Logs</label><select id="ch-ticketLogs" class="input-control" data-channel-key="ticketLogs"></select></div>
               <div class="field-group"><label for="ch-roleRequestChannel">Role Requests Review Channel</label><select id="ch-roleRequestChannel" class="input-control" data-channel-key="roleRequestChannel"></select></div>
-              <div class="field-group"><label for="ch-roleRequestLogs">Role Request Logs</label><select id="ch-roleRequestLogs" class="input-control" data-channel-key="roleRequestLogs"></select></div>
-              <div class="field-group"><label for="ch-staffLogs">Staff Action Logs</label><select id="ch-staffLogs" class="input-control" data-channel-key="staffLogs"></select></div>
               <div class="field-group"><label for="ch-staffReports">Staff Reports Channel</label><select id="ch-staffReports" class="input-control" data-channel-key="staffReports"></select></div>
               <div class="field-group"><label for="ch-loaChannel">LOA Notices Channel</label><select id="ch-loaChannel" class="input-control" data-channel-key="loaChannel"></select></div>
               <div class="field-group"><label for="ch-welcome">Welcome Channel</label><select id="ch-welcome" class="input-control" data-channel-key="welcome"></select></div>
               <div class="field-group"><label for="ch-goodbye">Goodbye Channel</label><select id="ch-goodbye" class="input-control" data-channel-key="goodbye"></select></div>
               <div class="field-group"><label for="ch-suggestions">Suggestions Channel</label><select id="ch-suggestions" class="input-control" data-channel-key="suggestions"></select></div>
               <div class="field-group"><label for="ch-announcements">Default Announcements Channel</label><select id="ch-announcements" class="input-control" data-channel-key="announcements"></select></div>
+            </div>
+          </section>
+        </div>
+      </section>
+
+      <!-- TAB: Logging -->
+      <section id="tab-logging" class="tab-panel" aria-label="Logging" hidden>
+        <div class="panel-stack">
+          <section class="section-block">
+            <h2>Audit Logging</h2>
+            <p class="subtitle">All enabled log modules post to a single logging channel. Toggle individual modules and their sub-settings below.</p>
+            <label class="checkbox-row"><input type="checkbox" id="log-enabled"><span>Enable Audit Logging</span></label>
+            <div class="form-grid" style="margin-top:12px">
+              <div class="field-group">
+                <label for="log-channel">Logging Channel</label>
+                <select id="log-channel" class="input-control"></select>
+                <p class="subtitle">All enabled audit logs are sent here. Edits and deletions inside this channel are automatically ignored.</p>
+              </div>
+            </div>
+          </section>
+
+          <section class="section-block">
+            <h2>Log Modules</h2>
+            <p class="subtitle">Choose which server events are recorded in your logging channel.</p>
+            <div class="log-modules-grid">
+              <div class="log-module-card">
+                <label class="checkbox-row"><input type="checkbox" id="log-mod-moderation"><span>Moderation</span></label>
+                <p class="subtitle">Warns, timeouts, kicks, bans, purges, channel locks, and /nuke.</p>
+              </div>
+
+              <div class="log-module-card">
+                <label class="checkbox-row"><input type="checkbox" id="log-mod-automod"><span>Automod</span></label>
+                <p class="subtitle">Blocked invites, spam/duplicate triggers, word filter hits, and anti-raid timeouts.</p>
+              </div>
+
+              <div class="log-module-card">
+                <label class="checkbox-row"><input type="checkbox" id="log-mod-staff"><span>Staff &amp; Infractions</span></label>
+                <p class="subtitle">Infractions, edits, revocations, suspensions, investigations, promotions, and demotions.</p>
+              </div>
+
+              <div class="log-module-card">
+                <label class="checkbox-row"><input type="checkbox" id="log-mod-dotcommands"><span>Dot Commands</span></label>
+                <p class="subtitle">Logs every executed .prefix command with author, channel, and arguments.</p>
+              </div>
+
+              <div class="log-module-card" data-log-parent="log-mod-messages">
+                <label class="checkbox-row"><input type="checkbox" id="log-mod-messages"><span>Messages</span></label>
+                <p class="subtitle">Track message changes across the server.</p>
+                <div class="log-sub-list">
+                  <label class="checkbox-row"><input type="checkbox" id="log-msg-edits"><span>Log Message Edits</span></label>
+                  <label class="checkbox-row"><input type="checkbox" id="log-msg-deletes"><span>Log Message Deletions</span></label>
+                </div>
+              </div>
+
+              <div class="log-module-card" data-log-parent="log-mod-members">
+                <label class="checkbox-row"><input type="checkbox" id="log-mod-members"><span>Members</span></label>
+                <p class="subtitle">Track member joins, leaves, role changes, and nicknames.</p>
+                <div class="log-sub-list">
+                  <label class="checkbox-row"><input type="checkbox" id="log-mem-joins"><span>Log Member Joins</span></label>
+                  <label class="checkbox-row"><input type="checkbox" id="log-mem-leaves"><span>Log Member Leaves</span></label>
+                  <label class="checkbox-row"><input type="checkbox" id="log-mem-roles"><span>Log Role Changes</span></label>
+                  <label class="checkbox-row"><input type="checkbox" id="log-mem-nicks"><span>Log Nickname Changes</span></label>
+                </div>
+              </div>
+
+              <div class="log-module-card" data-log-parent="log-mod-voice">
+                <label class="checkbox-row"><input type="checkbox" id="log-mod-voice"><span>Voice Activity</span></label>
+                <p class="subtitle">Track voice channel activity.</p>
+                <div class="log-sub-list">
+                  <label class="checkbox-row"><input type="checkbox" id="log-voice-joinleave"><span>Log Voice Joins &amp; Leaves</span></label>
+                  <label class="checkbox-row"><input type="checkbox" id="log-voice-moves"><span>Log Voice Channel Moves</span></label>
+                </div>
+              </div>
+
+              <div class="log-module-card" data-log-parent="log-mod-tickets">
+                <label class="checkbox-row"><input type="checkbox" id="log-mod-tickets"><span>Tickets &amp; Role Requests</span></label>
+                <p class="subtitle">Track support tickets and role request reviews.</p>
+                <div class="log-sub-list">
+                  <label class="checkbox-row"><input type="checkbox" id="log-tkt-tickets"><span>Log Ticket Open / Close / Reopen</span></label>
+                  <label class="checkbox-row"><input type="checkbox" id="log-tkt-rolereq"><span>Log Role Request Submissions &amp; Decisions</span></label>
+                </div>
+              </div>
             </div>
           </section>
         </div>
