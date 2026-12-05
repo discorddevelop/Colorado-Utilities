@@ -13,6 +13,7 @@ import { isDatabaseConnected, query } from '../../db.js';
 import { getDevOnlyCommandNames } from '../../handlers/commandHandler.js';
 import { getBrandColorInt } from '../../utils/auditLog.js';
 import { getLogs } from '../../utils/logger.js';
+import { indexRecentGuildMessages } from '../../utils/messageCache.js';
 import { getSystemMetrics } from '../../utils/metrics.js';
 import { createDatabaseBackup } from '../../utils/scheduler.js';
 
@@ -273,6 +274,32 @@ export const commands = [
         content: `Server backup generated${dbRow ? ` and saved to PostgreSQL (Backup #${dbRow.id})` : ''}.`,
         files: [file],
       });
+    },
+  },
+  {
+    category: 'Admin',
+    defaultAccess: 'admin',
+    data: new SlashCommandBuilder()
+      .setName('index-messages')
+      .setDescription('Index recent pre-restart messages into the edit/delete log cache')
+      .addIntegerOption((o) =>
+        o
+          .setName('limit')
+          .setDescription('Max messages to index (default 2000 out of 5000 cache slots)')
+          .setMinValue(100)
+          .setMaxValue(4000)
+          .setRequired(false)
+      ),
+    async execute(interaction) {
+      const limit = interaction.options.getInteger('limit') || 2000;
+      await interaction.deferReply({ ephemeral: true });
+      const res = await indexRecentGuildMessages(interaction.guild, { maxTotal: limit, perChannel: 50 });
+      if (res.alreadyRunning) {
+        return interaction.editReply('Message indexing is already running in the background. Try again in a few seconds.');
+      }
+      return interaction.editReply(
+        `Indexed **${res.indexed}** recent message(s) across **${res.channelsScanned}** channel(s). Message cache: **${res.cacheSize}/${res.max}** slots used (oldest messages evict automatically as new messages arrive).`
+      );
     },
   },
 ];
