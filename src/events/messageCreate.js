@@ -30,10 +30,11 @@ export default {
       }
       if (isDatabaseConnected()) {
         const attachments = Array.from(message.attachments.values()).map((a) => a.url);
+        const avatar = message.author.displayAvatarURL({ size: 128 });
         await query(
-          `INSERT INTO ticket_messages (channel_id, author_id, author_tag, content, attachments)
-           VALUES ($1, $2, $3, $4, $5::jsonb)`,
-          [message.channel.id, message.author.id, message.author.tag, message.content || '', JSON.stringify(attachments)]
+          `INSERT INTO ticket_messages (channel_id, author_id, author_tag, author_avatar, content, attachments)
+           VALUES ($1, $2, $3, $4, $5, $6::jsonb)`,
+          [message.channel.id, message.author.id, message.author.tag, avatar, message.content || '', JSON.stringify(attachments)]
         ).catch(() => {});
       }
     }

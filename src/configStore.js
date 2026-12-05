@@ -19,6 +19,7 @@ export const PANEL_SECTIONS = [
   { id: 'general', label: 'General, Roles & Channels' },
   { id: 'automod', label: 'Automod' },
   { id: 'tickets', label: 'Tickets & Role Requests' },
+  { id: 'transcripts', label: 'Ticket Transcripts' },
   { id: 'community', label: 'Welcome, Verify, Media & Staff' },
 ];
 
@@ -146,6 +147,7 @@ export function createDefaultConfig() {
         categoryId: '',
         transcriptChannelId: '',
         mediaChannelId: '',
+        transcriptViewerRoleId: '',
         staffRoleId: '',
         categories: ['General Support', 'Staff Report', 'Ban Appeal'],
         categoryRoles: {},
@@ -583,6 +585,7 @@ export async function updateSettings(patch, actorLabel = 'admin') {
       categoryId: sanitizeId(patch.tickets.categoryId),
       transcriptChannelId: sanitizeId(patch.tickets.transcriptChannelId),
       mediaChannelId: sanitizeId(patch.tickets.mediaChannelId),
+      transcriptViewerRoleId: sanitizeId(patch.tickets.transcriptViewerRoleId),
       staffRoleId: sanitizeId(patch.tickets.staffRoleId),
       categories,
       categoryRoles,

@@ -9,6 +9,7 @@ import {
   StringSelectMenuBuilder,
   UserSelectMenuBuilder,
 } from 'discord.js';
+import { APP_CONFIG } from '../config.js';
 import { getConfig } from '../configStore.js';
 import { isDatabaseConnected, query } from '../db.js';
 import { getBrandColorInt, sendAuditLog } from './auditLog.js';
@@ -455,17 +456,18 @@ export async function openTicketForUser(
 
   if (isDatabaseConnected()) {
     await query(
-      `INSERT INTO tickets (channel_id, opener_id, opener_tag, category, status)
-       VALUES ($1, $2, $3, $4, 'open')`,
-      [channel.id, user.id, user.tag || user.username, category]
+      `INSERT INTO tickets (channel_id, channel_name, opener_id, opener_tag, category, status)
+       VALUES ($1, $2, $3, $4, $5, 'open')`,
+      [channel.id, channel.name, user.id, user.tag || user.username, category]
     );
     if (proofFileUrl || proofLink) {
       const initialAttachments = proofFileUrl ? [proofFileUrl] : [];
       const initialContent = `[Initial Ticket Submission] Reason: ${reason}${proofLink ? ` | Proof Link: ${proofLink}` : ''}`;
+      const avatar = user.displayAvatarURL?.({ size: 128 }) || null;
       await query(
-        `INSERT INTO ticket_messages (channel_id, author_id, author_tag, content, attachments)
-         VALUES ($1, $2, $3, $4, $5::jsonb)`,
-        [channel.id, user.id, user.tag || user.username, initialContent, JSON.stringify(initialAttachments)]
+        `INSERT INTO ticket_messages (channel_id, author_id, author_tag, author_avatar, content, attachments)
+         VALUES ($1, $2, $3, $4, $5, $6::jsonb)`,
+        [channel.id, user.id, user.tag || user.username, avatar, initialContent, JSON.stringify(initialAttachments)]
       ).catch(() => {});
     }
   }
@@ -705,16 +707,45 @@ export async function archiveTicketToLogs(guild, { channel = null, channelId, ch
     }
   }
 
-  const channelLike = channel || { id: channelId, name: channelName || channelId };
-  const transcript = await generateTranscriptAttachment(channelLike, dbRows);
-
-  // Only attach raw media to the transcript channel if no dedicated Media Forum/Archive channel was used.
-  let fallbackMedia = { files: [], totalFound: 0, skippedUrls: [] };
-  if (!mediaChannelId) {
-    fallbackMedia = await collectTicketMediaAttachments(channel, channelId, dbRows);
-  } else {
-    cachedTicketMedia.delete(channelId);
+  // Persist close metadata in PostgreSQL so the online transcript viewer has complete info.
+  if (isDatabaseConnected()) {
+    await query(
+      `UPDATE tickets
+       SET status = 'closed',
+           closed_at = COALESCE(closed_at, NOW()),
+           channel_name = COALESCE(channel_name, $1),
+           closed_by = $2,
+           close_reason = $3
+       WHERE channel_id = $4`,
+      [channelName || channelId, actorLabel, reason || 'Closed by staff', channelId]
+    ).catch(() => {});
   }
+
+  // If no messages were recorded in DB yet (e.g. legacy ticket), backfill from live channel before deletion.
+  if (isDatabaseConnected() && !dbRows.length && channel && typeof channel.messages?.fetch === 'function') {
+    const fetched = await channel.messages.fetch({ limit: 100 }).catch(() => null);
+    if (fetched) {
+      for (const m of Array.from(fetched.values()).reverse()) {
+        if (m.author?.bot) continue;
+        const atts = Array.from(m.attachments.values()).map((a) => a.url);
+        await query(
+          `INSERT INTO ticket_messages (channel_id, author_id, author_tag, author_avatar, content, attachments, created_at)
+           VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7)`,
+          [
+            channelId,
+            m.author.id,
+            m.author.tag,
+            m.author.displayAvatarURL?.({ size: 128 }) || null,
+            m.content || '',
+            JSON.stringify(atts),
+            m.createdAt,
+          ]
+        ).catch(() => {});
+      }
+    }
+  }
+
+  cachedTicketMedia.delete(channelId);
 
   if (transcriptChannelId && guild) {
     const transcriptChannel =
@@ -722,46 +753,43 @@ export async function archiveTicketToLogs(guild, { channel = null, channelId, ch
       (await guild.channels.fetch(transcriptChannelId).catch(() => null));
 
     if (transcriptChannel && transcriptChannel.isTextBased()) {
+      const displayName = channelName || ticketRow?.channel_name || channelId;
+      const ticketNum = ticketRow?.ticket_number || null;
+      const baseAdminUrl = (APP_CONFIG.adminPagesUrls?.[0] || '').replace(/\/+$/, '');
+      const transcriptUrl =
+        baseAdminUrl && ticketNum ? `${baseAdminUrl}/transcripts?id=${ticketNum}` : baseAdminUrl ? `${baseAdminUrl}/transcripts` : null;
+
       const fields = [
-        { name: 'Ticket', value: `#${channelName || channelId}`, inline: true },
+        { name: 'Ticket Name', value: `#${displayName}`, inline: true },
+        { name: 'Opened By', value: openerId ? `<@${openerId}> (${openerTag || openerId})` : openerTag || 'Unknown', inline: true },
         { name: 'Closed By', value: actorLabel, inline: true },
+        { name: 'How Closed', value: reason || 'Closed by staff', inline: false },
       ];
-      if (openerId || openerTag) {
-        fields.push({ name: 'Opener', value: openerId ? `<@${openerId}> (${openerTag || openerId})` : openerTag, inline: true });
-      }
-      if (category) {
-        fields.push({ name: 'Category', value: category, inline: true });
+      if (category || ticketRow?.category) {
+        fields.push({ name: 'Category', value: category || ticketRow.category, inline: true });
       }
       if (mediaThreadId) {
-        fields.push({
-          name: 'Media Archive',
-          value: `<#${mediaThreadId}> (${ticketRow?.media_count || 0} file(s))`,
-          inline: true,
-        });
-      } else if (fallbackMedia.totalFound) {
-        fields.push({
-          name: 'Media Archived',
-          value: `${fallbackMedia.files.length}/${fallbackMedia.totalFound} file(s)`,
-          inline: true,
-        });
+        fields.push({ name: 'Media Archive', value: `<#${mediaThreadId}>`, inline: true });
       }
-      fields.push({ name: 'Reason', value: reason || 'Closed by staff', inline: false });
 
       const embed = new EmbedBuilder()
-        .setTitle(`Ticket Transcript (#${channelName || channelId})`)
+        .setTitle(`#${displayName}`)
         .setColor(getBrandColorInt())
         .addFields(fields)
-        .setFooter({ text: 'Ticket Transcript Archive' })
         .setTimestamp();
 
-      const firstBatch = [transcript, ...fallbackMedia.files.slice(0, 9)];
-      await transcriptChannel.send({ embeds: [embed], files: firstBatch }).catch(() => {});
+      const components = transcriptUrl
+        ? [
+            new ActionRowBuilder().addComponents(
+              new ButtonBuilder()
+                .setLabel('View Transcript Online')
+                .setStyle(ButtonStyle.Link)
+                .setURL(transcriptUrl)
+            ),
+          ]
+        : [];
 
-      for (let i = 9; i < fallbackMedia.files.length; i += 10) {
-        await transcriptChannel
-          .send({ content: `Archived media (cont.) for **#${channelName || channelId}**:`, files: fallbackMedia.files.slice(i, i + 10) })
-          .catch(() => {});
-      }
+      await transcriptChannel.send({ embeds: [embed], components }).catch(() => {});
     }
   }
 
@@ -777,7 +805,7 @@ export async function archiveTicketToLogs(guild, { channel = null, channelId, ch
     ],
   });
 
-  return { archived: true, mediaCount: ticketRow?.media_count || fallbackMedia.files.length };
+  return { archived: true, mediaCount: ticketRow?.media_count || 0 };
 }
 
 export async function closeTicketChannel(channel, actorUser, reason = 'Closed by staff') {

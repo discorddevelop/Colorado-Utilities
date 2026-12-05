@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { ChannelType } from 'discord.js';
 import express from 'express';
 import cors from 'cors';
 import { APP_CONFIG } from '../config.js';
@@ -15,7 +16,13 @@ import {
   signSession,
   verifySession,
 } from './auth.js';
-import { evaluateAdminAccess, evaluatePanelSectionPermissions, getGuildSnapshot, getTargetGuild } from './discordData.js';
+import {
+  evaluateAdminAccess,
+  evaluatePanelSectionPermissions,
+  evaluateTranscriptAccess,
+  getGuildSnapshot,
+  getTargetGuild,
+} from './discordData.js';
 import {
   buildDiscordEmbed,
   extractEmbedDataFromDiscord,
@@ -176,8 +183,18 @@ export function createDashboardApp(client) {
 
       const access = await evaluateAdminAccess(client, user.id);
       const returnUrl = stateData.returnTo || getPrimaryAdminUrl();
+      const isTranscriptReturn = /\/transcripts(\/|\?|$)/i.test(returnUrl);
 
       if (!access.allowed) {
+        if (isTranscriptReturn) {
+          const tAccess = await evaluateTranscriptAccess(client, user.id);
+          if (tAccess.allowed) {
+            const token = signSession({ scope: 'transcripts', user });
+            logInfo('auth', `User signed into Transcripts Viewer: ${user.username} (${user.id}) via ${tAccess.reason}`);
+            const sep = returnUrl.includes('#') ? '&' : '#';
+            return res.redirect(`${returnUrl}${sep}token=${encodeURIComponent(token)}`);
+          }
+        }
         logWarn('auth', `Denied Admin Panel login for ${user.username} (${user.id}): ${access.reason}`);
         const sep = returnUrl.includes('#') ? '&' : '#';
         return res.redirect(`${returnUrl}${sep}authError=${encodeURIComponent(access.reason)}`);
@@ -692,6 +709,218 @@ export function createDashboardApp(client) {
         }
       }
       res.json({ found });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // Ticket Transcripts Viewer API (accessible to Admin Panel admins with transcripts.view OR Transcript Viewer role+).
+  async function requireTranscriptAccess(req, res, next) {
+    const auth = req.headers.authorization || '';
+    const token = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
+    const session = verifySession(token);
+    if (!session || (session.scope !== 'admin' && session.scope !== 'transcripts') || !session.user?.id) {
+      return res.status(401).json({ error: 'Discord sign-in required.' });
+    }
+    const access = await evaluateTranscriptAccess(client, session.user.id);
+    if (!access.allowed) {
+      return res.status(403).json({ error: access.reason });
+    }
+    req.transcriptUser = session.user;
+    req.transcriptAccessReason = access.reason;
+    return next();
+  }
+
+  app.get('/api/admin/transcripts/me', requireTranscriptAccess, async (req, res) => {
+    const guild = getTargetGuild(client);
+    const config = getConfig();
+    res.json({
+      user: req.transcriptUser,
+      accessReason: req.transcriptAccessReason,
+      serverName: config.settings?.serverName || guild?.name || 'Texas State Roleplay',
+      guildIcon: guild?.iconURL({ size: 128 }) || null,
+    });
+  });
+
+  app.get('/api/admin/transcripts', requireTranscriptAccess, async (req, res) => {
+    if (!isDatabaseConnected()) return res.status(503).json({ error: 'Database unavailable.' });
+    try {
+      const q = String(req.query.q || '').trim().toLowerCase();
+      const status = String(req.query.status || 'all').trim().toLowerCase();
+
+      const result = await query(
+        `SELECT t.ticket_number, t.channel_id, t.channel_name, t.opener_id, t.opener_tag,
+                t.category, t.claimed_by, t.status, t.created_at, t.closed_at,
+                t.closed_by, t.close_reason, t.media_thread_id, t.media_count,
+                (SELECT COUNT(*)::int FROM ticket_messages tm WHERE tm.channel_id = t.channel_id) AS message_count
+         FROM tickets t
+         ORDER BY t.ticket_number DESC
+         LIMIT 250`
+      );
+
+      let rows = result.rows;
+      if (status === 'open' || status === 'closed') {
+        rows = rows.filter((r) => String(r.status || '').toLowerCase() === status);
+      }
+      if (q) {
+        rows = rows.filter((r) => {
+          const hay = [
+            `#${r.ticket_number}`,
+            String(r.ticket_number).padStart(4, '0'),
+            r.channel_name,
+            r.opener_tag,
+            r.opener_id,
+            r.category,
+            r.closed_by,
+            r.close_reason,
+          ]
+            .filter(Boolean)
+            .join(' ')
+            .toLowerCase();
+          return hay.includes(q);
+        });
+      }
+
+      res.json({ transcripts: rows });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.get('/api/admin/transcripts/:ticketNumber', requireTranscriptAccess, async (req, res) => {
+    if (!isDatabaseConnected()) return res.status(503).json({ error: 'Database unavailable.' });
+    try {
+      const num = Number(req.params.ticketNumber);
+      if (!Number.isInteger(num) || num <= 0) {
+        return res.status(400).json({ error: 'Invalid ticket number.' });
+      }
+
+      const tktRes = await query('SELECT * FROM tickets WHERE ticket_number = $1', [num]);
+      const ticket = tktRes.rows[0];
+      if (!ticket) return res.status(404).json({ error: `Ticket #${num} not found.` });
+
+      const msgRes = await query(
+        `SELECT id, author_id, author_tag, author_avatar, content, attachments, created_at
+         FROM ticket_messages WHERE channel_id = $1 ORDER BY id ASC`,
+        [ticket.channel_id]
+      );
+
+      const guild = getTargetGuild(client);
+      const avatarCache = new Map();
+      const nameCache = new Map();
+      const roleColorCache = new Map();
+
+      const resolveAuthorMeta = async (authorId, fallbackTag, savedAvatar) => {
+        if (avatarCache.has(authorId)) {
+          return {
+            avatar: avatarCache.get(authorId),
+            displayName: nameCache.get(authorId),
+            roleColor: roleColorCache.get(authorId),
+          };
+        }
+        let avatar = savedAvatar || null;
+        let displayName = fallbackTag || authorId;
+        let roleColor = '#f2f3f5';
+
+        if (guild && authorId) {
+          const member = guild.members.cache.get(authorId) || (await guild.members.fetch(authorId).catch(() => null));
+          if (member) {
+            avatar = member.displayAvatarURL({ size: 128 });
+            displayName = member.displayName || member.user.globalName || member.user.username;
+            if (member.displayHexColor && member.displayHexColor !== '#000000') {
+              roleColor = member.displayHexColor;
+            }
+          }
+        }
+        avatarCache.set(authorId, avatar);
+        nameCache.set(authorId, displayName);
+        roleColorCache.set(authorId, roleColor);
+        return { avatar, displayName, roleColor };
+      };
+
+      // Fetch live, non-expired media URLs from the ticket's #ticket-media Forum post (if available).
+      const liveMedia = [];
+      const liveByFilename = new Map();
+      const mediaChannelId = getConfig().settings?.tickets?.mediaChannelId || '';
+      if (guild && ticket.media_thread_id && mediaChannelId) {
+        const mediaCh =
+          guild.channels.cache.get(mediaChannelId) || (await guild.channels.fetch(mediaChannelId).catch(() => null));
+        if (mediaCh?.type === ChannelType.GuildForum) {
+          const thread =
+            mediaCh.threads.cache.get(ticket.media_thread_id) ||
+            (await mediaCh.threads.fetch(ticket.media_thread_id).catch(() => null));
+          if (thread) {
+            const threadMsgs = await thread.messages.fetch({ limit: 100 }).catch(() => null);
+            if (threadMsgs) {
+              for (const tm of Array.from(threadMsgs.values()).reverse()) {
+                for (const att of tm.attachments.values()) {
+                  const item = {
+                    url: att.url,
+                    name: att.name || 'attachment',
+                    contentType: att.contentType || '',
+                    size: att.size || 0,
+                    createdAt: tm.createdAt,
+                  };
+                  liveMedia.push(item);
+                  const normName = String(att.name || '').toLowerCase();
+                  if (normName && !liveByFilename.has(normName)) {
+                    liveByFilename.set(normName, item);
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+
+      const messages = [];
+      for (const m of msgRes.rows) {
+        const meta = await resolveAuthorMeta(m.author_id, m.author_tag, m.author_avatar);
+        const rawAtts = Array.isArray(m.attachments) ? m.attachments : [];
+        const resolvedAtts = rawAtts.map((rawUrl) => {
+          let filename = 'attachment';
+          try {
+            const p = new URL(rawUrl).pathname;
+            filename = decodeURIComponent(p.split('/').pop() || 'attachment');
+          } catch {}
+          const fresh = liveByFilename.get(filename.toLowerCase());
+          if (fresh) return fresh;
+          return { url: rawUrl, name: filename, contentType: '' };
+        });
+
+        messages.push({
+          id: m.id,
+          authorId: m.author_id,
+          authorTag: m.author_tag,
+          displayName: meta.displayName,
+          avatar: meta.avatar,
+          roleColor: meta.roleColor,
+          content: m.content || '',
+          attachments: resolvedAtts,
+          createdAt: m.created_at,
+        });
+      }
+
+      res.json({
+        ticket: {
+          ticketNumber: ticket.ticket_number,
+          channelId: ticket.channel_id,
+          channelName: ticket.channel_name || `ticket-${String(ticket.ticket_number).padStart(4, '0')}`,
+          openerId: ticket.opener_id,
+          openerTag: ticket.opener_tag,
+          category: ticket.category,
+          claimedBy: ticket.claimed_by,
+          status: ticket.status,
+          closedBy: ticket.closed_by,
+          closeReason: ticket.close_reason,
+          mediaThreadId: ticket.media_thread_id,
+          mediaCount: liveMedia.length || ticket.media_count || 0,
+          createdAt: ticket.created_at,
+          closedAt: ticket.closed_at,
+        },
+        messages,
+        media: liveMedia,
+      });
     } catch (err) {
       res.status(500).json({ error: err.message });
     }

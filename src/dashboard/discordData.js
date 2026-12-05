@@ -181,3 +181,37 @@ export async function evaluatePanelSectionPermissions(client, userId) {
 
   return result;
 }
+
+export async function evaluateTranscriptAccess(client, userId) {
+  if (!userId) return { allowed: false, reason: 'Not signed in.' };
+  if (userId === getDevUserId()) return { allowed: true, reason: 'Bot Developer' };
+
+  const config = getConfig();
+  const guild = getTargetGuild(client);
+  if (config.adminAccess?.allowGuildOwner && guild && guild.ownerId === userId) {
+    return { allowed: true, reason: 'Server Owner' };
+  }
+
+  const viewerRoleId = config.settings?.tickets?.transcriptViewerRoleId || '';
+  if (viewerRoleId && guild) {
+    let member = guild.members.cache.get(userId);
+    if (!member) member = await guild.members.fetch(userId).catch(() => null);
+    if (member && hasRoleOrAbove(member, viewerRoleId)) {
+      const role = guild.roles.cache.get(viewerRoleId);
+      return { allowed: true, reason: role ? `${role.name} & Above` : 'Transcript Viewer' };
+    }
+  }
+
+  const adminAccess = await evaluateAdminAccess(client, userId);
+  if (adminAccess.allowed) {
+    const perms = await evaluatePanelSectionPermissions(client, userId);
+    if (perms.transcripts?.view !== false) {
+      return { allowed: true, reason: adminAccess.reason };
+    }
+  }
+
+  return {
+    allowed: false,
+    reason: 'You do not have permission to view ticket transcripts.',
+  };
+}
