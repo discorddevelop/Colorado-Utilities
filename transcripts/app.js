@@ -383,15 +383,6 @@ async function openTranscriptViewer(ticketNumber) {
           body.appendChild(contentEl);
         }
 
-        if (m.deleted) {
-          const noteEl = document.createElement('div');
-          noteEl.className = 'dc-deleted-note';
-          const who = m.deletedBy ? ` by ${m.deletedBy}` : '';
-          const when = m.deletedAt ? ` at ${formatDateTime(m.deletedAt)}` : '';
-          noteEl.textContent = `This message was deleted${who}${when}.`;
-          body.appendChild(noteEl);
-        }
-
         if (Array.isArray(m.attachments) && m.attachments.length) {
           const attWrap = document.createElement('div');
           attWrap.className = 'dc-attachments';
@@ -429,7 +420,7 @@ function downloadActiveTranscriptTxt() {
     const attStr = atts.length ? ` [Attachments: ${atts.join(', ')}]` : '';
     const flags = [];
     if (m.edited) flags.push('EDITED');
-    if (m.deleted) flags.push(m.deletedBy ? `DELETED by ${m.deletedBy}` : 'DELETED');
+    if (m.deleted) flags.push('DELETED');
     const flagStr = flags.length ? ` [${flags.join(' | ')}]` : '';
     return `[${new Date(m.createdAt).toISOString()}] ${m.authorTag} (${m.authorId})${flagStr}: ${m.content}${attStr}`;
   });
