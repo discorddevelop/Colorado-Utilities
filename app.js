@@ -51,7 +51,7 @@ function getApiBaseUrl() {
 }
 
 function getToken() {
-  return sessionStorage.getItem(TOKEN_KEY) || '';
+  return localStorage.getItem(TOKEN_KEY) || sessionStorage.getItem(TOKEN_KEY) || '';
 }
 
 function applyTheme(theme) {
@@ -88,6 +88,7 @@ async function apiFetch(path, options = {}) {
   });
 
   if (res.status === 401) {
+    localStorage.removeItem(TOKEN_KEY);
     sessionStorage.removeItem(TOKEN_KEY);
     window.location.reload();
     throw new Error('Session expired.');
@@ -1512,7 +1513,10 @@ function consumeHashParams() {
   const params = new URLSearchParams(window.location.hash.slice(1));
   const token = params.get('token');
   const authError = params.get('authError');
-  if (token) sessionStorage.setItem(TOKEN_KEY, token);
+  if (token) {
+    localStorage.setItem(TOKEN_KEY, token);
+    sessionStorage.setItem(TOKEN_KEY, token);
+  }
   if (token || authError) {
     window.history.replaceState({}, '', window.location.pathname + window.location.search);
   }
@@ -1647,6 +1651,7 @@ function bindEvents() {
   el('save-settings-btn').addEventListener('click', saveSettings);
   el('save-perms-btn').addEventListener('click', saveCommandPermissions);
   el('signout-btn').addEventListener('click', () => {
+    localStorage.removeItem(TOKEN_KEY);
     sessionStorage.removeItem(TOKEN_KEY);
     window.location.reload();
   });

@@ -12,12 +12,17 @@ function getApiBaseUrl() {
 }
 
 function getToken() {
-  return sessionStorage.getItem(TOKEN_KEY) || '';
+  return localStorage.getItem(TOKEN_KEY) || sessionStorage.getItem(TOKEN_KEY) || '';
 }
 
 function setToken(token) {
-  if (token) sessionStorage.setItem(TOKEN_KEY, token);
-  else sessionStorage.removeItem(TOKEN_KEY);
+  if (token) {
+    localStorage.setItem(TOKEN_KEY, token);
+    sessionStorage.setItem(TOKEN_KEY, token);
+  } else {
+    localStorage.removeItem(TOKEN_KEY);
+    sessionStorage.removeItem(TOKEN_KEY);
+  }
 }
 
 function escapeHtml(str) {
@@ -447,15 +452,20 @@ async function init() {
 
   try {
     const me = await apiFetch('/api/admin/transcripts/me');
+    if (!me || !me.user) {
+      throw new Error('Bot API is still updating. Refresh this page in a few seconds.');
+    }
     el('server-name').textContent = me.serverName || 'Texas State Roleplay';
     el('access-badge').textContent = me.accessReason || 'Authorized';
     if (me.guildIcon) {
       el('guild-icon').src = me.guildIcon;
       el('guild-icon').hidden = false;
     }
+    const avatarUrl = me.user.avatarUrl || '';
+    const displayName = me.user.globalName || me.user.username || 'User';
     el('user-chip').innerHTML = `
-      <img src="${escapeHtml(me.user.avatarUrl)}" alt="" width="22" height="22">
-      <span>${escapeHtml(me.user.globalName || me.user.username)}</span>
+      ${avatarUrl ? `<img src="${escapeHtml(avatarUrl)}" alt="" width="22" height="22">` : ''}
+      <span>${escapeHtml(displayName)}</span>
     `;
     el('app-view').hidden = false;
 
