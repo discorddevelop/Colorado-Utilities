@@ -277,6 +277,22 @@ function buildChannelOptions(emptyLabel = 'Not set') {
   ];
 }
 
+function buildMediaArchiveChannelOptions(emptyLabel = 'Not set') {
+  return [
+    { value: '', label: emptyLabel },
+    ...(state.guild.forums || []).map((c) => ({
+      value: c.id,
+      label: `[Forum] #${c.name}`,
+      showId: true,
+    })),
+    ...(state.guild.channels || []).map((c) => ({
+      value: c.id,
+      label: `#${c.name}`,
+      showId: true,
+    })),
+  ];
+}
+
 function buildCategoryOptions(emptyLabel = 'Not set') {
   return [
     { value: '', label: emptyLabel },
@@ -625,7 +641,8 @@ function hydrateSettingsForm() {
   el('tk-enabled').checked = Boolean(tk.enabled);
   const catOptions = buildCategoryOptions('Not set');
   attachSearchSelectToNative(el('tk-category'), catOptions, tk.categoryId || '');
-  attachSearchSelectToNative(el('tk-closed-category'), catOptions, tk.closedCategoryId || '');
+  attachSearchSelectToNative(el('tk-transcript-channel'), chOptions, tk.transcriptChannelId || '');
+  attachSearchSelectToNative(el('tk-media-channel'), buildMediaArchiveChannelOptions('Not set'), tk.mediaChannelId || '');
   el('tk-categories').value = (tk.categories || ['General Support']).join('\n');
   state.ticketCategoryRoles = { ...(tk.categoryRoles || {}) };
   renderTicketCategoryRoles();
@@ -811,14 +828,20 @@ async function loadAllData() {
   }
 }
 
-function syncLogModuleSubStates() {
+function syncLogModuleSubStates(changedParentId = null) {
   document.querySelectorAll('[data-log-parent]').forEach((card) => {
-    const parentInput = el(card.dataset.logParent);
+    const parentId = card.dataset.logParent;
+    const parentInput = el(parentId);
     const subList = card.querySelector('.log-sub-list');
     if (!parentInput || !subList) return;
     const active = parentInput.checked;
     subList.classList.toggle('is-dimmed', !active);
     subList.querySelectorAll('input[type="checkbox"]').forEach((sub) => {
+      if (!active) {
+        sub.checked = false;
+      } else if (changedParentId === parentId) {
+        sub.checked = true;
+      }
       sub.disabled = !active;
     });
   });
@@ -951,7 +974,8 @@ async function saveSettings() {
       tickets: {
         enabled: el('tk-enabled').checked,
         categoryId: el('tk-category').value,
-        closedCategoryId: el('tk-closed-category').value,
+        transcriptChannelId: el('tk-transcript-channel').value,
+        mediaChannelId: el('tk-media-channel').value,
         categories: el('tk-categories').value,
         categoryRoles: state.ticketCategoryRoles,
       },
@@ -1602,9 +1626,10 @@ function bindEvents() {
   });
 
   document.querySelectorAll('[data-log-parent]').forEach((card) => {
-    const parentInput = el(card.dataset.logParent);
+    const parentId = card.dataset.logParent;
+    const parentInput = el(parentId);
     if (parentInput) {
-      parentInput.addEventListener('change', syncLogModuleSubStates);
+      parentInput.addEventListener('change', () => syncLogModuleSubStates(parentId));
     }
   });
 

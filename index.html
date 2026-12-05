@@ -497,8 +497,21 @@
             <h2>Ticket System</h2>
             <label class="checkbox-row"><input type="checkbox" id="tk-enabled"><span>Enable Tickets</span></label>
             <div class="form-grid">
-              <div class="field-group"><label for="tk-category">Open Tickets Category</label><select id="tk-category" class="input-control"></select></div>
-              <div class="field-group"><label for="tk-closed-category">Closed Tickets Category</label><select id="tk-closed-category" class="input-control"></select></div>
+              <div class="field-group">
+                <label for="tk-category">Open Tickets Category</label>
+                <select id="tk-category" class="input-control"></select>
+                <p class="subtitle">Category where new ticket channels are created.</p>
+              </div>
+              <div class="field-group">
+                <label for="tk-transcript-channel">Ticket Transcripts Channel</label>
+                <select id="tk-transcript-channel" class="input-control"></select>
+                <p class="subtitle">Receives the closed ticket summary embed, .txt transcript, and link to the media archive thread.</p>
+              </div>
+              <div class="field-group">
+                <label for="tk-media-channel">Ticket Media Archive Channel (Forum or Text)</label>
+                <select id="tk-media-channel" class="input-control"></select>
+                <p class="subtitle">In a Forum channel, the bot creates one post per ticket, mirrors media immediately as it is sent, and keeps a sticky Ticket Info embed at the bottom.</p>
+              </div>
             </div>
             <div class="field-group">
               <label for="tk-categories">Ticket Categories (one per line)</label>
