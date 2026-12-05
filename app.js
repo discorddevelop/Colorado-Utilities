@@ -588,6 +588,7 @@ function hydrateSettingsForm() {
   el('am-raid').checked = Boolean(am.antiRaid);
   el('am-mention').checked = Boolean(am.antiMassMention);
   el('am-invite').checked = Boolean(am.antiInvite);
+  el('am-invite-tickets').checked = am.allowInvitesInTickets !== false;
   el('am-words').checked = Boolean(am.wordFilter);
   el('am-spam-limit').value = am.spamLimit ?? 6;
   el('am-spam-window').value = am.spamWindowSec ?? 5;
@@ -870,6 +871,7 @@ async function saveSettings() {
         antiMassMention: el('am-mention').checked,
         maxMentions: Number(el('am-max-mentions').value) || 5,
         antiInvite: el('am-invite').checked,
+        allowInvitesInTickets: el('am-invite-tickets').checked,
         wordFilter: el('am-words').checked,
         filteredWords: el('am-filtered-words').value,
       },
