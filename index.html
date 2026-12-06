@@ -40,6 +40,7 @@
       <button type="button" class="tab-btn" data-tab="embeds">Embeds</button>
       <button type="button" class="tab-btn" data-tab="general">General &amp; Channels</button>
       <button type="button" class="tab-btn" data-tab="logging">Logging</button>
+      <button type="button" class="tab-btn" data-tab="dms">DMs</button>
       <button type="button" class="tab-btn" data-tab="automod">Automod</button>
       <button type="button" class="tab-btn" data-tab="tickets">Tickets &amp; Role Requests</button>
       <button type="button" class="tab-btn" data-tab="community">Welcome, Verify &amp; Staff</button>
@@ -383,9 +384,13 @@
             <h2>Log Modules</h2>
             <p class="subtitle">Choose which server events are recorded in your logging channel.</p>
             <div class="log-modules-grid">
-              <div class="log-module-card">
+              <div class="log-module-card" data-log-parent="log-mod-moderation">
                 <label class="checkbox-row"><input type="checkbox" id="log-mod-moderation"><span>Moderation</span></label>
-                <p class="subtitle">Warns, timeouts, kicks, bans, purges, channel locks, and /nuke.</p>
+                <p class="subtitle">Track moderation punishments and channel actions.</p>
+                <div class="log-sub-list">
+                  <label class="checkbox-row"><input type="checkbox" id="log-mod-punishments"><span>Warns, Timeouts, Kicks &amp; Bans</span></label>
+                  <label class="checkbox-row"><input type="checkbox" id="log-mod-channels"><span>Channel Locks, Slowmode, Purge &amp; Nuke</span></label>
+                </div>
               </div>
 
               <div class="log-module-card">
@@ -393,9 +398,16 @@
                 <p class="subtitle">Blocked invites, spam/duplicate triggers, word filter hits, and anti-raid timeouts.</p>
               </div>
 
-              <div class="log-module-card">
+              <div class="log-module-card" data-log-parent="log-mod-staff">
                 <label class="checkbox-row"><input type="checkbox" id="log-mod-staff"><span>Staff &amp; Infractions</span></label>
-                <p class="subtitle">Infractions, edits, revocations, suspensions, investigations, promotions, and demotions.</p>
+                <p class="subtitle">Choose which staff actions are sent to the audit channel.</p>
+                <div class="log-sub-list">
+                  <label class="checkbox-row"><input type="checkbox" id="log-staff-infractions"><span>Infractions Issued, Edited &amp; Revoked</span></label>
+                  <label class="checkbox-row"><input type="checkbox" id="log-staff-investigations"><span>Investigations &amp; Suspension Expiries</span></label>
+                  <label class="checkbox-row"><input type="checkbox" id="log-staff-loas"><span>LOA Approvals, Denials &amp; Expiries</span></label>
+                  <label class="checkbox-row"><input type="checkbox" id="log-staff-roster"><span>Promotions, Demotions, Removals &amp; Inactivity</span></label>
+                  <label class="checkbox-row"><input type="checkbox" id="log-staff-media"><span>Media Submissions</span></label>
+                </div>
               </div>
 
               <div class="log-module-card">
@@ -442,6 +454,66 @@
                   <label class="checkbox-row"><input type="checkbox" id="log-tkt-tickets"><span>Log Ticket Open / Close / Reopen</span></label>
                   <label class="checkbox-row"><input type="checkbox" id="log-tkt-rolereq"><span>Log Role Request Submissions &amp; Decisions</span></label>
                   <label class="checkbox-row"><input type="checkbox" id="log-tkt-audit"><span>Use Discord Audit Log (show who manually deleted tickets)</span></label>
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
+      </section>
+
+      <!-- TAB: DMs -->
+      <section id="tab-dms" class="tab-panel" aria-label="DM Notifications" hidden>
+        <div class="panel-stack">
+          <section class="section-block" data-log-parent="dm-enabled">
+            <h2>Direct Message Notifications</h2>
+            <p class="subtitle">Control which actions cause the bot to send a Direct Message to members. Turn off the master switch to stop all bot DMs.</p>
+            <label class="checkbox-row"><input type="checkbox" id="dm-enabled"><span>Enable Bot DM Notifications</span></label>
+
+            <div class="log-sub-list" style="margin-top:16px">
+              <div class="log-modules-grid">
+                <div class="log-module-card">
+                  <label class="checkbox-row"><input type="checkbox" id="dm-moderation"><span>Moderation Actions</span></label>
+                  <p class="subtitle">DMs sent when a member is warned, timed out, kicked, or banned.</p>
+                </div>
+
+                <div class="log-module-card">
+                  <label class="checkbox-row"><input type="checkbox" id="dm-automod"><span>Automod Timeouts</span></label>
+                  <p class="subtitle">DMs sent when automod automatically times out a member.</p>
+                </div>
+
+                <div class="log-module-card">
+                  <label class="checkbox-row"><input type="checkbox" id="dm-infractions"><span>Staff Infractions</span></label>
+                  <p class="subtitle">DMs sent to the staff member when an infraction is issued or revoked.</p>
+                </div>
+
+                <div class="log-module-card">
+                  <label class="checkbox-row"><input type="checkbox" id="dm-infraction-approvals"><span>Infraction Approval Decisions</span></label>
+                  <p class="subtitle">DMs sent to the submitter when a pending infraction is approved or denied.</p>
+                </div>
+
+                <div class="log-module-card">
+                  <label class="checkbox-row"><input type="checkbox" id="dm-suspensions"><span>Suspension Expiries</span></label>
+                  <p class="subtitle">DMs sent when a staff suspension ends and saved roles are restored.</p>
+                </div>
+
+                <div class="log-module-card">
+                  <label class="checkbox-row"><input type="checkbox" id="dm-loas"><span>Leave of Absence (LOA)</span></label>
+                  <p class="subtitle">DMs sent when an LOA is created for someone, approved, denied, or expires.</p>
+                </div>
+
+                <div class="log-module-card">
+                  <label class="checkbox-row"><input type="checkbox" id="dm-tickets"><span>Ticket Closures</span></label>
+                  <p class="subtitle">DMs sent to the ticket opener when their support ticket is closed.</p>
+                </div>
+
+                <div class="log-module-card">
+                  <label class="checkbox-row"><input type="checkbox" id="dm-role-requests"><span>Role Request Decisions</span></label>
+                  <p class="subtitle">DMs sent when a member's role request is approved or denied.</p>
+                </div>
+
+                <div class="log-module-card">
+                  <label class="checkbox-row"><input type="checkbox" id="dm-media"><span>Media Submission Decisions</span></label>
+                  <p class="subtitle">DMs sent when a media submission is approved or denied.</p>
                 </div>
               </div>
             </div>

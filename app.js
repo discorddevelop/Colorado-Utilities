@@ -600,8 +600,15 @@ function hydrateSettingsForm() {
   el('log-enabled').checked = logCfg.enabled !== false;
   attachSearchSelectToNative(el('log-channel'), chOptions, logCfg.channelId || s.channels?.logs || '');
   el('log-mod-moderation').checked = lm.moderation?.enabled !== false;
+  el('log-mod-punishments').checked = lm.moderation?.logPunishments !== false;
+  el('log-mod-channels').checked = lm.moderation?.logChannelActions !== false;
   el('log-mod-automod').checked = lm.automod?.enabled !== false;
   el('log-mod-staff').checked = lm.staff?.enabled !== false;
+  el('log-staff-infractions').checked = lm.staff?.logInfractions !== false;
+  el('log-staff-investigations').checked = lm.staff?.logInvestigations !== false;
+  el('log-staff-loas').checked = lm.staff?.logLoas !== false;
+  el('log-staff-roster').checked = lm.staff?.logRosterChanges !== false;
+  el('log-staff-media').checked = lm.staff?.logMedia !== false;
   el('log-mod-dotcommands').checked = lm.dotCommands?.enabled !== false;
   el('log-mod-messages').checked = lm.messages?.enabled !== false;
   el('log-msg-edits').checked = lm.messages?.logEdits !== false;
@@ -621,6 +628,17 @@ function hydrateSettingsForm() {
   el('log-tkt-tickets').checked = lm.tickets?.logTickets !== false;
   el('log-tkt-rolereq').checked = lm.tickets?.logRoleRequests !== false;
   el('log-tkt-audit').checked = lm.tickets?.useAuditLog !== false;
+  const dmCfg = s.dmNotifications || {};
+  el('dm-enabled').checked = dmCfg.enabled !== false;
+  el('dm-moderation').checked = dmCfg.moderation !== false;
+  el('dm-automod').checked = dmCfg.automod !== false;
+  el('dm-infractions').checked = dmCfg.infractions !== false;
+  el('dm-infraction-approvals').checked = dmCfg.infractionApprovals !== false;
+  el('dm-suspensions').checked = dmCfg.suspensions !== false;
+  el('dm-loas').checked = dmCfg.loas !== false;
+  el('dm-tickets').checked = dmCfg.tickets !== false;
+  el('dm-role-requests').checked = dmCfg.roleRequests !== false;
+  el('dm-media').checked = dmCfg.media !== false;
   syncLogModuleSubStates();
 
   const am = s.automod || {};
@@ -855,12 +873,12 @@ function syncLogModuleSubStates(changedParentId = null) {
 
 function applySectionPermissions() {
   const perms = state.sectionPermissions || {};
-  const allTabs = ['commands', 'dotcommands', 'infractions', 'embeds', 'general', 'logging', 'automod', 'tickets', 'community'];
+  const allTabs = ['commands', 'dotcommands', 'infractions', 'embeds', 'general', 'logging', 'dms', 'automod', 'tickets', 'community'];
   let firstVisible = null;
   let canEditAnySetting = false;
 
   for (const id of allTabs) {
-    const permKey = id === 'logging' ? 'general' : id;
+    const permKey = id === 'logging' || id === 'dms' ? 'general' : id;
     const rule = perms[permKey] || { view: true, edit: true };
     const btn = document.querySelector(`.tab-btn[data-tab="${id}"]`);
     const panel = el(`tab-${id}`);
@@ -923,9 +941,20 @@ async function saveSettings() {
         enabled: el('log-enabled').checked,
         channelId: el('log-channel').value,
         modules: {
-          moderation: { enabled: el('log-mod-moderation').checked },
+          moderation: {
+            enabled: el('log-mod-moderation').checked,
+            logPunishments: el('log-mod-punishments').checked,
+            logChannelActions: el('log-mod-channels').checked,
+          },
           automod: { enabled: el('log-mod-automod').checked },
-          staff: { enabled: el('log-mod-staff').checked },
+          staff: {
+            enabled: el('log-mod-staff').checked,
+            logInfractions: el('log-staff-infractions').checked,
+            logInvestigations: el('log-staff-investigations').checked,
+            logLoas: el('log-staff-loas').checked,
+            logRosterChanges: el('log-staff-roster').checked,
+            logMedia: el('log-staff-media').checked,
+          },
           dotCommands: { enabled: el('log-mod-dotcommands').checked },
           messages: {
             enabled: el('log-mod-messages').checked,
@@ -954,6 +983,18 @@ async function saveSettings() {
             useAuditLog: el('log-tkt-audit').checked,
           },
         },
+      },
+      dmNotifications: {
+        enabled: el('dm-enabled').checked,
+        moderation: el('dm-moderation').checked,
+        automod: el('dm-automod').checked,
+        infractions: el('dm-infractions').checked,
+        infractionApprovals: el('dm-infraction-approvals').checked,
+        suspensions: el('dm-suspensions').checked,
+        loas: el('dm-loas').checked,
+        tickets: el('dm-tickets').checked,
+        roleRequests: el('dm-role-requests').checked,
+        media: el('dm-media').checked,
       },
       dotCommands: {
         enabled: el('dot-enabled').checked,
@@ -1079,7 +1120,7 @@ function switchTab(name) {
   document.querySelectorAll('.tab-btn').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.tab === name);
   });
-  ['commands', 'dotcommands', 'infractions', 'embeds', 'general', 'logging', 'automod', 'tickets', 'community'].forEach((id) => {
+  ['commands', 'dotcommands', 'infractions', 'embeds', 'general', 'logging', 'dms', 'automod', 'tickets', 'community'].forEach((id) => {
     el(`tab-${id}`).hidden = id !== name;
   });
 }
