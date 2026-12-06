@@ -1,5 +1,6 @@
 import {
   ActionRowBuilder,
+  AttachmentBuilder,
   ButtonBuilder,
   ButtonStyle,
   ChannelType,
@@ -54,51 +55,69 @@ export async function findInfractionByIdentifier(identifier) {
   return null;
 }
 
-export async function searchInfractionsForAutocomplete({ queryText = '', userId = null, activeOnly = false, limit = 25 } = {}) {
+export async function searchInfractionsForAutocomplete({
+  queryText = '',
+  userId = null,
+  activeOnly = false,
+  fallbackToAll = false,
+  limit = 25,
+} = {}) {
   if (!isDatabaseConnected()) return [];
   const infCfg = getConfig().settings?.infractions || {};
   const q = String(queryText || '').trim().toLowerCase();
+  const tokens = q ? q.split(/\s+/).filter(Boolean) : [];
 
-  const whereParts = [];
-  const params = [];
-  if (userId) {
-    params.push(userId);
-    whereParts.push(`user_id = $${params.length}`);
-  }
-  if (activeOnly) {
-    whereParts.push(`active = TRUE AND (status IS NULL OR status = 'active')`);
-  }
-  const whereClause = whereParts.length ? `WHERE ${whereParts.join(' AND ')}` : '';
-
-  const res = await query(
-    `SELECT id, case_code, user_id, user_tag, stage, stage_number, duration, reason, active, status, created_at
-     FROM staff_infractions
-     ${whereClause}
-     ORDER BY id DESC
-     LIMIT 150`,
-    params
-  );
-
-  const choices = [];
-  for (const r of res.rows) {
-    const code = getRowCaseCode(r);
-    const label = formatStageLabel(r.stage, r.stage_number, infCfg, r.duration);
-    const d = new Date(r.created_at);
-    const dateStr = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
-    const isoDate = d.toISOString().slice(0, 10);
-    const effStatus = (!r.active && (!r.status || r.status === 'active') ? 'ended' : r.status || (r.active ? 'active' : 'ended')).toUpperCase();
-
-    if (q) {
-      const hay = `${code} #${r.id} ${r.user_tag} ${r.user_id} ${label} ${r.stage} ${dateStr} ${isoDate} ${effStatus} ${r.reason}`.toLowerCase();
-      if (!hay.includes(q)) continue;
+  const runSearch = async (onlyActive) => {
+    const whereParts = [];
+    const params = [];
+    if (userId) {
+      params.push(userId);
+      whereParts.push(`user_id = $${params.length}`);
     }
+    if (onlyActive) {
+      whereParts.push(`active = TRUE AND (status IS NULL OR status = 'active')`);
+    }
+    const whereClause = whereParts.length ? `WHERE ${whereParts.join(' AND ')}` : '';
 
-    const shortUser = String(r.user_tag || r.user_id).split('#')[0];
-    const name = `${code} | ${shortUser} | ${label} | ${dateStr} [${effStatus}]`.slice(0, 100);
-    choices.push({ name, value: code });
-    if (choices.length >= Math.min(limit, 25)) break;
-  }
-  return choices;
+    const res = await query(
+      `SELECT id, case_code, user_id, user_tag, stage, stage_number, duration, reason, active, status, created_at
+       FROM staff_infractions
+       ${whereClause}
+       ORDER BY id DESC
+       LIMIT 200`,
+      params
+    );
+
+    const choices = [];
+    for (const r of res.rows) {
+      const code = getRowCaseCode(r);
+      const label = formatStageLabel(r.stage, r.stage_number, infCfg, r.duration);
+      const d = new Date(r.created_at);
+      const dateStr = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+      const isoDate = d.toISOString().slice(0, 10);
+      const dmyDate = `${String(d.getUTCDate()).padStart(2, '0')}/${String(d.getUTCMonth() + 1).padStart(2, '0')}/${d.getUTCFullYear()}`;
+      const mdyDate = `${String(d.getUTCMonth() + 1).padStart(2, '0')}/${String(d.getUTCDate()).padStart(2, '0')}/${d.getUTCFullYear()}`;
+      const effStatus = (
+        !r.active && (!r.status || r.status === 'active') ? 'ended' : r.status || (r.active ? 'active' : 'ended')
+      ).toUpperCase();
+      const stageWords = String(r.stage || '').replace(/_/g, ' ');
+
+      if (tokens.length) {
+        const hay = `${code} #${r.id} ${r.id} ${r.user_tag} ${r.user_id} ${label} ${r.stage} ${stageWords} ${dateStr} ${isoDate} ${dmyDate} ${mdyDate} ${effStatus} ${r.reason || ''}`.toLowerCase();
+        if (!tokens.every((tok) => hay.includes(tok))) continue;
+      }
+
+      const shortUser = String(r.user_tag || r.user_id).split('#')[0];
+      const name = `${code} | ${shortUser} | ${label} | ${dateStr} [${effStatus}]`.slice(0, 100);
+      choices.push({ name, value: code });
+      if (choices.length >= Math.min(limit, 25)) break;
+    }
+    return choices;
+  };
+
+  const results = await runSearch(activeOnly);
+  if (results.length || !activeOnly || !fallbackToAll) return results;
+  return runSearch(false);
 }
 
 export async function buildHistoryPagePayload(guild, user, page = 0) {
@@ -290,16 +309,15 @@ export function buildInfractionModal({
   title = 'Issue Staff Infraction',
   reason = '',
   duration = '',
-  customMessage = '',
   notes = '',
 }) {
   const modal = new ModalBuilder().setCustomId(customId).setTitle(title.slice(0, 45));
 
   const reasonInput = new TextInputBuilder()
     .setCustomId('inf_reason')
-    .setLabel('Reason for Infraction')
+    .setLabel('Reason')
     .setStyle(TextInputStyle.Paragraph)
-    .setPlaceholder('Describe the misconduct or policy violation clearly...')
+    .setPlaceholder('Describe the reason for this infraction...')
     .setRequired(true)
     .setMaxLength(1000);
   if (reason) reasonInput.setValue(reason.slice(0, 1000));
@@ -313,20 +331,11 @@ export function buildInfractionModal({
     .setMaxLength(40);
   if (duration) durationInput.setValue(duration.slice(0, 40));
 
-  const msgInput = new TextInputBuilder()
-    .setCustomId('inf_message')
-    .setLabel('Message to Staff Member (sent via DM)')
-    .setStyle(TextInputStyle.Paragraph)
-    .setPlaceholder('Optional personal message included in the DM notice...')
-    .setRequired(false)
-    .setMaxLength(1000);
-  if (customMessage) msgInput.setValue(customMessage.slice(0, 1000));
-
   const notesInput = new TextInputBuilder()
     .setCustomId('inf_notes')
-    .setLabel('Internal Notes (optional)')
+    .setLabel('Notes (optional)')
     .setStyle(TextInputStyle.Paragraph)
-    .setPlaceholder('Extra context or internal leadership notes...')
+    .setPlaceholder('Optional notes shown on the infraction and DM...')
     .setRequired(false)
     .setMaxLength(1000);
   if (notes) notesInput.setValue(notes.slice(0, 1000));
@@ -334,7 +343,6 @@ export function buildInfractionModal({
   modal.addComponents(
     new ActionRowBuilder().addComponents(reasonInput),
     new ActionRowBuilder().addComponents(durationInput),
-    new ActionRowBuilder().addComponents(msgInput),
     new ActionRowBuilder().addComponents(notesInput)
   );
   return modal;
@@ -494,7 +502,7 @@ export async function startUnderInvestigation(guild, member, issuerUser, reason)
     .setTitle(infCfg.uiTitle || 'Under Investigation')
     .setDescription(
       infCfg.uiMessage ||
-        'You have been placed under investigation. Your staff roles have been temporarily removed while leadership reviews this case.'
+        'You have been placed under investigation. Your staff roles have been temporarily removed while this case is reviewed.'
     )
     .addFields(
       { name: 'Staff Member', value: `<@${member.id}> (${member.user.tag})`, inline: true },
@@ -586,6 +594,20 @@ export async function resolveInvestigation(guild, userId, actorUser, restoreRole
   return { restoredCount, nextStatus, savedCount: savedRoles.length };
 }
 
+export function parseProofUrls(raw) {
+  if (!raw) return [];
+  if (Array.isArray(raw)) {
+    return raw
+      .map((item) => (typeof item === 'string' ? { url: item.trim(), name: '' } : { url: String(item?.url || '').trim(), name: String(item?.name || '').trim() }))
+      .filter((item) => /^https?:\/\/.+/i.test(item.url));
+  }
+  return String(raw)
+    .split(/\r?\n+/)
+    .map((s) => s.trim())
+    .filter((s) => /^https?:\/\/.+/i.test(s))
+    .map((url) => ({ url, name: '' }));
+}
+
 export function buildInfractionEmbed(
   guild,
   {
@@ -604,6 +626,7 @@ export function buildInfractionEmbed(
     customMessage = null,
     notes = null,
     proofUrl = null,
+    proofFiles = null,
     proofNote = null,
     counts = null,
     uiChannelId = null,
@@ -616,7 +639,7 @@ export function buildInfractionEmbed(
 ) {
   const config = getConfig();
   const infCfg = config.settings?.infractions || {};
-  const serverName = config.settings?.serverName || guild?.name || 'Server';
+  const serverName = config.settings?.serverName || guild?.name || 'Texas State Roleplay';
   const iconURL = guild?.iconURL({ size: 128 }) || undefined;
 
   const statusUpper = String(status || 'active').toUpperCase();
@@ -636,75 +659,71 @@ export function buildInfractionEmbed(
   if (isDraft || statusUpper === 'PENDING') embedColor = 0x00a1d8;
 
   const caseDisplay = caseId ? (String(caseId).startsWith('INF-') ? String(caseId) : `Case #${caseId}`) : null;
-  const titlePrefix = isDraft
-    ? 'Infraction Draft'
-    : statusUpper === 'REVOKED'
-    ? `[REVOKED] ${caseDisplay || 'Staff Infraction'}`
-    : caseDisplay || 'Staff Infraction';
+  const effectiveNotes = notes || customMessage || null;
+  const parsedProofs = [...parseProofUrls(proofFiles), ...parseProofUrls(proofUrl)];
+  const uniqueProofUrls = Array.from(new Map(parsedProofs.map((p) => [p.url, p])).values());
+  const hasProof = uniqueProofUrls.length > 0 || Boolean(proofNote);
 
-  const fields = [
-    { name: 'Staff Member', value: `<@${targetId}>\n\`${targetTag || targetId}\``, inline: true },
-    { name: 'Punishment', value: `**${label}**`, inline: true },
-    { name: 'Status', value: `\`${statusDisplay}\``, inline: true },
-    { name: 'Issued By', value: `<@${issuerId}>`, inline: true },
-  ];
+  const lines = [];
+  if (caseDisplay) lines.push(`**Case ID:** \`${caseDisplay}\``);
+  lines.push(`**Staff Member:** <@${targetId}>`);
+  lines.push(`**Punishment:** ${label}`);
+  if (duration) lines.push(`**Duration:** ${duration}`);
+  lines.push(`**Reason:** ${reason || 'No reason provided.'}`);
+  if (effectiveNotes) {
+    lines.push('');
+    lines.push(`**Notes:** ${effectiveNotes}`);
+  }
+  lines.push('');
+  lines.push(`**Issued By:** <@${issuerId}>${approvedBy ? ` | **Approved By:** ${approvedBy}` : ''}`);
+  lines.push(`**Status:** ${statusDisplay} | **Proof Provided:** ${hasProof ? 'Yes' : 'No'}`);
 
-  if (approvedBy) {
-    fields.push({ name: 'Approved By', value: approvedBy, inline: true });
-  }
-  if (duration) {
-    fields.push({ name: 'Duration', value: duration, inline: true });
-  }
   if (counts) {
-    fields.push({
-      name: 'Active Record',
-      value: `Warnings: **${counts.warnings}/${infCfg.maxWarnings || 3}** | Strikes: **${counts.strikes}/${infCfg.maxStrikes || 3}**`,
-      inline: true,
-    });
+    lines.push(
+      `**Active Record:** Warnings ${counts.warnings}/${infCfg.maxWarnings || 3} | Strikes ${counts.strikes}/${infCfg.maxStrikes || 3}`
+    );
   }
-
-  fields.push({ name: 'Reason', value: reason || 'No reason provided.', inline: false });
-
-  if (customMessage) {
-    fields.push({ name: 'Message to Staff Member', value: customMessage, inline: false });
-  }
-  if (notes) {
-    fields.push({ name: 'Internal Notes', value: notes, inline: false });
-  }
-
-  if (proofUrl || proofNote || proofStatusText) {
-    const proofParts = [];
-    if (proofUrl) proofParts.push(`[View Evidence](${proofUrl})`);
-    if (proofNote) proofParts.push(proofNote);
-    if (!proofUrl && !proofNote && proofStatusText) proofParts.push(proofStatusText);
-    fields.push({ name: 'Proof / Evidence', value: proofParts.join('\n'), inline: false });
-  }
-
   if (uiChannelId) {
-    fields.push({ name: 'Investigation Ticket', value: `<#${uiChannelId}>`, inline: false });
+    lines.push(`**Investigation Channel:** <#${uiChannelId}>`);
+  }
+  if (statusUpper === 'REVOKED') {
+    lines.push(`**Revoked By:** ${revokedBy || 'Staff'}${revokeReason ? ` (${revokeReason})` : ''}`);
   }
 
-  if (statusUpper === 'REVOKED') {
-    fields.push({
-      name: 'Revocation Details',
-      value: `Revoked by **${revokedBy || 'Staff'}**${revokeReason ? `\nReason: ${revokeReason}` : ''}`,
-      inline: false,
-    });
+  // Show proof details inline only while reviewing a draft or pending approval (published infractions put proof in the attached thread).
+  if (isDraft || statusUpper === 'PENDING') {
+    const proofParts = [];
+    if (uniqueProofUrls.length) {
+      proofParts.push(
+        uniqueProofUrls.map((p, idx) => `[Attachment ${idx + 1}](${p.url})`).join(' | ')
+      );
+    }
+    if (proofNote) proofParts.push(proofNote);
+    if (!proofParts.length && proofStatusText) proofParts.push(proofStatusText);
+    if (proofParts.length) {
+      lines.push('');
+      lines.push(`**Proof:** ${proofParts.join('\n')}`);
+    }
   }
+
+  const title = isDraft
+    ? 'Infraction Draft'
+    : statusUpper === 'PENDING'
+    ? `Pending Approval | ${label}`
+    : statusUpper === 'REVOKED'
+    ? `[REVOKED] Staff Infraction`
+    : `Staff Disciplinary Action | ${serverName}`;
 
   const embed = new EmbedBuilder()
     .setAuthor({ name: `${serverName} | Staff Discipline`, ...(iconURL ? { iconURL } : {}) })
-    .setTitle(`${titlePrefix} | ${label}`)
+    .setTitle(title)
+    .setDescription(lines.join('\n').slice(0, 4096))
     .setColor(embedColor)
-    .addFields(fields)
-    .setFooter({ text: caseDisplay ? `${serverName} | ${caseDisplay}` : `${serverName} | Staff Infraction System` })
+    .setFooter({ text: caseDisplay ? `${serverName} | ${caseDisplay}` : `${serverName} | Draft` })
     .setTimestamp(createdAt ? new Date(createdAt) : new Date());
 
   if (targetAvatarUrl) {
     embed.setThumbnail(targetAvatarUrl);
-  }
-  if (isImageUrl(proofUrl)) {
-    embed.setImage(proofUrl);
   }
 
   return embed;
@@ -720,7 +739,7 @@ export function buildInfractionActionButtons(infractionId, status = 'active') {
         .setStyle(ButtonStyle.Secondary),
       new ButtonBuilder()
         .setCustomId(`infract_revoke:${infractionId}`)
-        .setLabel('Revoke Infraction')
+        .setLabel('Revoke')
         .setStyle(ButtonStyle.Danger)
     ),
   ];
@@ -728,8 +747,8 @@ export function buildInfractionActionButtons(infractionId, status = 'active') {
 
 const PUNISHMENT_CHOICES = [
   { label: 'Auto (3 Warns -> 3 Strikes -> UI)', value: 'auto', description: 'Follows the automatic staff escalation ladder' },
-  { label: 'Warning', value: 'warn', description: 'Issue a formal staff warning' },
-  { label: 'Strike', value: 'strike', description: 'Issue a formal staff strike' },
+  { label: 'Warning', value: 'warn', description: 'Issue a staff warning' },
+  { label: 'Strike', value: 'strike', description: 'Issue a staff strike' },
   { label: 'Demotion', value: 'demotion', description: 'Log a staff demotion' },
   { label: 'Suspension', value: 'suspension', description: 'Remove staff roles and apply suspension role/timer' },
   { label: 'Under Investigation', value: 'under_investigation', description: 'Save & remove staff roles and open a private UI ticket' },
@@ -742,10 +761,11 @@ export function buildDraftButtons(draft, member, guild) {
   const needsApproval = Boolean(infCfg.approvalsChannelId && !canApproveInfraction(member, guild));
   const submitLabel = needsApproval ? 'Submit for Approval' : 'Submit Infraction';
   const currentStage = draft.stageOverride || 'auto';
+  const hasProof = Boolean(draft.proofUrl || draft.proofNote || (Array.isArray(draft.proofFiles) && draft.proofFiles.length));
 
   const stageSelect = new StringSelectMenuBuilder()
     .setCustomId(`infract_draft_stage:${draft.id}`)
-    .setPlaceholder('Select punishment type...')
+    .setPlaceholder('Select punishment...')
     .addOptions(
       PUNISHMENT_CHOICES.map((opt) => ({
         label: opt.label,
@@ -760,15 +780,15 @@ export function buildDraftButtons(draft, member, guild) {
     new ActionRowBuilder().addComponents(
       new ButtonBuilder()
         .setCustomId(`infract_draft_edit:${draft.id}`)
-        .setLabel('Edit Infraction')
+        .setLabel('Edit Details')
         .setStyle(ButtonStyle.Secondary),
       new ButtonBuilder()
         .setCustomId(`infract_draft_proof:${draft.id}`)
-        .setLabel(draft.proofUrl || draft.proofNote ? 'Edit Proof' : 'Add Proof')
+        .setLabel(hasProof ? 'Edit Proof Link' : 'Add Proof Link')
         .setStyle(ButtonStyle.Primary),
       new ButtonBuilder()
         .setCustomId(`infract_draft_upload:${draft.id}`)
-        .setLabel('Upload Image')
+        .setLabel('Upload Proof File')
         .setStyle(ButtonStyle.Secondary),
       new ButtonBuilder()
         .setCustomId(`infract_draft_submit:${draft.id}`)
@@ -782,6 +802,62 @@ export function buildDraftButtons(draft, member, guild) {
   ];
 }
 
+async function postProofToThread(thread, caseDisplay, { proofUrl = null, proofFiles = null, proofNote = null } = {}) {
+  if (!thread) return;
+  const parsed = [...parseProofUrls(proofFiles), ...parseProofUrls(proofUrl)];
+  const unique = Array.from(new Map(parsed.map((p) => [p.url, p])).values());
+
+  if (!unique.length && !proofNote) {
+    await thread
+      .send({ content: `No proof was attached when **${caseDisplay}** was issued. Additional evidence can be posted in this thread.` })
+      .catch(() => {});
+    return;
+  }
+
+  const files = [];
+  const externalLinks = [];
+
+  for (let i = 0; i < unique.length && files.length < 10; i++) {
+    const item = unique[i];
+    const isMediaLike =
+      /\.(png|jpe?g|gif|webp|mp4|mov|webm|pdf|txt)(\?|$)/i.test(item.url) ||
+      /cdn\.discordapp\.com|media\.discordapp\.net/i.test(item.url);
+
+    if (isMediaLike) {
+      try {
+        const res = await fetch(item.url);
+        if (res.ok) {
+          const contentLen = Number(res.headers.get('content-length') || 0);
+          if (!contentLen || contentLen <= 8 * 1024 * 1024) {
+            const buf = Buffer.from(await res.arrayBuffer());
+            if (buf.length > 0 && buf.length <= 8 * 1024 * 1024) {
+              const urlPath = new URL(item.url).pathname;
+              const rawName = item.name || urlPath.split('/').pop() || `proof-${i + 1}.png`;
+              files.push(new AttachmentBuilder(buf, { name: rawName.slice(0, 100) }));
+              continue;
+            }
+          }
+        }
+      } catch {
+        // Fall back to posting the link below.
+      }
+    }
+    externalLinks.push(item.url);
+  }
+
+  const headerLines = [`**Proof for ${caseDisplay}**`];
+  if (files.length) headerLines.push(`${files.length} file(s) uploaded.`);
+  if (proofNote) headerLines.push(`**Notes:** ${proofNote}`);
+  if (externalLinks.length) headerLines.push(`**Links:**\n${externalLinks.join('\n')}`);
+
+  await thread
+    .send({
+      content: headerLines.join('\n').slice(0, 2000),
+      ...(files.length ? { files } : {}),
+    })
+    .catch(() => {});
+}
+
 export async function postInfractionEmbed(guild, payload) {
   const config = getConfig();
   const infCfg = config.settings?.infractions || {};
@@ -791,8 +867,9 @@ export async function postInfractionEmbed(guild, payload) {
   const ch = guild.channels.cache.get(channelId) || (await guild.channels.fetch(channelId).catch(() => null));
   if (!ch || !ch.isTextBased()) return null;
 
+  const caseDisplay = payload.caseCode || (payload.caseId ? `Case #${payload.caseId}` : 'Infraction');
   const embed = buildInfractionEmbed(guild, {
-    caseId: payload.caseCode || payload.caseId || null,
+    caseId: caseDisplay,
     targetId: payload.targetUser.id,
     targetTag: payload.targetUser.tag,
     targetAvatarUrl: payload.targetUser.displayAvatarURL?.({ size: 128 }) || null,
@@ -807,6 +884,7 @@ export async function postInfractionEmbed(guild, payload) {
     customMessage: payload.customMessage || null,
     notes: payload.notes,
     proofUrl: payload.proofUrl,
+    proofFiles: payload.proofFiles || null,
     proofNote: payload.proofNote || null,
     counts: payload.counts,
     uiChannelId: payload.uiChannel?.id || null,
@@ -814,8 +892,28 @@ export async function postInfractionEmbed(guild, payload) {
 
   const components = payload.caseId ? buildInfractionActionButtons(payload.caseId, payload.status || 'active') : [];
   const sent = await ch
-    .send({ content: `<@${payload.targetUser.id}>`, embeds: [embed], components })
+    .send({ content: `<@${payload.targetUser.id}> has been infracted.`, embeds: [embed], components })
     .catch(() => null);
+
+  if (sent && typeof sent.startThread === 'function') {
+    const shortName = payload.targetUser.username || payload.targetUser.tag || payload.targetUser.id;
+    const threadName = `Proof | ${caseDisplay} (${shortName})`.slice(0, 100);
+    const thread = await sent
+      .startThread({
+        name: threadName,
+        autoArchiveDuration: 10080,
+        reason: `Proof thread for ${caseDisplay}`,
+      })
+      .catch(() => null);
+
+    if (thread) {
+      await postProofToThread(thread, caseDisplay, {
+        proofUrl: payload.proofUrl,
+        proofFiles: payload.proofFiles,
+        proofNote: payload.proofNote,
+      });
+    }
+  }
 
   return sent ? { channelId: ch.id, messageId: sent.id } : null;
 }
@@ -874,6 +972,7 @@ export async function issueInfraction(
     notes = null,
     customMessage = null,
     proofUrl = null,
+    proofFiles = null,
     proofNote = null,
   }
 ) {
@@ -882,6 +981,10 @@ export async function issueInfraction(
   const counts = await getActiveInfractionCounts(targetUser.id);
   const next = determineNextStage(counts, infCfg, stageOverride);
   const label = formatStageLabel(next.stage, next.stageNumber, infCfg, duration);
+  const combinedNotes = notes || customMessage || null;
+  const parsedProofs = [...parseProofUrls(proofFiles), ...parseProofUrls(proofUrl)];
+  const uniqueProofs = Array.from(new Map(parsedProofs.map((p) => [p.url, p])).values());
+  const storedProofUrl = uniqueProofs.length ? uniqueProofs.map((p) => p.url).join('\n') : null;
 
   let caseId = existingId;
   let caseCode = null;
@@ -898,9 +1001,9 @@ export async function issueInfraction(
         next.stageNumber,
         reason,
         duration,
-        notes,
-        customMessage,
-        proofUrl,
+        combinedNotes,
+        null,
+        storedProofUrl,
         proofNote,
         approverUser ? approverUser.tag : null,
         existingId,
@@ -922,9 +1025,9 @@ export async function issueInfraction(
         next.stageNumber,
         reason,
         duration,
-        notes,
-        customMessage,
-        proofUrl,
+        combinedNotes,
+        null,
+        storedProofUrl,
         proofNote,
         approverUser ? approverUser.tag : null,
       ]
@@ -995,9 +1098,9 @@ export async function issueInfraction(
     status: 'active',
     reason,
     duration,
-    customMessage,
-    notes,
-    proofUrl,
+    notes: combinedNotes,
+    proofUrl: storedProofUrl,
+    proofFiles: uniqueProofs,
     proofNote,
     counts: updatedCounts,
     uiChannel: uiResult?.uiChannel || null,
@@ -1018,20 +1121,32 @@ export async function issueInfraction(
   ];
   if (duration) dmFields.push({ name: 'Duration', value: duration, inline: true });
   dmFields.push({ name: 'Reason', value: reason, inline: false });
-  if (customMessage) dmFields.push({ name: 'Message from Leadership', value: customMessage, inline: false });
-  if (notes) dmFields.push({ name: 'Additional Notes', value: notes, inline: false });
+  if (combinedNotes) dmFields.push({ name: 'Notes', value: combinedNotes, inline: false });
 
   await sendMemberDm(targetUser, guild, {
-    title: `Staff Infraction Notice | ${label}`,
+    title: `Staff Infraction | ${label}`,
     description: uiResult
       ? `You have been placed under investigation. ${removedCount} staff role(s) have been temporarily suspended. Please check <#${uiResult.uiChannel.id}>.`
       : next.stage === 'termination'
       ? 'Your position on the staff team has been terminated.'
       : next.stage === 'staff_blacklist'
       ? 'You have been removed from the staff team and placed on the staff blacklist.'
-      : 'You have received a formal staff infraction from leadership.',
+      : 'You have received a staff infraction.',
     fields: dmFields,
     color: next.color,
+    category: 'infractions',
+  });
+
+  await sendAuditLog(guild.client, 'staffLogs', {
+    title: `Staff Infraction Issued | ${caseCode}`,
+    subType: 'infraction',
+    color: next.color,
+    fields: [
+      { name: 'Staff Member', value: `${targetUser.tag} (${targetUser.id})`, inline: true },
+      { name: 'Punishment', value: label, inline: true },
+      { name: 'Issued By', value: issuerUser.tag, inline: true },
+      { name: 'Reason', value: reason, inline: false },
+    ],
   });
 
   return { caseId, caseCode, label, next, uiResult, removedCount, posted };
@@ -1055,6 +1170,10 @@ export async function submitInfractionForApproval(guild, draft, issuerUser) {
   const previewStage = determineNextStage(counts, infCfg, draft.stageOverride);
   const label = formatStageLabel(previewStage.stage, previewStage.stageNumber, infCfg, draft.duration);
 
+  const parsedProofs = [...parseProofUrls(draft.proofFiles), ...parseProofUrls(draft.proofUrl)];
+  const uniqueProofs = Array.from(new Map(parsedProofs.map((p) => [p.url, p])).values());
+  const storedProofUrl = uniqueProofs.length ? uniqueProofs.map((p) => p.url).join('\n') : null;
+
   const inserted = await query(
     `INSERT INTO staff_infractions
        (user_id, user_tag, issuer_id, issuer_tag, stage, stage_number, reason, duration, notes, custom_message, proof_url, proof_note, active, status)
@@ -1070,8 +1189,8 @@ export async function submitInfractionForApproval(guild, draft, issuerUser) {
       draft.reason,
       draft.duration || null,
       draft.notes || null,
-      draft.customMessage || null,
-      draft.proofUrl || null,
+      null,
+      storedProofUrl,
       draft.proofNote || null,
     ]
   );
@@ -1126,12 +1245,13 @@ export async function submitInfractionForApproval(guild, draft, issuerUser) {
   return { caseId, caseCode, channelId: ch.id, label };
 }
 
-export async function revokeInfractionById(guild, infractionId, actorUser, revokeReason = 'Revoked by leadership') {
+export async function revokeInfractionById(guild, infractionId, actorUser, revokeReason = 'Revoked') {
   if (!isDatabaseConnected()) throw new Error('Database is unavailable.');
   const res = await query('SELECT * FROM staff_infractions WHERE id = $1', [infractionId]);
   const row = res.rows[0];
   if (!row) throw new Error(`Infraction Case #${infractionId} not found.`);
-  if (!row.active && row.status === 'revoked') throw new Error(`Case #${infractionId} is already revoked.`);
+  const caseCode = getRowCaseCode(row);
+  if (!row.active && row.status === 'revoked') throw new Error(`${caseCode} is already revoked.`);
 
   const updated = await query(
     `UPDATE staff_infractions
@@ -1177,18 +1297,20 @@ export async function revokeInfractionById(guild, infractionId, actorUser, revok
   const targetUser = await guild.client.users.fetch(row.user_id).catch(() => null);
   if (targetUser) {
     await sendMemberDm(targetUser, guild, {
-      title: `Staff Infraction Revoked | Case #${infractionId}`,
-      description: `Your staff infraction (Case #${infractionId}) has been revoked by leadership.${restoredCount ? ` ${restoredCount} saved role(s) have been restored.` : ''}`,
+      title: `Staff Infraction Revoked | ${caseCode}`,
+      description: `Your staff infraction (${caseCode}) has been revoked.${restoredCount ? ` ${restoredCount} saved role(s) have been restored.` : ''}`,
       fields: [
         { name: 'Revoked By', value: actorUser.tag, inline: true },
         { name: 'Reason', value: revokeReason, inline: false },
       ],
       color: 0x10b981,
+      category: 'infractions',
     });
   }
 
   await sendAuditLog(guild.client, 'staffLogs', {
-    title: `Staff Infraction Revoked | Case #${infractionId}`,
+    title: `Staff Infraction Revoked | ${caseCode}`,
+    subType: 'infraction',
     color: 0x10b981,
     fields: [
       { name: 'Staff Member', value: `${row.user_tag} (${row.user_id})`, inline: true },

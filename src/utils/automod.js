@@ -172,6 +172,7 @@ export async function runMessageAutomod(message) {
       description: `You were automatically timed out for ${timeoutMins} minute(s).`,
       fields: [{ name: 'Trigger', value: violation, inline: false }],
       color: 0xd97706,
+      category: 'automod',
     });
   }
 

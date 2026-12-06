@@ -127,15 +127,34 @@ export function createDefaultConfig() {
         channelId: '',
         ignoredChannelIds: [],
         modules: {
-          moderation: { enabled: true },
+          moderation: { enabled: true, logPunishments: true, logChannelActions: true },
           automod: { enabled: true },
-          staff: { enabled: true },
+          staff: {
+            enabled: true,
+            logInfractions: true,
+            logInvestigations: true,
+            logLoas: true,
+            logRosterChanges: true,
+            logMedia: true,
+          },
           messages: { enabled: true, logEdits: true, logDeletes: true, useAuditLog: true },
           members: { enabled: true, logJoins: true, logLeaves: true, logRoleChanges: true, logNickChanges: true, useAuditLog: true },
           voice: { enabled: true, logJoinLeave: true, logMoves: true, useAuditLog: true },
           tickets: { enabled: true, logTickets: true, logRoleRequests: true, useAuditLog: true },
           dotCommands: { enabled: true },
         },
+      },
+      dmNotifications: {
+        enabled: true,
+        moderation: true,
+        automod: true,
+        infractions: true,
+        infractionApprovals: true,
+        suspensions: true,
+        loas: true,
+        tickets: true,
+        roleRequests: true,
+        media: true,
       },
       roleRequests: {
         enabled: true,
@@ -212,7 +231,7 @@ export function createDefaultConfig() {
         maxWarnings: 3,
         maxStrikes: 3,
         uiTitle: 'Under Investigation',
-        uiMessage: 'You have been placed under investigation. Your staff roles have been temporarily removed while leadership reviews this case. Please wait here for an investigator.',
+        uiMessage: 'You have been placed under investigation. Your staff roles have been temporarily removed while this case is reviewed.',
       },
     },
   };
@@ -523,9 +542,20 @@ export async function updateSettings(patch, actorLabel = 'admin') {
       channelId: sanitizeId(patch.logging.channelId),
       ignoredChannelIds: sanitizeIdList(patch.logging.ignoredChannelIds),
       modules: {
-        moderation: { enabled: m.moderation?.enabled !== false },
+        moderation: {
+          enabled: m.moderation?.enabled !== false,
+          logPunishments: m.moderation?.logPunishments !== false,
+          logChannelActions: m.moderation?.logChannelActions !== false,
+        },
         automod: { enabled: m.automod?.enabled !== false },
-        staff: { enabled: m.staff?.enabled !== false },
+        staff: {
+          enabled: m.staff?.enabled !== false,
+          logInfractions: m.staff?.logInfractions !== false,
+          logInvestigations: m.staff?.logInvestigations !== false,
+          logLoas: m.staff?.logLoas !== false,
+          logRosterChanges: m.staff?.logRosterChanges !== false,
+          logMedia: m.staff?.logMedia !== false,
+        },
         messages: {
           enabled: m.messages?.enabled !== false,
           logEdits: m.messages?.logEdits !== false,
@@ -674,6 +704,22 @@ export async function updateSettings(patch, actorLabel = 'admin') {
       approverMinRoleId: sanitizeId(patch.media.approverMinRoleId),
       approvalsChannelId: sanitizeId(patch.media.approvalsChannelId),
       showcaseChannelId: sanitizeId(patch.media.showcaseChannelId),
+    };
+  }
+
+  if (patch.dmNotifications && typeof patch.dmNotifications === 'object') {
+    const d = patch.dmNotifications;
+    sanitized.dmNotifications = {
+      enabled: d.enabled !== false,
+      moderation: d.moderation !== false,
+      automod: d.automod !== false,
+      infractions: d.infractions !== false,
+      infractionApprovals: d.infractionApprovals !== false,
+      suspensions: d.suspensions !== false,
+      loas: d.loas !== false,
+      tickets: d.tickets !== false,
+      roleRequests: d.roleRequests !== false,
+      media: d.media !== false,
     };
   }
 

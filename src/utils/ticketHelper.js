@@ -842,12 +842,13 @@ export async function closeTicketChannel(channel, actorUser, reason = 'Closed by
     if (openerUser) {
       await sendMemberDm(openerUser, channel.guild, {
         title: `Ticket Closed (#${channel.name})`,
-        description: 'Your support ticket has been closed and archived by staff.',
+        description: 'Your support ticket has been closed and archived.',
         fields: [
           { name: 'Closed By', value: actorUser.tag || actorUser.username, inline: true },
           { name: 'Reason', value: reason, inline: false },
         ],
         color: getBrandColorInt(),
+        category: 'tickets',
       });
     }
   }

@@ -108,6 +108,7 @@ async function processExpiredSuspensions(client) {
         description: `Your staff suspension has expired and ${restoredCount} saved role(s) have been automatically restored.`,
         fields: [{ name: 'Original Reason', value: row.reason, inline: false }],
         color: 0x10b981,
+        category: 'suspensions',
       });
     }
 
@@ -146,6 +147,7 @@ async function processExpiredLoas(client) {
         description: 'Your approved Leave of Absence has ended and your LOA role has been removed. Welcome back!',
         fields: [{ name: 'Duration', value: row.duration, inline: true }],
         color: 0x10b981,
+        category: 'loas',
       });
     }
 

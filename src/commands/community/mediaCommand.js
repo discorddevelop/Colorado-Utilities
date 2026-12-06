@@ -44,7 +44,7 @@ export async function execute(interaction) {
 
   if (!canSubmitMedia(interaction.member, interaction.guild, mediaCfg)) {
     return interaction.reply({
-      content: 'Only Media Team members and Management+ can use /media.',
+      content: 'You do not have permission to use /media.',
       ephemeral: true,
     });
   }
@@ -157,6 +157,6 @@ export async function execute(interaction) {
   await query('UPDATE media_submissions SET approval_message_id = $1 WHERE id = $2', [sent.id, submissionId]);
 
   return interaction.editReply(
-    `Submission #${submissionId} sent to <#${approvalsChannel.id}> for Executive Management+ approval.`
+    `Submission #${submissionId} submitted for approval.`
   );
 }

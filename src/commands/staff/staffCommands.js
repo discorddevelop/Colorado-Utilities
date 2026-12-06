@@ -190,25 +190,8 @@ export const commands = [
     defaultAccess: 'admin',
     data: new SlashCommandBuilder()
       .setName('infract')
-      .setDescription('Open the interactive staff infraction form for a member')
-      .addUserOption((o) => o.setName('member').setDescription('Staff member to infract').setRequired(true))
-      .addStringOption((o) =>
-        o
-          .setName('action')
-          .setDescription('Pre-select punishment type (defaults to automatic ladder)')
-          .addChoices(
-            { name: 'Auto (3 Warns -> 3 Strikes -> UI)', value: 'auto' },
-            { name: 'Warning', value: 'warn' },
-            { name: 'Strike', value: 'strike' },
-            { name: 'Demotion', value: 'demotion' },
-            { name: 'Suspension', value: 'suspension' },
-            { name: 'Under Investigation', value: 'under_investigation' },
-            { name: 'Termination', value: 'termination' },
-            { name: 'Staff Blacklist', value: 'staff_blacklist' }
-          )
-          .setRequired(false)
-      )
-      .addAttachmentOption((o) => o.setName('proof').setDescription('Optional proof image to attach right away').setRequired(false)),
+      .setDescription('Open the staff infraction form for a member')
+      .addUserOption((o) => o.setName('member').setDescription('Staff member to infract').setRequired(true)),
     async execute(interaction) {
       if (!isDatabaseConnected()) return interaction.reply({ content: 'Database unavailable.', ephemeral: true });
       const infCfg = getConfig().settings?.infractions || {};
@@ -217,9 +200,6 @@ export const commands = [
       }
 
       const user = interaction.options.getUser('member', true);
-      const override = interaction.options.getString('action') || 'auto';
-      const proof = interaction.options.getAttachment('proof');
-      const proofUrl = proof?.url || null;
 
       const draft = createInfractionDraft({
         guildId: interaction.guildId,
@@ -229,19 +209,18 @@ export const commands = [
         targetId: user.id,
         targetTag: user.tag,
         targetAvatarUrl: user.displayAvatarURL({ size: 128 }),
-        stageOverride: override,
+        stageOverride: 'auto',
         reason: '',
         duration: '',
-        customMessage: '',
         notes: '',
-        proofUrl,
+        proofUrl: null,
+        proofFiles: [],
         proofNote: '',
       });
 
       const modal = buildInfractionModal({
         customId: `infract_draft_modal:${draft.id}`,
         title: `Infract ${user.username}`.slice(0, 45),
-        punishment: override,
       });
 
       return interaction.showModal(modal);
@@ -373,6 +352,7 @@ export const commands = [
         queryText: focused.value,
         userId: memberOpt,
         activeOnly: true,
+        fallbackToAll: true,
         limit: 25,
       });
       return interaction.respond(choices);
@@ -583,6 +563,7 @@ export const commands = [
             description: `An approved Leave of Absence (${duration}) has been created for you by **${interaction.user.tag}**.`,
             fields: [{ name: 'Reason', value: reason, inline: false }],
             color: 0x10b981,
+            category: 'loas',
           });
         }
 
@@ -644,7 +625,7 @@ export const commands = [
       await query('UPDATE staff_loas SET channel_id = $1, message_id = $2 WHERE id = $3', [approvalCh.id, sent.id, loaId]).catch(() => {});
 
       return interaction.reply({
-        content: `Your LOA request (**#${loaId}**) has been submitted for approval in <#${approvalCh.id}>.`,
+        content: `Your LOA request (**#${loaId}**) has been submitted for approval.`,
         ephemeral: true,
       });
     },

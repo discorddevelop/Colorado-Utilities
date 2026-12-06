@@ -2,8 +2,16 @@ import { EmbedBuilder } from 'discord.js';
 import { getConfig } from '../configStore.js';
 import { getBrandColorInt } from './auditLog.js';
 
-export async function sendMemberDm(userOrMember, guild, { title, description = null, fields = [], color = null, footer = null }) {
+export async function sendMemberDm(
+  userOrMember,
+  guild,
+  { title, description = null, fields = [], color = null, footer = null, category = null }
+) {
   try {
+    const dmCfg = getConfig().settings?.dmNotifications || {};
+    if (dmCfg.enabled === false) return false;
+    if (category && dmCfg[category] === false) return false;
+
     const serverName = getConfig().settings?.serverName || guild?.name || 'Texas State Roleplay';
     const iconURL = guild?.iconURL?.({ size: 128 }) || undefined;
 

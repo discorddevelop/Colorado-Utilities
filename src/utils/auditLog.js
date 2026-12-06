@@ -63,13 +63,46 @@ function resolveLogDecision(channelKey, title, subType, logging) {
   const st = String(subType || '').toLowerCase();
 
   if (channelKey === 'modLogs') {
-    return { allowed: m.moderation?.enabled !== false, module: 'moderation' };
+    if (m.moderation?.enabled === false) return { allowed: false, module: 'moderation' };
+    if (
+      st === 'channel' ||
+      t.includes('lock') ||
+      t.includes('unlock') ||
+      t.includes('purge') ||
+      t.includes('nuke') ||
+      t.includes('slowmode')
+    ) {
+      return { allowed: m.moderation?.logChannelActions !== false, module: 'moderation' };
+    }
+    return { allowed: m.moderation?.logPunishments !== false, module: 'moderation' };
   }
   if (channelKey === 'automodLogs') {
     return { allowed: m.automod?.enabled !== false, module: 'automod' };
   }
   if (channelKey === 'staffLogs') {
-    return { allowed: m.staff?.enabled !== false, module: 'staff' };
+    if (m.staff?.enabled === false) return { allowed: false, module: 'staff' };
+    if (st === 'infraction' || t.includes('infraction')) {
+      return { allowed: m.staff?.logInfractions !== false, module: 'staff' };
+    }
+    if (st === 'investigation' || t.includes('investigation') || t.includes('suspension')) {
+      return { allowed: m.staff?.logInvestigations !== false, module: 'staff' };
+    }
+    if (st === 'loa' || t.includes('loa')) {
+      return { allowed: m.staff?.logLoas !== false, module: 'staff' };
+    }
+    if (st === 'media' || t.includes('media') || t.includes('showcase')) {
+      return { allowed: m.staff?.logMedia !== false, module: 'staff' };
+    }
+    if (
+      st === 'roster' ||
+      t.includes('promotion') ||
+      t.includes('demotion') ||
+      t.includes('staff removed') ||
+      t.includes('inactivity')
+    ) {
+      return { allowed: m.staff?.logRosterChanges !== false, module: 'staff' };
+    }
+    return { allowed: true, module: 'staff' };
   }
   if (channelKey === 'dotCommandLogs') {
     return { allowed: m.dotCommands?.enabled !== false, module: 'dotCommands' };

@@ -63,13 +63,14 @@ export const commands = [
 
       const modCase = await createModCase({ user, moderator: interaction.user, action: 'warn', reason });
       await sendMemberDm(user, interaction.guild, {
-        title: 'Official Warning',
-        description: 'You have received a warning from the moderation team. Please review the server rules to avoid further action.',
+        title: 'Warning Issued',
+        description: 'You have received a warning. Please review the server rules to avoid further action.',
         fields: [
           { name: 'Case ID', value: `#${modCase.id}`, inline: true },
           { name: 'Reason', value: reason, inline: false },
         ],
         color: 0xd97706,
+        category: 'moderation',
       });
 
       await sendAuditLog(interaction.client, 'modLogs', {
@@ -146,6 +147,7 @@ export const commands = [
           { name: 'Reason', value: reason, inline: false },
         ],
         color: 0xd97706,
+        category: 'moderation',
       });
 
       await sendAuditLog(interaction.client, 'modLogs', {
@@ -207,9 +209,10 @@ export const commands = [
 
       await sendMemberDm(user, interaction.guild, {
         title: 'Removed From Server (Kick)',
-        description: 'You have been kicked from the server by the moderation team.',
+        description: 'You have been kicked from the server.',
         fields: [{ name: 'Reason', value: reason, inline: false }],
         color: 0xb91c1c,
+        category: 'moderation',
       });
       await member.kick(reason);
       const modCase = await createModCase({ user, moderator: interaction.user, action: 'kick', reason });
@@ -251,12 +254,13 @@ export const commands = [
 
       await sendMemberDm(user, interaction.guild, {
         title: durationMs ? 'Temporary Ban Issued' : 'Permanent Ban Issued',
-        description: 'You have been banned from the server by the moderation team.',
+        description: 'You have been banned from the server.',
         fields: [
           ...(durationMs ? [{ name: 'Duration', value: formatDuration(durationMs), inline: true }] : []),
           { name: 'Reason', value: reason, inline: false },
         ],
         color: 0xb91c1c,
+        category: 'moderation',
       });
       await interaction.guild.members.ban(user.id, { reason });
       const modCase = await createModCase({ user, moderator: interaction.user, action: 'ban', reason, durationMs });

@@ -54,7 +54,8 @@ export default {
       if (command && typeof command.autocomplete === 'function') {
         try {
           await command.autocomplete(interaction);
-        } catch {
+        } catch (err) {
+          logWarn(`autocomplete:${interaction.commandName}`, err?.message || String(err));
           await interaction.respond([]).catch(() => {});
         }
       } else {

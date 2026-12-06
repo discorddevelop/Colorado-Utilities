@@ -36,6 +36,7 @@ import {
   formatStageLabel,
   getActiveInfractionCounts,
   getInfractionDraft,
+  getRowCaseCode,
   isProofExempt,
   issueInfraction,
   parsePunishmentInput,
@@ -87,12 +88,12 @@ async function buildDraftPreviewPayload(guild, member, draft) {
   const next = determineNextStage(counts, infCfg, draft.stageOverride);
   const label = formatStageLabel(next.stage, next.stageNumber, infCfg, draft.duration);
   const exempt = isProofExempt(member, guild);
-  const proofStatusText =
-    draft.proofUrl || draft.proofNote
-      ? null
-      : exempt
-      ? 'Optional (your rank is exempt from proof requirement)'
-      : 'Required before submitting (click Add Proof or Upload Image)';
+  const hasProof = Boolean(draft.proofUrl || draft.proofNote || (Array.isArray(draft.proofFiles) && draft.proofFiles.length));
+  const proofStatusText = hasProof
+    ? null
+    : exempt
+    ? 'Optional'
+    : 'Required before submitting (use Add Proof Link or Upload Proof File)';
 
   const embed = buildInfractionEmbed(guild, {
     targetId: draft.targetId,
@@ -105,9 +106,9 @@ async function buildDraftPreviewPayload(guild, member, draft) {
     status: 'draft',
     reason: draft.reason,
     duration: draft.duration || null,
-    customMessage: draft.customMessage || null,
     notes: draft.notes || null,
     proofUrl: draft.proofUrl || null,
+    proofFiles: draft.proofFiles || [],
     proofNote: draft.proofNote || null,
     counts,
     isDraft: true,
@@ -148,7 +149,7 @@ export async function handleComponentInteraction(interaction) {
 
     if (id.startsWith('loa_end:')) {
       if (!isApprover && interaction.user.id !== loa.user_id) {
-        return interaction.reply({ content: 'Only the LOA holder or an LOA approver can end this LOA.', ephemeral: true });
+        return interaction.reply({ content: 'You do not have permission to end this LOA.', ephemeral: true });
       }
       if (loa.status !== 'approved') {
         return interaction.reply({ content: `LOA #${loaId} is already marked as \`${loa.status}\`.`, ephemeral: true });
@@ -230,6 +231,7 @@ export async function handleComponentInteraction(interaction) {
           description: `Your Leave of Absence request (${loa.duration}) has been approved by **${interaction.user.tag}**.`,
           fields: [{ name: 'Reason', value: loa.reason, inline: false }],
           color: 0x10b981,
+          category: 'loas',
         });
       }
 
@@ -268,7 +270,7 @@ export async function handleComponentInteraction(interaction) {
       return interaction.reply({ content: 'You do not have permission to deny LOA requests.', ephemeral: true });
     }
     const loaId = Number(id.split(':')[1]);
-    const denyReason = interaction.fields.getTextInputValue('loa_deny_reason').trim() || 'Denied by leadership';
+    const denyReason = interaction.fields.getTextInputValue('loa_deny_reason').trim() || 'No reason provided.';
     const res = await query(
       `UPDATE staff_loas SET status = 'denied', reviewed_by = $1, review_note = $2, reviewed_at = NOW()
        WHERE id = $3 AND status = 'pending' RETURNING *`,
@@ -301,6 +303,7 @@ export async function handleComponentInteraction(interaction) {
         description: `Your Leave of Absence request (${loa.duration}) was denied by **${interaction.user.tag}**.`,
         fields: [{ name: 'Reason', value: denyReason, inline: false }],
         color: 0xb91c1c,
+        category: 'loas',
       });
     }
 
@@ -329,7 +332,6 @@ export async function handleComponentInteraction(interaction) {
 
     draft.reason = interaction.fields.getTextInputValue('inf_reason').trim();
     draft.duration = interaction.fields.getTextInputValue('inf_duration').trim();
-    draft.customMessage = interaction.fields.getTextInputValue('inf_message').trim();
     draft.notes = interaction.fields.getTextInputValue('inf_notes').trim();
 
     const payload = await buildDraftPreviewPayload(interaction.guild, interaction.member, draft);
@@ -368,9 +370,7 @@ export async function handleComponentInteraction(interaction) {
       customId: `infract_draft_modal:${draft.id}`,
       title: 'Edit Infraction Draft',
       reason: draft.reason,
-      punishment: draft.stageOverride,
       duration: draft.duration,
-      customMessage: draft.customMessage,
       notes: draft.notes,
     });
     return interaction.showModal(modal);
@@ -449,7 +449,7 @@ export async function handleComponentInteraction(interaction) {
     }
 
     await interaction.reply({
-      content: 'Upload your proof image in this channel within **45 seconds**. The bot will attach it to your draft and delete your message automatically.',
+      content: 'Upload your proof file(s) in this channel within **45 seconds**. Your message will be deleted automatically once attached.',
       ephemeral: true,
     });
 
@@ -460,22 +460,24 @@ export async function handleComponentInteraction(interaction) {
         time: 45_000,
       });
       const msg = collected.first();
-      const att = msg?.attachments?.first();
-      if (!msg || !att) {
-        return interaction.editReply('Timed out waiting for an image upload. Click **Upload Image** again to retry.');
+      if (!msg || !msg.attachments.size) {
+        return interaction.editReply('Timed out waiting for a file upload. Click **Upload Proof File** again to retry.');
       }
 
-      draft.proofUrl = att.url;
+      if (!Array.isArray(draft.proofFiles)) draft.proofFiles = [];
+      for (const att of msg.attachments.values()) {
+        draft.proofFiles.push({ url: att.url, name: att.name || 'proof.png' });
+      }
       markSuppressedDelete(msg.id);
       await msg.delete().catch(() => {});
 
       const payload = await buildDraftPreviewPayload(interaction.guild, interaction.member, draft);
       return interaction.editReply({
-        content: 'Proof image attached! Review your updated draft below:',
+        content: `Attached ${msg.attachments.size} proof file(s). Review your updated draft below:`,
         ...payload,
       });
     } catch {
-      return interaction.editReply('Timed out waiting for an image upload.').catch(() => {});
+      return interaction.editReply('Timed out waiting for a file upload.').catch(() => {});
     }
   }
 
@@ -502,9 +504,10 @@ export async function handleComponentInteraction(interaction) {
     }
 
     const exempt = isProofExempt(interaction.member, interaction.guild);
-    if (!exempt && !draft.proofUrl && !draft.proofNote) {
+    const hasProof = Boolean(draft.proofUrl || draft.proofNote || (Array.isArray(draft.proofFiles) && draft.proofFiles.length));
+    if (!exempt && !hasProof) {
       return interaction.reply({
-        content: 'Your rank requires proof before submitting an infraction. Click **Add Proof** or **Upload Image** first.',
+        content: 'Proof is required before submitting. Click **Add Proof Link** or **Upload Proof File** first.',
         ephemeral: true,
       });
     }
@@ -519,7 +522,7 @@ export async function handleComponentInteraction(interaction) {
         const submitted = await submitInfractionForApproval(interaction.guild, draft, interaction.user);
         deleteInfractionDraft(draftId);
         return interaction.editReply({
-          content: `Submitted **${submitted.caseCode} (${submitted.label})** for approval in <#${submitted.channelId}>.`,
+          content: `Submitted **${submitted.caseCode} (${submitted.label})** for approval.`,
           embeds: [],
           components: [],
         });
@@ -533,8 +536,8 @@ export async function handleComponentInteraction(interaction) {
         reason: draft.reason,
         duration: draft.duration || null,
         notes: draft.notes || null,
-        customMessage: draft.customMessage || null,
         proofUrl: draft.proofUrl || null,
+        proofFiles: draft.proofFiles || [],
         proofNote: draft.proofNote || null,
       });
       deleteInfractionDraft(draftId);
@@ -593,19 +596,20 @@ export async function handleComponentInteraction(interaction) {
 
     const approvedEmbed = EmbedBuilder.from(interaction.message.embeds[0])
       .setColor(0x10b981)
-      .setFooter({ text: `Approved & Issued by ${interaction.user.tag} | Case #${caseId}` });
+      .setFooter({ text: `Approved & Issued by ${interaction.user.tag} | ${issued.caseCode}` });
 
     await interaction.editReply({
-      content: `Approved & Issued **Case #${caseId} (${issued.label})** by <@${interaction.user.id}>.`,
+      content: `Approved & Issued **${issued.caseCode} (${issued.label})** by <@${interaction.user.id}>.`,
       embeds: [approvedEmbed],
       components: [],
     });
 
     if (issuerUser?.send) {
       await sendMemberDm(issuerUser, interaction.guild, {
-        title: `Infraction Approved | Case #${caseId}`,
+        title: `Infraction Approved | ${issued.caseCode}`,
         description: `Your submitted infraction for **${targetUser.tag}** (${issued.label}) was approved and issued by **${interaction.user.tag}**.`,
         color: 0x10b981,
+        category: 'infractionApprovals',
       });
     }
     return;
@@ -638,7 +642,7 @@ export async function handleComponentInteraction(interaction) {
       return interaction.reply({ content: 'You do not have permission to deny infractions.', ephemeral: true });
     }
     const caseId = Number(id.split(':')[1]);
-    const denyReason = interaction.fields.getTextInputValue('deny_reason').trim() || 'Denied by leadership';
+    const denyReason = interaction.fields.getTextInputValue('deny_reason').trim() || 'No reason provided.';
     const res = await query(
       `UPDATE staff_infractions SET active = FALSE, status = 'denied', revoked_by = $1, revoke_reason = $2, updated_at = NOW()
        WHERE id = $3 AND status = 'pending' RETURNING *`,
@@ -646,6 +650,7 @@ export async function handleComponentInteraction(interaction) {
     );
     const row = res.rows[0];
     if (!row) return interaction.reply({ content: `Case #${caseId} is no longer pending.`, ephemeral: true });
+    const caseCode = getRowCaseCode(row);
 
     const deniedEmbed = interaction.message?.embeds?.[0]
       ? EmbedBuilder.from(interaction.message.embeds[0])
@@ -655,21 +660,22 @@ export async function handleComponentInteraction(interaction) {
 
     if (interaction.isFromMessage() && deniedEmbed) {
       await interaction.update({
-        content: `Denied **Case #${caseId}** by <@${interaction.user.id}>.`,
+        content: `Denied **${caseCode}** by <@${interaction.user.id}>.`,
         embeds: [deniedEmbed],
         components: [],
       });
     } else {
-      await interaction.reply({ content: `Denied Case #${caseId}.`, ephemeral: true });
+      await interaction.reply({ content: `Denied ${caseCode}.`, ephemeral: true });
     }
 
     const issuerUser = await interaction.client.users.fetch(row.issuer_id).catch(() => null);
     if (issuerUser) {
       await sendMemberDm(issuerUser, interaction.guild, {
-        title: `Infraction Denied | Case #${caseId}`,
+        title: `Infraction Denied | ${caseCode}`,
         description: `Your submitted infraction for **${row.user_tag}** was denied by **${interaction.user.tag}**.`,
         fields: [{ name: 'Reason', value: denyReason, inline: false }],
         color: 0xb91c1c,
+        category: 'infractionApprovals',
       });
     }
     return;
@@ -688,7 +694,7 @@ export async function handleComponentInteraction(interaction) {
 
     const modal = new ModalBuilder()
       .setCustomId(`infract_edit_modal:${caseId}`)
-      .setTitle(`Edit Infraction Case #${caseId}`);
+      .setTitle(`Edit ${getRowCaseCode(row)}`.slice(0, 45));
 
     const reasonInput = new TextInputBuilder()
       .setCustomId('edit_reason')
@@ -706,21 +712,14 @@ export async function handleComponentInteraction(interaction) {
       .setMaxLength(40);
     if (row.duration) durationInput.setValue(row.duration.slice(0, 40));
 
-    const msgInput = new TextInputBuilder()
-      .setCustomId('edit_message')
-      .setLabel('Message to Staff Member (optional)')
-      .setStyle(TextInputStyle.Paragraph)
-      .setRequired(false)
-      .setMaxLength(1000);
-    if (row.custom_message) msgInput.setValue(row.custom_message.slice(0, 1000));
-
     const notesInput = new TextInputBuilder()
       .setCustomId('edit_notes')
-      .setLabel('Internal Notes (optional)')
+      .setLabel('Notes (optional)')
       .setStyle(TextInputStyle.Paragraph)
       .setRequired(false)
       .setMaxLength(1000);
-    if (row.notes) notesInput.setValue(row.notes.slice(0, 1000));
+    const existingNotes = row.notes || row.custom_message || '';
+    if (existingNotes) notesInput.setValue(existingNotes.slice(0, 1000));
 
     const proofInput = new TextInputBuilder()
       .setCustomId('edit_proof_url')
@@ -728,12 +727,11 @@ export async function handleComponentInteraction(interaction) {
       .setStyle(TextInputStyle.Short)
       .setRequired(false)
       .setMaxLength(1000);
-    if (row.proof_url) proofInput.setValue(row.proof_url.slice(0, 1000));
+    if (row.proof_url) proofInput.setValue(String(row.proof_url).split('\n')[0].slice(0, 1000));
 
     modal.addComponents(
       new ActionRowBuilder().addComponents(reasonInput),
       new ActionRowBuilder().addComponents(durationInput),
-      new ActionRowBuilder().addComponents(msgInput),
       new ActionRowBuilder().addComponents(notesInput),
       new ActionRowBuilder().addComponents(proofInput)
     );
@@ -751,7 +749,6 @@ export async function handleComponentInteraction(interaction) {
 
     const reason = interaction.fields.getTextInputValue('edit_reason').trim();
     const duration = interaction.fields.getTextInputValue('edit_duration').trim() || null;
-    const customMessage = interaction.fields.getTextInputValue('edit_message').trim() || null;
     const notes = interaction.fields.getTextInputValue('edit_notes').trim() || null;
     const proofUrl = interaction.fields.getTextInputValue('edit_proof_url').trim() || null;
 
@@ -761,15 +758,17 @@ export async function handleComponentInteraction(interaction) {
 
     const updated = await query(
       `UPDATE staff_infractions
-       SET reason = $1, duration = $2, custom_message = $3, notes = $4, proof_url = $5, updated_at = NOW()
-       WHERE id = $6 RETURNING *`,
-      [reason, duration, customMessage, notes, proofUrl, caseId]
+       SET reason = $1, duration = $2, custom_message = NULL, notes = $3, proof_url = $4, updated_at = NOW()
+       WHERE id = $5 RETURNING *`,
+      [reason, duration, notes, proofUrl, caseId]
     );
     const updatedRow = updated.rows[0];
+    const caseCode = getRowCaseCode(updatedRow);
 
     await updatePostedInfractionMessage(interaction.guild, updatedRow);
     await sendAuditLog(interaction.client, 'staffLogs', {
-      title: `Staff Infraction Edited | Case #${caseId}`,
+      title: `Staff Infraction Edited | ${caseCode}`,
+      subType: 'infraction',
       color: 0x00a1d8,
       fields: [
         { name: 'Staff Member', value: `${updatedRow.user_tag} (${updatedRow.user_id})`, inline: true },
@@ -778,7 +777,7 @@ export async function handleComponentInteraction(interaction) {
       ],
     });
 
-    return interaction.reply({ content: `Updated **Case #${caseId}** and refreshed the infraction embed.`, ephemeral: true });
+    return interaction.reply({ content: `Updated **${caseCode}** and refreshed the infraction embed.`, ephemeral: true });
   }
 
   // Revoke posted infraction button -> modal.
@@ -829,7 +828,7 @@ export async function handleComponentInteraction(interaction) {
 
     if (!canResolve) {
       return interaction.reply({
-        content: 'Only Investigators / HR+ can resolve an Under Investigation case.',
+        content: 'You do not have permission to resolve this investigation.',
         ephemeral: true,
       });
     }
@@ -877,7 +876,7 @@ export async function handleComponentInteraction(interaction) {
 
     if (!canReview) {
       return interaction.reply({
-        content: 'Only Executive Management+ can approve or deny media submissions.',
+        content: 'You do not have permission to approve or deny media submissions.',
         ephemeral: true,
       });
     }
@@ -936,9 +935,10 @@ export async function handleComponentInteraction(interaction) {
         title: approve ? 'Media Submission Approved' : 'Media Submission Denied',
         description: approve
           ? `Your showcase submission (#${subId}) was approved and published to <#${mediaCfg.showcaseChannelId}>.`
-          : `Your showcase submission (#${subId}) was not approved by Executive Management.`,
+          : `Your showcase submission (#${subId}) was not approved.`,
         fields: [{ name: 'Caption', value: sub.caption.slice(0, 500), inline: false }],
         color: approve ? 0x10b981 : 0xb91c1c,
+        category: 'media',
       });
     }
 
@@ -989,12 +989,13 @@ export async function handleComponentInteraction(interaction) {
         title: approve ? 'Role Request Approved' : 'Role Request Denied',
         description: approve
           ? `Your request for **${reqRow.role_name}** has been approved and the role has been assigned.`
-          : `Your request for **${reqRow.role_name}** was denied by staff.`,
+          : `Your request for **${reqRow.role_name}** was denied.`,
         fields: [
           { name: 'Role', value: reqRow.role_name, inline: true },
           { name: 'Reviewed By', value: interaction.user.tag, inline: true },
         ],
         color: approve ? 0x10b981 : 0xb91c1c,
+        category: 'roleRequests',
       });
     }
 
