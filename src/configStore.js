@@ -11,6 +11,94 @@ const DATA_DIR = path.resolve(APP_CONFIG.dataDir);
 const CONFIG_FILE = path.join(DATA_DIR, 'config.json');
 const DB_CONFIG_KEY = 'main';
 
+export const DEFAULT_DISCORD_AUTOMOD_RULES = [
+  {
+    key: 'scam_nuker',
+    label: 'Scam Nuker',
+    enabled: true,
+    discordRuleId: '',
+    matchKeywords: ['scam'],
+    mode: 'kick',
+    timeoutMinutes: 1440,
+    dmMessage:
+      'Your account appears to have been compromised and sent scam content. Please change your password, check your device for malware, and rejoin once your account is secured.',
+  },
+  {
+    key: 'hard_keywords',
+    label: 'Hard Custom Keywords',
+    enabled: true,
+    discordRuleId: '',
+    matchKeywords: ['hard'],
+    mode: 'ban',
+    timeoutMinutes: 1440,
+    dmMessage:
+      'You were banned for using severe prohibited language. If you believe this was a mistake, you may submit an appeal.',
+  },
+  {
+    key: 'medium_keywords',
+    label: 'Medium Custom Keywords (Escalating)',
+    enabled: true,
+    discordRuleId: '',
+    matchKeywords: ['medium'],
+    mode: 'escalate_medium',
+    timeoutMinutes: 1440,
+    dmMessage:
+      'Your message was blocked for inappropriate or explicit language. Please follow the server rules; continued violations will result in warnings, timeouts, or a ban.',
+  },
+  {
+    key: 'soft_keywords',
+    label: 'Soft Custom Keywords (with Links)',
+    enabled: true,
+    discordRuleId: '',
+    matchKeywords: ['soft'],
+    mode: 'dm_only',
+    timeoutMinutes: 60,
+    dmMessage:
+      'Your message was blocked because it contained a restricted word, link, or invite. Please avoid posting restricted content.',
+  },
+  {
+    key: 'markdown_spam',
+    label: 'Spoiler, Markdown, Soundmojis & Staff Ping',
+    enabled: true,
+    discordRuleId: '',
+    matchKeywords: ['spoiler', 'markdown', 'soundmoji', 'staff ping'],
+    mode: 'log_only',
+    timeoutMinutes: 60,
+    dmMessage:
+      'Your message was blocked for excessive formatting, spoiler spam, soundmoji abuse, or restricted pings.',
+  },
+  {
+    key: 'non_english',
+    label: 'Non-English Characters & Regex Overflow',
+    enabled: true,
+    discordRuleId: '',
+    matchKeywords: ['non-english', 'regex overflow'],
+    mode: 'log_only',
+    timeoutMinutes: 60,
+    dmMessage:
+      'Your message was blocked because it contained unsupported characters or formatting. Please use standard English characters.',
+  },
+  {
+    key: 'member_profile',
+    label: 'Block Words in Member Profiles',
+    enabled: true,
+    discordRuleId: '',
+    matchKeywords: ['profile'],
+    mode: 'kick',
+    timeoutMinutes: 60,
+    dmMessage:
+      'Your profile (username, display name, or bio) contains a word that is not allowed in this server. Please update your profile before rejoining.',
+  },
+];
+
+export const DEFAULT_WARN_ESCALATION = {
+  enabled: true,
+  windowDays: 30,
+  noticeAt: 2,
+  finalWarningAt: 4,
+  banAt: 5,
+};
+
 export const PANEL_SECTIONS = [
   { id: 'commands', label: 'Command Permissions' },
   { id: 'dotcommands', label: 'Dot Commands' },
@@ -122,6 +210,9 @@ export function createDefaultConfig() {
         allowInvitesInTickets: true,
         wordFilter: false,
         filteredWords: [],
+        discordAutomodEnabled: true,
+        discordRules: DEFAULT_DISCORD_AUTOMOD_RULES.map((r) => ({ ...r, matchKeywords: [...r.matchKeywords] })),
+        warnEscalation: { ...DEFAULT_WARN_ESCALATION },
       },
       logging: {
         enabled: true,
@@ -515,6 +606,34 @@ export async function updateSettings(patch, actorLabel = 'admin') {
           .filter(Boolean);
 
     const validActions = new Set(['delete_only', 'delete_warn', 'delete_timeout']);
+    const validModes = new Set(['log_only', 'dm_only', 'warn', 'timeout', 'kick', 'ban', 'escalate_medium']);
+    const incomingRules = Array.isArray(patch.automod.discordRules) ? patch.automod.discordRules : null;
+    const sanitizedDiscordRules = incomingRules
+      ? incomingRules.slice(0, 20).map((r, idx) => {
+          const fallback = DEFAULT_DISCORD_AUTOMOD_RULES[idx] || {};
+          const rawKws = Array.isArray(r?.matchKeywords)
+            ? r.matchKeywords
+            : String(r?.matchKeywords || '')
+                .split(',')
+                .map((s) => s.trim())
+                .filter(Boolean);
+          return {
+            key: String(r?.key || fallback.key || `rule_${idx + 1}`).trim().slice(0, 48),
+            label: String(r?.label || fallback.label || `Rule ${idx + 1}`).trim().slice(0, 80),
+            enabled: r?.enabled !== false,
+            discordRuleId: sanitizeId(r?.discordRuleId),
+            matchKeywords: rawKws.slice(0, 12),
+            mode: validModes.has(r?.mode) ? r.mode : fallback.mode || 'log_only',
+            timeoutMinutes: Math.min(Math.max(Number(r?.timeoutMinutes) || 60, 1), 40320),
+            dmMessage: String(r?.dmMessage ?? fallback.dmMessage ?? '').trim().slice(0, 1000),
+          };
+        })
+      : state.settings?.automod?.discordRules || DEFAULT_DISCORD_AUTOMOD_RULES;
+
+    const rawEsc = patch.automod.warnEscalation && typeof patch.automod.warnEscalation === 'object'
+      ? patch.automod.warnEscalation
+      : state.settings?.automod?.warnEscalation || DEFAULT_WARN_ESCALATION;
+
     sanitized.automod = {
       enabled: Boolean(patch.automod.enabled),
       action: validActions.has(patch.automod.action) ? patch.automod.action : 'delete_warn',
@@ -533,6 +652,15 @@ export async function updateSettings(patch, actorLabel = 'admin') {
       allowInvitesInTickets: patch.automod.allowInvitesInTickets !== false,
       wordFilter: Boolean(patch.automod.wordFilter),
       filteredWords: Array.from(new Set(words)).slice(0, 200),
+      discordAutomodEnabled: patch.automod.discordAutomodEnabled !== false,
+      discordRules: sanitizedDiscordRules,
+      warnEscalation: {
+        enabled: rawEsc.enabled !== false,
+        windowDays: Math.min(Math.max(Number(rawEsc.windowDays) || 30, 1), 365),
+        noticeAt: Math.min(Math.max(Number(rawEsc.noticeAt) || 2, 1), 20),
+        finalWarningAt: Math.min(Math.max(Number(rawEsc.finalWarningAt) || 4, 1), 25),
+        banAt: Math.min(Math.max(Number(rawEsc.banAt) || 5, 2), 30),
+      },
     };
   }
 

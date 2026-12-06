@@ -951,8 +951,7 @@ export function createDashboardApp(client) {
 
       const where = [];
       const params = [];
-      const validRules = new Set(['word_filter', 'invite', 'spam', 'duplicate', 'mass_mention', 'anti_raid']);
-      if (validRules.has(ruleType)) {
+      if (ruleType && ruleType !== 'all') {
         params.push(ruleType);
         where.push(`rule_type = $${params.length}`);
       }
@@ -976,6 +975,27 @@ export function createDashboardApp(client) {
       res.json({ logs: result.rows });
     } catch (err) {
       res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.get('/api/admin/discord-automod-rules', requireAdmin, async (req, res) => {
+    const perms = await getEffectivePerms(req);
+    if (!perms.automod?.view) {
+      return res.status(403).json({ error: 'No view permission for Automod.' });
+    }
+    const guild = getTargetGuild(client);
+    if (!guild) return res.json({ rules: [] });
+    try {
+      const fetched = await guild.autoModerationRules.fetch();
+      const rules = Array.from(fetched.values()).map((r) => ({
+        id: r.id,
+        name: r.name,
+        enabled: Boolean(r.enabled),
+        triggerType: r.triggerType,
+      }));
+      res.json({ rules });
+    } catch (err) {
+      res.json({ rules: [], error: err.message });
     }
   });
 

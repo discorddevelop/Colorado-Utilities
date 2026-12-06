@@ -1,0 +1,352 @@
+import { DEFAULT_DISCORD_AUTOMOD_RULES, DEFAULT_WARN_ESCALATION, getConfig } from '../configStore.js';
+import { isDatabaseConnected, query } from '../db.js';
+import { sendAuditLog } from './auditLog.js';
+import { sendMemberDm } from './dmNotice.js';
+import { hasRoleOrAbove, isBotAdmin } from './permissions.js';
+
+// Deduplicate multi-action executions (Discord fires one event per configured action on a rule).
+const seenExecutions = new Map();
+const DEDUPE_TTL_MS = 15_000;
+
+function isDuplicateExecution(key) {
+  const now = Date.now();
+  for (const [k, ts] of seenExecutions.entries()) {
+    if (now - ts > DEDUPE_TTL_MS) seenExecutions.delete(k);
+  }
+  if (seenExecutions.has(key)) return true;
+  seenExecutions.set(key, now);
+  return false;
+}
+
+function matchConfiguredRule(rules, ruleId, ruleName) {
+  const idStr = String(ruleId || '');
+  const byId = rules.find((r) => r.discordRuleId && r.discordRuleId === idStr);
+  if (byId) return byId;
+
+  const nameLower = String(ruleName || '').toLowerCase();
+  if (!nameLower) return null;
+  return (
+    rules.find((r) => {
+      const kws = Array.isArray(r.matchKeywords) ? r.matchKeywords : [];
+      return kws.some((kw) => kw && nameLower.includes(String(kw).toLowerCase()));
+    }) || null
+  );
+}
+
+async function checkWarnEscalation(guild, member, user, automodCfg) {
+  const esc = automodCfg.warnEscalation || DEFAULT_WARN_ESCALATION;
+  if (esc.enabled === false || !isDatabaseConnected()) return null;
+
+  const windowDays = Math.min(Math.max(Number(esc.windowDays) || 30, 1), 365);
+  const res = await query(
+    `SELECT COUNT(*)::int AS c
+     FROM mod_cases
+     WHERE user_id = $1
+       AND action = 'warn'
+       AND created_at >= NOW() - ($2 || ' days')::interval`,
+    [user.id, String(windowDays)]
+  ).catch(() => ({ rows: [{ c: 0 }] }));
+
+  const warnCount = Number(res.rows[0]?.c || 0);
+  const banAt = Number(esc.banAt) || 5;
+  const finalAt = Number(esc.finalWarningAt) || 4;
+  const noticeAt = Number(esc.noticeAt) || 2;
+
+  if (warnCount >= banAt) {
+    const reason = `Reached ${warnCount} warnings within ${windowDays} days.`;
+    await sendMemberDm(user, guild, {
+      title: 'Automatic Ban Issued',
+      description: `You have been banned from the server for reaching ${warnCount} warnings within ${windowDays} days.`,
+      fields: [{ name: 'Reason', value: reason, inline: false }],
+      color: 0xb91c1c,
+      category: 'automod',
+    });
+    if (member?.bannable) {
+      await member.ban({ reason: `AutoMod Warn Escalation: ${reason}` }).catch(() => {});
+    }
+    await query(
+      `INSERT INTO mod_cases (user_id, user_tag, mod_id, mod_tag, action, reason, active)
+       VALUES ($1, $2, $3, 'AutoMod', 'ban', $4, TRUE)`,
+      [user.id, user.tag, guild.client.user.id, reason]
+    ).catch(() => {});
+    await sendAuditLog(guild.client, 'automodLogs', {
+      title: `AutoMod Warn Escalation | Banned (${warnCount}/${banAt})`,
+      color: 0xb91c1c,
+      fields: [
+        { name: 'Member', value: `${user.tag} (${user.id})`, inline: true },
+        { name: 'Warnings', value: `${warnCount} in ${windowDays}d`, inline: true },
+        { name: 'Reason', value: reason, inline: false },
+      ],
+    });
+    return `Auto-Banned (${warnCount} warns in ${windowDays}d)`;
+  }
+
+  if (warnCount === finalAt) {
+    await sendMemberDm(user, guild, {
+      title: `Final Warning Notice (${warnCount}/${banAt})`,
+      description: `You now have ${warnCount} warnings in the last ${windowDays} days. Reaching ${banAt} warnings will result in an automatic ban.`,
+      color: 0xb91c1c,
+      category: 'automod',
+    });
+  } else if (warnCount === noticeAt) {
+    await sendMemberDm(user, guild, {
+      title: `Warning Threshold Notice (${warnCount}/${banAt})`,
+      description: `You now have ${warnCount} warnings in the last ${windowDays} days. Reaching ${banAt} warnings will result in an automatic ban.`,
+      color: 0xd97706,
+      category: 'automod',
+    });
+  }
+
+  return null;
+}
+
+export async function handleDiscordAutoModExecution(execution) {
+  const guild = execution?.guild;
+  if (!guild) return;
+
+  const config = getConfig();
+  const automodCfg = config.settings?.automod || {};
+  if (automodCfg.discordAutomodEnabled === false) return;
+
+  const dedupeKey = `${guild.id}:${execution.userId}:${execution.ruleId}:${execution.messageId || execution.alertSystemMessageId || Math.floor(Date.now() / 5000)}`;
+  if (isDuplicateExecution(dedupeKey)) return;
+
+  const member =
+    guild.members.cache.get(execution.userId) ||
+    (await guild.members.fetch(execution.userId).catch(() => null));
+  const user =
+    member?.user || (await guild.client.users.fetch(execution.userId).catch(() => null));
+  if (!user || user.bot) return;
+
+  const ruleObj =
+    guild.autoModerationRules.cache.get(execution.ruleId) ||
+    (await guild.autoModerationRules.fetch(execution.ruleId).catch(() => null));
+  const ruleName = ruleObj?.name || `Rule ${execution.ruleId}`;
+
+  const configuredRules =
+    Array.isArray(automodCfg.discordRules) && automodCfg.discordRules.length
+      ? automodCfg.discordRules
+      : DEFAULT_DISCORD_AUTOMOD_RULES;
+  const matchedCfg = matchConfiguredRule(configuredRules, execution.ruleId, ruleName);
+
+  const channel = execution.channelId
+    ? guild.channels.cache.get(execution.channelId) || null
+    : null;
+  const content = String(execution.content || '').slice(0, 4000);
+  const matchedKeyword = execution.matchedKeyword || execution.matchedContent || null;
+  const matchedDetail = matchedKeyword
+    ? `Rule: ${ruleName} | Matched: "${String(matchedKeyword).slice(0, 120)}"`
+    : `Rule: ${ruleName}`;
+  const ruleKey = matchedCfg?.key || 'discord_automod';
+
+  // Exempt configured Bot Admins and Bypass Role from follow-up punishments (still log).
+  const exempt =
+    isBotAdmin(member || user.id, guild) ||
+    Boolean(member && automodCfg.bypassRoleId && hasRoleOrAbove(member, automodCfg.bypassRoleId));
+
+  let actionTaken = 'Blocked by Discord AutoMod';
+
+  if (matchedCfg && matchedCfg.enabled !== false && !exempt) {
+    const mode = matchedCfg.mode || 'log_only';
+    const inviteLine = config.settings?.inviteUrl ? `\nInvite: ${config.settings.inviteUrl}` : '';
+    const dmBody = String(matchedCfg.dmMessage || '').trim();
+
+    if (mode === 'dm_only') {
+      if (dmBody) {
+        await sendMemberDm(user, guild, {
+          title: `Message Blocked | ${ruleName}`,
+          description: dmBody,
+          fields: matchedKeyword ? [{ name: 'Matched', value: `\`${String(matchedKeyword).slice(0, 120)}\``, inline: true }] : [],
+          color: 0xd97706,
+          category: 'automod',
+        });
+      }
+      actionTaken = 'Blocked + DM Sent';
+    } else if (mode === 'warn') {
+      if (isDatabaseConnected()) {
+        await query(
+          `INSERT INTO mod_cases (user_id, user_tag, mod_id, mod_tag, action, reason, active)
+           VALUES ($1, $2, $3, 'AutoMod', 'warn', $4, TRUE)`,
+          [user.id, user.tag, guild.client.user.id, `Discord AutoMod (${ruleName})`]
+        ).catch(() => {});
+      }
+      if (dmBody) {
+        await sendMemberDm(user, guild, {
+          title: `AutoMod Warning | ${ruleName}`,
+          description: dmBody,
+          color: 0xd97706,
+          category: 'automod',
+        });
+      }
+      const escOutcome = await checkWarnEscalation(guild, member, user, automodCfg);
+      actionTaken = escOutcome ? `Warned -> ${escOutcome}` : 'Blocked + Warned';
+    } else if (mode === 'timeout') {
+      const mins = Math.min(Math.max(Number(matchedCfg.timeoutMinutes) || 60, 1), 40320);
+      const ms = mins * 60 * 1000;
+      if (member?.moderatable) {
+        await member.timeout(ms, `Discord AutoMod: ${ruleName}`).catch(() => {});
+      }
+      if (dmBody) {
+        await sendMemberDm(user, guild, {
+          title: `AutoMod Timeout (${mins}m) | ${ruleName}`,
+          description: dmBody,
+          color: 0xd97706,
+          category: 'automod',
+        });
+      }
+      actionTaken = `Blocked + Timeout (${mins}m)`;
+    } else if (mode === 'kick') {
+      if (dmBody) {
+        await sendMemberDm(user, guild, {
+          title: `Removed From Server | ${ruleName}`,
+          description: `${dmBody}${matchedCfg.key === 'scam_nuker' ? inviteLine : ''}`,
+          color: 0xb91c1c,
+          category: 'automod',
+        });
+      }
+      if (member?.kickable) {
+        await member.kick(`Discord AutoMod: ${ruleName}`).catch(() => {});
+      }
+      if (isDatabaseConnected()) {
+        await query(
+          `INSERT INTO mod_cases (user_id, user_tag, mod_id, mod_tag, action, reason, active)
+           VALUES ($1, $2, $3, 'AutoMod', 'kick', $4, TRUE)`,
+          [user.id, user.tag, guild.client.user.id, `Discord AutoMod (${ruleName})`]
+        ).catch(() => {});
+      }
+      actionTaken = 'Blocked + Kicked';
+    } else if (mode === 'ban') {
+      if (dmBody) {
+        await sendMemberDm(user, guild, {
+          title: `Banned From Server | ${ruleName}`,
+          description: dmBody,
+          color: 0xb91c1c,
+          category: 'automod',
+        });
+      }
+      if (member?.bannable) {
+        await member.ban({ reason: `Discord AutoMod: ${ruleName}` }).catch(() => {});
+      }
+      if (isDatabaseConnected()) {
+        await query(
+          `INSERT INTO mod_cases (user_id, user_tag, mod_id, mod_tag, action, reason, active)
+           VALUES ($1, $2, $3, 'AutoMod', 'ban', $4, TRUE)`,
+          [user.id, user.tag, guild.client.user.id, `Discord AutoMod (${ruleName})`]
+        ).catch(() => {});
+      }
+      actionTaken = 'Blocked + Banned';
+    } else if (mode === 'escalate_medium') {
+      // 7-day rolling hit count (including this hit).
+      let priorHits = 0;
+      if (isDatabaseConnected()) {
+        const hitsRes = await query(
+          `SELECT COUNT(*)::int AS c
+           FROM automod_logs
+           WHERE user_id = $1
+             AND rule_type = $2
+             AND created_at >= NOW() - INTERVAL '7 days'`,
+          [user.id, ruleKey]
+        ).catch(() => ({ rows: [{ c: 0 }] }));
+        priorHits = Number(hitsRes.rows[0]?.c || 0);
+      }
+      const hitNum = priorHits + 1;
+
+      if (hitNum === 1) {
+        await sendMemberDm(user, guild, {
+          title: `AutoMod Reminder (1/5 in 7d) | ${ruleName}`,
+          description: dmBody || 'Your message was blocked for breaking the server rules. Please stop.',
+          color: 0xd97706,
+          category: 'automod',
+        });
+        actionTaken = 'Hit 1/5 (7d): DM Reminder';
+      } else if (hitNum === 2) {
+        if (isDatabaseConnected()) {
+          await query(
+            `INSERT INTO mod_cases (user_id, user_tag, mod_id, mod_tag, action, reason, active)
+             VALUES ($1, $2, $3, 'AutoMod', 'warn', $4, TRUE)`,
+            [user.id, user.tag, guild.client.user.id, `Discord AutoMod (${ruleName}) - 2nd trigger in 7d`]
+          ).catch(() => {});
+        }
+        await sendMemberDm(user, guild, {
+          title: `AutoMod Warning (2/5 in 7d) | ${ruleName}`,
+          description: dmBody || 'Your message was blocked and a warning has been added to your record.',
+          color: 0xd97706,
+          category: 'automod',
+        });
+        const escOutcome = await checkWarnEscalation(guild, member, user, automodCfg);
+        actionTaken = escOutcome ? `Hit 2/5 (7d): Warned -> ${escOutcome}` : 'Hit 2/5 (7d): Warned + DM';
+      } else if (hitNum === 3) {
+        if (member?.moderatable) {
+          await member.timeout(24 * 60 * 60 * 1000, `Discord AutoMod (${ruleName}) - 3rd trigger in 7d`).catch(() => {});
+        }
+        await sendMemberDm(user, guild, {
+          title: `AutoMod Timeout 1d (3/5 in 7d) | ${ruleName}`,
+          description: dmBody || 'You have been timed out for 1 day due to repeated AutoMod triggers.',
+          color: 0xea580c,
+          category: 'automod',
+        });
+        actionTaken = 'Hit 3/5 (7d): Timeout 1d + DM';
+      } else if (hitNum === 4) {
+        if (member?.moderatable) {
+          await member.timeout(3 * 24 * 60 * 60 * 1000, `Discord AutoMod (${ruleName}) - 4th trigger in 7d`).catch(() => {});
+        }
+        await sendMemberDm(user, guild, {
+          title: `AutoMod Timeout 3d (4/5 in 7d) | ${ruleName}`,
+          description: dmBody || 'You have been timed out for 3 days due to repeated AutoMod triggers. Next trigger is a ban.',
+          color: 0xb91c1c,
+          category: 'automod',
+        });
+        actionTaken = 'Hit 4/5 (7d): Timeout 3d + DM';
+      } else {
+        await sendMemberDm(user, guild, {
+          title: `AutoMod Ban (5/5 in 7d) | ${ruleName}`,
+          description: 'You have been banned for reaching 5 AutoMod violations within 7 days.',
+          color: 0xb91c1c,
+          category: 'automod',
+        });
+        if (member?.bannable) {
+          await member.ban({ reason: `Discord AutoMod (${ruleName}) - 5+ triggers in 7d` }).catch(() => {});
+        }
+        if (isDatabaseConnected()) {
+          await query(
+            `INSERT INTO mod_cases (user_id, user_tag, mod_id, mod_tag, action, reason, active)
+             VALUES ($1, $2, $3, 'AutoMod', 'ban', $4, TRUE)`,
+            [user.id, user.tag, guild.client.user.id, `Discord AutoMod (${ruleName}) - 5+ triggers in 7d`]
+          ).catch(() => {});
+        }
+        actionTaken = `Hit ${hitNum}/5 (7d): Banned`;
+      }
+    }
+  }
+
+  if (isDatabaseConnected()) {
+    await query(
+      `INSERT INTO automod_logs
+         (user_id, user_tag, channel_id, channel_name, rule_type, trigger_reason, matched_detail, action_taken, message_content)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+      [
+        user.id,
+        user.tag,
+        execution.channelId || null,
+        channel?.name || null,
+        ruleKey,
+        ruleName,
+        matchedDetail,
+        actionTaken,
+        content,
+      ]
+    ).catch(() => {});
+  }
+
+  await sendAuditLog(guild.client, 'automodLogs', {
+    title: `Discord AutoMod | ${ruleName}`,
+    color: actionTaken.includes('Ban') || actionTaken.includes('Kick') ? 0xb91c1c : 0xd97706,
+    fields: [
+      { name: 'Member', value: `${user.tag} (${user.id})`, inline: true },
+      ...(execution.channelId ? [{ name: 'Channel', value: `<#${execution.channelId}>`, inline: true }] : []),
+      { name: 'Follow-Up Action', value: actionTaken, inline: true },
+      ...(matchedKeyword ? [{ name: 'Matched', value: `\`${String(matchedKeyword).slice(0, 200)}\``, inline: false }] : []),
+      ...(content ? [{ name: 'Message Content', value: content.slice(0, 1000), inline: false }] : []),
+    ],
+  });
+}
