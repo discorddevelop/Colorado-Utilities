@@ -389,6 +389,7 @@ export async function openTicketForUser(
     ticketNumber = Number(seq.rows[0]?.next_num || 1);
   }
 
+  const padded = String(ticketNumber).padStart(4, '0');
   const firstCatWord =
     String(category || 'ticket')
       .trim()
