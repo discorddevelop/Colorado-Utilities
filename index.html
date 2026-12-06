@@ -549,8 +549,35 @@
       <section id="tab-automod" class="tab-panel" aria-label="Automod" hidden>
         <div class="panel-stack">
         <section class="section-block">
-          <h2>Automatic Moderation</h2>
-          <p class="subtitle">Configured Bot Admins are exempt from automod triggers.</p>
+          <div class="section-top">
+            <div>
+              <h2>Discord AutoMod Follow-Up Punishments</h2>
+              <p class="subtitle">Listens to Discord's built-in AutoMod rules and automatically applies follow-up DMs, warnings, timeouts, kicks, or bans. Rules auto-match by name or can be linked to an exact Discord AutoMod rule below.</p>
+            </div>
+            <button type="button" class="btn btn-secondary btn-sm" id="am-discord-refresh-btn">Sync Discord Rules</button>
+          </div>
+          <label class="checkbox-row"><input type="checkbox" id="am-discord-enabled"><span>Enable Discord AutoMod Follow-Up Punishments</span></label>
+
+          <div id="am-discord-rules-list" class="custom-dot-list" style="margin-top:12px">
+            <p class="empty-state">Loading Discord AutoMod rule mappings...</p>
+          </div>
+        </section>
+
+        <section class="section-block">
+          <h2>Rolling Warn Escalation</h2>
+          <p class="subtitle">Automatically notifies and bans members who accumulate too many warnings within a rolling window.</p>
+          <label class="checkbox-row"><input type="checkbox" id="am-esc-enabled"><span>Enable Rolling Warn Escalation</span></label>
+          <div class="form-grid" style="margin-top:12px">
+            <div class="field-group"><label for="am-esc-window">Rolling Window (days)</label><input type="number" id="am-esc-window" class="input-control" min="1" max="365"></div>
+            <div class="field-group"><label for="am-esc-notice">First DM Reminder At (warns)</label><input type="number" id="am-esc-notice" class="input-control" min="1" max="20"></div>
+            <div class="field-group"><label for="am-esc-final">Final DM Warning At (warns)</label><input type="number" id="am-esc-final" class="input-control" min="1" max="25"></div>
+            <div class="field-group"><label for="am-esc-ban">Auto-Ban At (warns)</label><input type="number" id="am-esc-ban" class="input-control" min="2" max="30"></div>
+          </div>
+        </section>
+
+        <section class="section-block">
+          <h2>Bot Message Automod (Optional)</h2>
+          <p class="subtitle">Configured Bot Admins are exempt from automod triggers. Leave disabled if Discord's built-in AutoMod handles all message filtering.</p>
 
           <div class="toggle-grid">
             <label class="checkbox-row"><input type="checkbox" id="am-enabled"><span>Enable Automod Master Switch</span></label>
@@ -601,12 +628,19 @@
               <label class="sr-only" for="am-log-rule">Filter by rule</label>
               <select id="am-log-rule" class="input-control">
                 <option value="all">All Rules</option>
-                <option value="word_filter">Word Filter</option>
-                <option value="invite">Discord Invites</option>
-                <option value="spam">Message Spam</option>
-                <option value="duplicate">Duplicate Spam</option>
-                <option value="mass_mention">Mass Mention</option>
-                <option value="anti_raid">Anti-Raid</option>
+                <option value="scam_nuker">Scam Nuker</option>
+                <option value="hard_keywords">Hard Custom Keywords</option>
+                <option value="medium_keywords">Medium Custom Keywords</option>
+                <option value="soft_keywords">Soft Custom Keywords</option>
+                <option value="markdown_spam">Spoiler / Markdown / Staff Ping</option>
+                <option value="non_english">Non-English / Regex</option>
+                <option value="member_profile">Member Profiles</option>
+                <option value="word_filter">Bot Word Filter</option>
+                <option value="invite">Bot Discord Invites</option>
+                <option value="spam">Bot Message Spam</option>
+                <option value="duplicate">Bot Duplicate Spam</option>
+                <option value="mass_mention">Bot Mass Mention</option>
+                <option value="anti_raid">Bot Anti-Raid</option>
               </select>
               <label class="sr-only" for="am-log-search">Search flagged messages</label>
               <input type="search" id="am-log-search" class="input-control" placeholder="Search message, user, or matched word...">

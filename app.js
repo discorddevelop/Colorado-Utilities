@@ -21,6 +21,8 @@ const state = {
   ticketCategoryRoles: {},
   panels: {},
   activePanelKey: 'verification',
+  discordAutomodRules: [],
+  liveDiscordAutomodRules: [],
 };
 
 const el = (id) => document.getElementById(id);
@@ -672,6 +674,17 @@ function hydrateSettingsForm() {
   el('am-raid-window').value = am.raidWindowSec ?? 15;
   el('am-max-mentions').value = am.maxMentions ?? 5;
   el('am-filtered-words').value = (am.filteredWords || []).join(', ');
+  el('am-discord-enabled').checked = am.discordAutomodEnabled !== false;
+  state.discordAutomodRules = Array.isArray(am.discordRules)
+    ? am.discordRules.map((r) => ({ ...r, matchKeywords: Array.isArray(r.matchKeywords) ? [...r.matchKeywords] : [] }))
+    : [];
+  const esc = am.warnEscalation || {};
+  el('am-esc-enabled').checked = esc.enabled !== false;
+  el('am-esc-window').value = esc.windowDays ?? 30;
+  el('am-esc-notice').value = esc.noticeAt ?? 2;
+  el('am-esc-final').value = esc.finalWarningAt ?? 4;
+  el('am-esc-ban').value = esc.banAt ?? 5;
+  renderDiscordAutomodRules();
 
   const tk = s.tickets || {};
   el('tk-enabled').checked = Boolean(tk.enabled);
@@ -1206,6 +1219,15 @@ async function saveSettings() {
         allowInvitesInTickets: el('am-invite-tickets').checked,
         wordFilter: el('am-words').checked,
         filteredWords: el('am-filtered-words').value,
+        discordAutomodEnabled: el('am-discord-enabled').checked,
+        discordRules: state.discordAutomodRules,
+        warnEscalation: {
+          enabled: el('am-esc-enabled').checked,
+          windowDays: Number(el('am-esc-window').value) || 30,
+          noticeAt: Number(el('am-esc-notice').value) || 2,
+          finalWarningAt: Number(el('am-esc-final').value) || 4,
+          banAt: Number(el('am-esc-ban').value) || 5,
+        },
       },
       tickets: {
         enabled: el('tk-enabled').checked,
@@ -1301,6 +1323,91 @@ async function saveCommandPermissions() {
   }
 }
 
+const AUTOMOD_MODE_OPTIONS = [
+  ['log_only', 'Log Only (No Follow-Up Punishment)'],
+  ['dm_only', 'Send DM Notice Only'],
+  ['warn', 'Add Warning + DM (triggers 30d Warn Escalation)'],
+  ['timeout', 'Timeout Member + DM'],
+  ['kick', 'Kick Member + DM'],
+  ['ban', 'Ban Member + DM'],
+  ['escalate_medium', '7-Day Escalation (1:DM -> 2:Warn -> 3:1d -> 4:3d -> 5:Ban)'],
+];
+
+function renderDiscordAutomodRules() {
+  const container = el('am-discord-rules-list');
+  if (!container) return;
+  const rules = state.discordAutomodRules || [];
+  if (!rules.length) {
+    container.innerHTML = '<p class="empty-state">No Discord AutoMod rules configured.</p>';
+    return;
+  }
+
+  const live = state.liveDiscordAutomodRules || [];
+  const readOnly = state.sectionPermissions.automod?.view && !state.sectionPermissions.automod?.edit;
+
+  container.innerHTML = '';
+  rules.forEach((rule) => {
+    const card = document.createElement('div');
+    card.className = 'dot-builtin-row';
+
+    const liveOpts = [
+      '<option value="">Auto-match by rule name</option>',
+      ...live.map(
+        (lr) =>
+          `<option value="${escapeHtml(lr.id)}" ${lr.id === rule.discordRuleId ? 'selected' : ''}>${escapeHtml(lr.name)}${lr.enabled ? '' : ' (disabled)'}</option>`
+      ),
+    ].join('');
+
+    const modeOpts = AUTOMOD_MODE_OPTIONS.map(
+      ([val, label]) => `<option value="${val}" ${val === rule.mode ? 'selected' : ''}>${escapeHtml(label)}</option>`
+    ).join('');
+
+    card.innerHTML = `
+      <div class="dot-builtin-top" style="grid-template-columns:1fr 220px 260px">
+        <div>
+          <label class="checkbox-row" style="margin:0">
+            <input type="checkbox" class="am-rule-enabled" ${rule.enabled !== false ? 'checked' : ''} ${readOnly ? 'disabled' : ''}>
+            <span class="dot-cmd-name">${escapeHtml(rule.label)}</span>
+          </label>
+          <p class="dot-desc">Auto-matches rule names containing: <code>${escapeHtml((rule.matchKeywords || []).join(', ') || rule.key)}</code></p>
+        </div>
+        <select class="input-control am-rule-discord-id" aria-label="Linked Discord AutoMod Rule" ${readOnly ? 'disabled' : ''}>${liveOpts}</select>
+        <select class="input-control am-rule-mode" aria-label="Follow-up punishment" ${readOnly ? 'disabled' : ''}>${modeOpts}</select>
+      </div>
+      <div class="field-group" style="margin:0">
+        <label style="font-size:12px">DM Message sent to member (when action includes a DM)</label>
+        <textarea class="input-control am-rule-dm" rows="2" ${readOnly ? 'disabled' : ''}>${escapeHtml(rule.dmMessage || '')}</textarea>
+      </div>
+    `;
+
+    card.querySelector('.am-rule-enabled').addEventListener('change', (e) => {
+      rule.enabled = e.target.checked;
+    });
+    card.querySelector('.am-rule-discord-id').addEventListener('change', (e) => {
+      rule.discordRuleId = e.target.value;
+    });
+    card.querySelector('.am-rule-mode').addEventListener('change', (e) => {
+      rule.mode = e.target.value;
+    });
+    card.querySelector('.am-rule-dm').addEventListener('input', (e) => {
+      rule.dmMessage = e.target.value;
+    });
+
+    container.appendChild(card);
+  });
+}
+
+async function loadLiveDiscordAutomodRules() {
+  if (state.sectionPermissions.automod?.view === false) return;
+  try {
+    const data = await apiFetch('/api/admin/discord-automod-rules');
+    state.liveDiscordAutomodRules = Array.isArray(data.rules) ? data.rules : [];
+    renderDiscordAutomodRules();
+  } catch {
+    // Non-fatal if bot is offline or missing ManageGuild.
+  }
+}
+
 async function loadAutomodLogs() {
   const tbody = el('am-logs-body');
   if (!tbody) return;
@@ -1357,6 +1464,7 @@ function switchTab(name) {
     syncTranscriptsFrame(false);
   }
   if (name === 'automod') {
+    loadLiveDiscordAutomodRules();
     loadAutomodLogs();
   }
 }
@@ -1968,6 +2076,7 @@ function bindEvents() {
   el('role-preview-exit-btn').addEventListener('click', exitPreview);
   el('preview-denied-exit-btn').addEventListener('click', exitPreview);
 
+  el('am-discord-refresh-btn')?.addEventListener('click', loadLiveDiscordAutomodRules);
   el('am-log-rule')?.addEventListener('change', loadAutomodLogs);
   el('am-log-refresh-btn')?.addEventListener('click', loadAutomodLogs);
   let amSearchTimer = null;
