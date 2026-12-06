@@ -106,6 +106,10 @@ export async function applyStaffRankChange(guild, member, targetRank, actorUser,
 
   const current = getCurrentStaffRank(member);
   const auditReason = `${direction === 'demote' ? 'Demoted' : 'Promoted'} by ${actorUser.tag}: ${reason}`;
+  const teamNeedsUpdate =
+    !current ||
+    current.rank.teamId !== targetRank.teamId ||
+    !member.roles.cache.has(targetRank.teamId);
 
   const toRemove = [];
   for (const rId of STAFF_RANK_IDS) {
@@ -115,16 +119,21 @@ export async function applyStaffRankChange(guild, member, targetRank, actorUser,
       if (r && !r.managed && r.position < botHighest) toRemove.push(rId);
     }
   }
-  for (const tId of STAFF_TEAM_ROLE_IDS) {
-    if (tId === targetRank.teamId) continue;
-    if (member.roles.cache.has(tId)) {
-      const r = guild.roles.cache.get(tId);
-      if (r && !r.managed && r.position < botHighest) toRemove.push(tId);
+  if (teamNeedsUpdate) {
+    for (const tId of STAFF_TEAM_ROLE_IDS) {
+      if (tId === targetRank.teamId) continue;
+      if (member.roles.cache.has(tId)) {
+        const r = guild.roles.cache.get(tId);
+        if (r && !r.managed && r.position < botHighest) toRemove.push(tId);
+      }
     }
   }
 
   const toAdd = [];
-  for (const addId of [targetRank.id, targetRank.teamId, STAFF_TEAM_ROLE_ID]) {
+  const candidateAdds = teamNeedsUpdate
+    ? [targetRank.id, targetRank.teamId, STAFF_TEAM_ROLE_ID]
+    : [targetRank.id, STAFF_TEAM_ROLE_ID];
+  for (const addId of candidateAdds) {
     if (!addId || member.roles.cache.has(addId)) continue;
     const r = guild.roles.cache.get(addId);
     if (r && !r.managed && r.position < botHighest) toAdd.push(addId);

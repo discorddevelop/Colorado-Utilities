@@ -221,6 +221,20 @@ export const commands = [
         .setColor(0x10b981)
         .setTimestamp();
 
+      const promoChId = getConfig().settings?.channels?.promotions || '';
+      if (promoChId) {
+        const promoCh =
+          interaction.guild.channels.cache.get(promoChId) ||
+          (await interaction.guild.channels.fetch(promoChId).catch(() => null));
+        if (promoCh && promoCh.isTextBased()) {
+          await promoCh.send({ content: `<@${user.id}>`, embeds: [embed] });
+          return interaction.reply({
+            content: `Promoted **${user.tag}** to **${target.rank.name}** and posted in <#${promoCh.id}>.`,
+            ephemeral: true,
+          });
+        }
+      }
+
       return interaction.reply({ content: `<@${user.id}>`, embeds: [embed] });
     },
   },
@@ -229,19 +243,19 @@ export const commands = [
     defaultAccess: 'admin',
     data: new SlashCommandBuilder()
       .setName('demote')
-      .setDescription('Demote a staff member to a lower staff rank (auto-removes their old rank)')
+      .setDescription('Demote a staff member to a lower staff rank (auto-removes their higher rank)')
       .addUserOption((o) => o.setName('member').setDescription('Staff member to demote').setRequired(true))
       .addStringOption((o) =>
         o
-          .setName('rank')
-          .setDescription('New lower staff rank (only shows ranks below their current rank)')
+          .setName('new_rank')
+          .setDescription('Their new lower staff rank (only shows ranks below their current rank)')
           .setAutocomplete(true)
           .setRequired(true)
       )
       .addStringOption((o) => o.setName('reason').setDescription('Reason for demotion').setRequired(false)),
     async autocomplete(interaction) {
       const focused = interaction.options.getFocused(true);
-      if (focused.name !== 'rank') return interaction.respond([]);
+      if (focused.name !== 'new_rank') return interaction.respond([]);
       const memberId = interaction.options.get('member')?.value || null;
       const member = memberId
         ? interaction.guild.members.cache.get(memberId) || (await interaction.guild.members.fetch(memberId).catch(() => null))
@@ -252,7 +266,7 @@ export const commands = [
     },
     async execute(interaction) {
       const user = interaction.options.getUser('member', true);
-      const rankInput = interaction.options.getString('rank', true);
+      const rankInput = interaction.options.getString('new_rank', true);
       const reason = interaction.options.getString('reason')?.trim() || 'Staff demotion';
       const member = await interaction.guild.members.fetch(user.id).catch(() => null);
       if (!member) return interaction.reply({ content: 'Member not found in this server.', ephemeral: true });
@@ -366,72 +380,6 @@ export const commands = [
           ephemeral: true,
         });
       }
-    },
-  },
-  {
-    category: 'Staff',
-    defaultAccess: 'admin',
-    data: new SlashCommandBuilder()
-      .setName('staff-promote')
-      .setDescription('Promote a staff member to a new role')
-      .addUserOption((o) => o.setName('member').setDescription('Staff member').setRequired(true))
-      .addRoleOption((o) => o.setName('role').setDescription('Role to grant').setRequired(true))
-      .addStringOption((o) => o.setName('reason').setDescription('Promotion reason').setRequired(false)),
-    async execute(interaction) {
-      const user = interaction.options.getUser('member', true);
-      const role = interaction.options.getRole('role', true);
-      const reason = interaction.options.getString('reason') || 'Staff promotion';
-      const member = await interaction.guild.members.fetch(user.id).catch(() => null);
-      if (!member) return interaction.reply({ content: 'Member not found.', ephemeral: true });
-
-      await member.roles.add(role.id, `Promoted by ${interaction.user.tag}: ${reason}`);
-      await recordStaffAction(user, interaction.user, 'promote', `Promoted to ${role.name}: ${reason}`);
-
-      await sendAuditLog(interaction.client, 'staffLogs', {
-        title: 'Staff Promotion',
-        fields: [
-          { name: 'Member', value: `<@${user.id}> (${user.tag})`, inline: true },
-          { name: 'New Role', value: role.name, inline: true },
-          { name: 'By', value: interaction.user.tag, inline: true },
-          { name: 'Reason', value: reason, inline: false },
-        ],
-        color: 0x10b981,
-      });
-
-      return interaction.reply(`Promoted **${user.tag}** to **${role.name}**.`);
-    },
-  },
-  {
-    category: 'Staff',
-    defaultAccess: 'admin',
-    data: new SlashCommandBuilder()
-      .setName('staff-demote')
-      .setDescription('Demote a staff member by removing a role')
-      .addUserOption((o) => o.setName('member').setDescription('Staff member').setRequired(true))
-      .addRoleOption((o) => o.setName('role').setDescription('Role to remove').setRequired(true))
-      .addStringOption((o) => o.setName('reason').setDescription('Demotion reason').setRequired(false)),
-    async execute(interaction) {
-      const user = interaction.options.getUser('member', true);
-      const role = interaction.options.getRole('role', true);
-      const reason = interaction.options.getString('reason') || 'Staff demotion';
-      const member = await interaction.guild.members.fetch(user.id).catch(() => null);
-      if (!member) return interaction.reply({ content: 'Member not found.', ephemeral: true });
-
-      await member.roles.remove(role.id, `Demoted by ${interaction.user.tag}: ${reason}`);
-      await recordStaffAction(user, interaction.user, 'demote', `Removed ${role.name}: ${reason}`);
-
-      await sendAuditLog(interaction.client, 'staffLogs', {
-        title: 'Staff Demotion',
-        fields: [
-          { name: 'Member', value: `<@${user.id}> (${user.tag})`, inline: true },
-          { name: 'Removed Role', value: role.name, inline: true },
-          { name: 'By', value: interaction.user.tag, inline: true },
-          { name: 'Reason', value: reason, inline: false },
-        ],
-        color: 0xd97706,
-      });
-
-      return interaction.reply(`Demoted **${user.tag}** (removed **${role.name}**).`);
     },
   },
   {
