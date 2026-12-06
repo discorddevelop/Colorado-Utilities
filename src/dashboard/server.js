@@ -110,6 +110,8 @@ export function createDashboardApp(client) {
     allowedHeaders: ['Content-Type', 'Authorization'],
   });
 
+  app.use('/auth/admin', adminCors);
+
   app.get('/health', (_req, res) => {
     res.json({
       ok: true,
