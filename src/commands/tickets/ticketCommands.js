@@ -3,35 +3,10 @@ import {
   closeTicketChannel,
   generateTranscriptAttachment,
   isTicketChannel,
-  openTicketForUser,
   reopenTicketChannel,
 } from '../../utils/ticketHelper.js';
 
 export const commands = [
-  {
-    category: 'Tickets',
-    defaultAccess: 'everyone',
-    data: new SlashCommandBuilder()
-      .setName('ticket')
-      .setDescription('Open a private support ticket')
-      .addStringOption((o) => o.setName('category').setDescription('Ticket category').setRequired(false))
-      .addStringOption((o) => o.setName('reason').setDescription('Brief summary of your issue').setRequired(false))
-      .addUserOption((o) => o.setName('reported_staff').setDescription('Staff member being reported (will be denied access to this ticket)').setRequired(false)),
-    async execute(interaction) {
-      const category = interaction.options.getString('category') || 'General Support';
-      const reason = interaction.options.getString('reason') || 'No reason provided';
-      const reportedUser = interaction.options.getUser('reported_staff');
-      await interaction.deferReply({ ephemeral: true });
-      const deniedMember = reportedUser
-        ? await interaction.guild.members.fetch(reportedUser.id).catch(() => null)
-        : null;
-      const { channel, ticketNumber } = await openTicketForUser(interaction.guild, interaction.user, category, reason, {
-        deniedMember,
-        reportedInput: reportedUser?.tag || null,
-      });
-      return interaction.editReply(`Ticket #${ticketNumber} opened: <#${channel.id}>`);
-    },
-  },
   {
     category: 'Tickets',
     defaultAccess: 'staff',
