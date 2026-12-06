@@ -1,3 +1,4 @@
+import { AutoModerationRuleTriggerType } from 'discord.js';
 import { APP_CONFIG } from '../config.js';
 import { DEFAULT_DISCORD_AUTOMOD_RULES, DEFAULT_WARN_ESCALATION, getConfig } from '../configStore.js';
 import { isDatabaseConnected, query } from '../db.js';
@@ -24,10 +25,17 @@ function isDuplicateExecution(key) {
   return false;
 }
 
-function matchConfiguredRule(rules, ruleId, ruleName) {
+function matchConfiguredRule(rules, ruleId, ruleName, ruleTriggerType = null) {
   const idStr = String(ruleId || '');
   const byId = rules.find((r) => r.discordRuleId && r.discordRuleId === idStr);
   if (byId) return byId;
+
+  // Discord's Member Profile rule (triggerType 6) is often omitted from guild.autoModerationRules.fetch(),
+  // so match it directly by triggerType.
+  if (ruleTriggerType === AutoModerationRuleTriggerType.MemberProfile || ruleTriggerType === 6) {
+    const profileRule = rules.find((r) => r.key === 'member_profile');
+    if (profileRule) return profileRule;
+  }
 
   const nameLower = String(ruleName || '').toLowerCase();
   if (!nameLower) return null;
@@ -128,16 +136,19 @@ export async function handleDiscordAutoModExecution(execution) {
     member?.user || (await guild.client.users.fetch(execution.userId).catch(() => null));
   if (!user || user.bot) return;
 
+  const isMemberProfileTrigger =
+    execution.ruleTriggerType === AutoModerationRuleTriggerType.MemberProfile || execution.ruleTriggerType === 6;
   const ruleObj =
     guild.autoModerationRules.cache.get(execution.ruleId) ||
     (await guild.autoModerationRules.fetch(execution.ruleId).catch(() => null));
-  const ruleName = ruleObj?.name || `Rule ${execution.ruleId}`;
+  const ruleName =
+    ruleObj?.name || (isMemberProfileTrigger ? 'Block Words in Member Profile Names' : `Rule ${execution.ruleId}`);
 
   const configuredRules =
     Array.isArray(automodCfg.discordRules) && automodCfg.discordRules.length
       ? automodCfg.discordRules
       : DEFAULT_DISCORD_AUTOMOD_RULES;
-  const matchedCfg = matchConfiguredRule(configuredRules, execution.ruleId, ruleName);
+  const matchedCfg = matchConfiguredRule(configuredRules, execution.ruleId, ruleName, execution.ruleTriggerType);
 
   const channel = execution.channelId
     ? guild.channels.cache.get(execution.channelId) || null
