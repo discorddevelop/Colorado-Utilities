@@ -24,6 +24,7 @@ import {
   evaluateTranscriptAccess,
   getGuildSnapshot,
   getTargetGuild,
+  isConfiguredBotAdmin,
 } from './discordData.js';
 import {
   buildDiscordEmbed,
@@ -551,9 +552,7 @@ export function createDashboardApp(client) {
     req.adminUser = session.user;
     req.adminAccessReason = access.reason;
 
-    const guild = getTargetGuild(client);
-    req.canImpersonate =
-      session.user.id === getDevUserId() || Boolean(guild && guild.ownerId === session.user.id);
+    req.canImpersonate = await isConfiguredBotAdmin(client, session.user.id);
 
     const rawPreviewRole = String(req.headers['x-preview-role-id'] || '').trim();
     if (req.canImpersonate && /^\d{17,22}$/.test(rawPreviewRole)) {

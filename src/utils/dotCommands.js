@@ -110,8 +110,6 @@ export function resolveMemberRank(member, guild) {
     if (match?.[1]) return match[1].trim();
   }
 
-  if (guild && guild.ownerId === member.id) return 'Owner';
-
   const config = getConfig();
   const hierarchyIds = config.settings?.staff?.hierarchyRoleIds || [];
   if (hierarchyIds.length) {

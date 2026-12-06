@@ -76,6 +76,23 @@ export function getGuildSnapshot(client) {
   };
 }
 
+export async function isConfiguredBotAdmin(client, userId) {
+  if (!userId) return false;
+  if (userId === getDevUserId()) return true;
+  const config = getConfig();
+  const botAdmins = config.botAdmins || { roleIds: [], userIds: [] };
+  if (Array.isArray(botAdmins.userIds) && botAdmins.userIds.includes(userId)) return true;
+
+  const guild = getTargetGuild(client);
+  if (!guild) return false;
+  let member = guild.members.cache.get(userId);
+  if (!member) member = await guild.members.fetch(userId).catch(() => null);
+  if (!member) return false;
+  if (botAdmins.minRoleId && hasRoleOrAbove(member, botAdmins.minRoleId)) return true;
+  if (Array.isArray(botAdmins.roleIds) && botAdmins.roleIds.some((rId) => member.roles.cache.has(rId))) return true;
+  return false;
+}
+
 export async function evaluateAdminAccess(client, userId) {
   if (!userId) {
     return { allowed: false, reason: 'Not signed in.' };
@@ -83,6 +100,10 @@ export async function evaluateAdminAccess(client, userId) {
 
   if (userId === getDevUserId()) {
     return { allowed: true, reason: 'Bot Developer' };
+  }
+
+  if (await isConfiguredBotAdmin(client, userId)) {
+    return { allowed: true, reason: 'Bot Admin' };
   }
 
   const config = getConfig();
@@ -213,13 +234,9 @@ export function evaluatePanelSectionPermissionsForRole(client, roleId) {
 export async function evaluatePanelSectionPermissions(client, userId) {
   const result = {};
   const config = getConfig();
-  const devId = getDevUserId();
   const guild = getTargetGuild(client);
 
-  const isDev = userId === devId;
-  const isOwner = Boolean(config.adminAccess?.allowGuildOwner && guild && guild.ownerId === userId);
-
-  if (isDev || isOwner) {
+  if (await isConfiguredBotAdmin(client, userId)) {
     for (const sec of PANEL_SECTIONS) {
       result[sec.id] = { view: true, edit: true };
     }
@@ -259,12 +276,10 @@ export async function evaluatePanelSectionPermissions(client, userId) {
 export async function evaluateTranscriptAccess(client, userId) {
   if (!userId) return { allowed: false, reason: 'Not signed in.' };
   if (userId === getDevUserId()) return { allowed: true, reason: 'Bot Developer' };
+  if (await isConfiguredBotAdmin(client, userId)) return { allowed: true, reason: 'Bot Admin' };
 
   const config = getConfig();
   const guild = getTargetGuild(client);
-  if (config.adminAccess?.allowGuildOwner && guild && guild.ownerId === userId) {
-    return { allowed: true, reason: 'Server Owner' };
-  }
 
   const viewerRoleId = config.settings?.tickets?.transcriptViewerRoleId || '';
   if (viewerRoleId && guild) {

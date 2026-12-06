@@ -44,7 +44,7 @@ export function createDefaultConfig() {
     guildId: DEFAULT_GUILD_ID,
     devUserId: DEFAULT_DEV_USER_ID,
     adminAccess: {
-      allowGuildOwner: true,
+      allowGuildOwner: false,
       minRoleId: '',
       allowedUserIds: [],
       allowedRoleIds: [],

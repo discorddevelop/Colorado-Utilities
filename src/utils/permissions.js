@@ -11,16 +11,9 @@ export function isBotAdmin(member, guild = null) {
   const userId = typeof member === 'string' ? member : member.id;
   if (isDeveloper(userId)) return true;
 
-  const targetGuild = guild || member.guild || null;
-  if (targetGuild && targetGuild.ownerId === userId) return true;
-
   const config = getConfig();
   const botAdmins = config.botAdmins || { roleIds: [], userIds: [] };
-  if (botAdmins.userIds.includes(userId)) return true;
-
-  if (typeof member !== 'string' && member.permissions?.has(PermissionFlagsBits.Administrator)) {
-    return true;
-  }
+  if (Array.isArray(botAdmins.userIds) && botAdmins.userIds.includes(userId)) return true;
 
   if (typeof member !== 'string' && member.roles?.cache) {
     if (botAdmins.minRoleId && hasRoleOrAbove(member, botAdmins.minRoleId)) {
