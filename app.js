@@ -1048,7 +1048,15 @@ function applySectionPermissions() {
         'input, textarea, select, button.ss-trigger, #add-dot-cmd-btn, #embed-save-draft-btn, #embed-post-btn, #embed-repost-one-btn, #embed-repost-all-btn, #embed-add-field-btn'
       )
       .forEach((ctrl) => {
-        if (ctrl.id === 'cmd-cat-filter' || ctrl.id === 'cmd-perm-search' || ctrl.type === 'search') return;
+        if (
+          ctrl.id === 'cmd-cat-filter' ||
+          ctrl.id === 'cmd-perm-search' ||
+          ctrl.id === 'am-log-rule' ||
+          ctrl.id === 'am-log-search' ||
+          ctrl.type === 'search'
+        ) {
+          return;
+        }
         ctrl.disabled = readOnly;
       });
 
@@ -1293,6 +1301,48 @@ async function saveCommandPermissions() {
   }
 }
 
+async function loadAutomodLogs() {
+  const tbody = el('am-logs-body');
+  if (!tbody) return;
+  if (state.sectionPermissions.automod?.view === false) return;
+
+  const ruleType = el('am-log-rule')?.value || 'all';
+  const search = el('am-log-search')?.value?.trim() || '';
+  tbody.innerHTML = '<tr><td colspan="6" class="empty-state">Loading flagged messages...</td></tr>';
+
+  try {
+    const params = new URLSearchParams({ ruleType, search, limit: '100' });
+    const data = await apiFetch(`/api/admin/automod-logs?${params.toString()}`);
+    const rows = Array.isArray(data.logs) ? data.logs : [];
+    if (!rows.length) {
+      tbody.innerHTML = '<tr><td colspan="6" class="empty-state">No flagged messages found.</td></tr>';
+      return;
+    }
+
+    tbody.innerHTML = rows
+      .map((r) => {
+        const ch = r.channel_name ? `#${r.channel_name}` : r.channel_id ? `#${r.channel_id}` : '-';
+        const why = r.matched_detail
+          ? `<strong>${escapeHtml(r.trigger_reason)}</strong><div class="subtitle">${escapeHtml(r.matched_detail)}</div>`
+          : `<strong>${escapeHtml(r.trigger_reason)}</strong>`;
+        const msg = r.message_content ? escapeHtml(r.message_content) : '<span class="subtitle">(no message text)</span>';
+        return `
+          <tr>
+            <td class="mono">${r.created_at ? escapeHtml(new Date(r.created_at).toLocaleString()) : '-'}</td>
+            <td><strong>${escapeHtml(r.user_tag)}</strong><div class="subtitle mono">${escapeHtml(r.user_id)}</div></td>
+            <td class="mono">${escapeHtml(ch)}</td>
+            <td>${why}</td>
+            <td>${escapeHtml(r.action_taken)}</td>
+            <td style="white-space:pre-wrap;word-break:break-word;max-width:360px">${msg}</td>
+          </tr>
+        `;
+      })
+      .join('');
+  } catch (err) {
+    tbody.innerHTML = `<tr><td colspan="6" class="empty-state">Error: ${escapeHtml(err.message)}</td></tr>`;
+  }
+}
+
 function switchTab(name) {
   document.querySelectorAll('.tab-btn').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.tab === name);
@@ -1305,6 +1355,9 @@ function switchTab(name) {
   if (ctxEl) ctxEl.hidden = name === 'transcripts';
   if (name === 'transcripts') {
     syncTranscriptsFrame(false);
+  }
+  if (name === 'automod') {
+    loadAutomodLogs();
   }
 }
 
@@ -1914,6 +1967,14 @@ function bindEvents() {
   };
   el('role-preview-exit-btn').addEventListener('click', exitPreview);
   el('preview-denied-exit-btn').addEventListener('click', exitPreview);
+
+  el('am-log-rule')?.addEventListener('change', loadAutomodLogs);
+  el('am-log-refresh-btn')?.addEventListener('click', loadAutomodLogs);
+  let amSearchTimer = null;
+  el('am-log-search')?.addEventListener('input', () => {
+    clearTimeout(amSearchTimer);
+    amSearchTimer = setTimeout(loadAutomodLogs, 250);
+  });
 
   el('reload-data-btn').addEventListener('click', loadAllData);
   el('save-settings-btn').addEventListener('click', saveSettings);
