@@ -70,7 +70,7 @@ function switchTab(tabName) {
   document.querySelectorAll('.tab-btn').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.tab === tabName);
   });
-  ['overview', 'commands', 'logs', 'errors', 'access', 'backups'].forEach((name) => {
+  ['overview', 'commands', 'logs', 'errors', 'access', 'cleanup', 'backups'].forEach((name) => {
     el(`panel-${name}`).hidden = name !== tabName;
   });
 
@@ -79,6 +79,7 @@ function switchTab(tabName) {
   if (tabName === 'logs') loadLogs();
   if (tabName === 'errors') loadErrors();
   if (tabName === 'access') loadAccess();
+  if (tabName === 'cleanup') loadCleanupRecords();
   if (tabName === 'backups') loadBackups();
 }
 
@@ -581,6 +582,155 @@ function renderPanelPermissionsUI() {
   });
 }
 
+const CLEANUP_SUBFILTERS = {
+  staff_infractions: [
+    ['all', 'All Infractions'],
+    ['warn', 'Warnings'],
+    ['strike', 'Strikes'],
+    ['suspension', 'Suspensions'],
+    ['under_investigation', 'Under Investigation'],
+    ['demotion', 'Demotions'],
+    ['termination', 'Terminations'],
+    ['staff_blacklist', 'Staff Blacklist'],
+    ['revoked_ended', 'Revoked / Ended Only'],
+    ['pending', 'Pending Approval Only'],
+  ],
+  staff_records: [
+    ['all', 'All Staff Records'],
+    ['promote', 'Promotions'],
+    ['demote', 'Demotions'],
+    ['infract', 'Infractions'],
+    ['note', 'Staff Notes'],
+    ['remove', 'Staff Removals'],
+  ],
+  mod_cases: [
+    ['all', 'All Mod Cases'],
+    ['warn', 'Warnings'],
+    ['timeout', 'Timeouts'],
+    ['untimeout', 'Untimeouts'],
+    ['kick', 'Kicks'],
+    ['ban', 'Bans'],
+    ['unban', 'Unbans'],
+  ],
+  staff_loas: [
+    ['all', 'All LOAs'],
+    ['pending', 'Pending'],
+    ['approved', 'Approved'],
+    ['denied', 'Denied'],
+    ['ended', 'Ended'],
+  ],
+  staff_suspensions: [
+    ['all', 'All Suspensions'],
+    ['active', 'Active'],
+    ['restored', 'Restored'],
+  ],
+  investigations: [
+    ['all', 'All Investigations'],
+    ['open', 'Open'],
+    ['cleared', 'Cleared'],
+    ['terminated', 'Terminated'],
+  ],
+  role_requests: [
+    ['all', 'All Role Requests'],
+    ['pending', 'Pending'],
+    ['approved', 'Approved'],
+    ['denied', 'Denied'],
+  ],
+  media_submissions: [
+    ['all', 'All Media Submissions'],
+    ['pending', 'Pending'],
+    ['approved', 'Approved'],
+    ['denied', 'Denied'],
+  ],
+  command_logs: [
+    ['all', 'All Command Logs'],
+    ['ok', 'Succeeded (ok)'],
+    ['error', 'Failed (error)'],
+  ],
+  cached_messages: [['all', 'All Cached Messages']],
+  staff_activity: [['all', 'All Activity Rows']],
+};
+
+const cleanupState = {
+  totalCount: 0,
+  rows: [],
+  selectedIds: new Set(),
+};
+
+function populateCleanupSubfilters() {
+  const cat = el('cleanup-category').value;
+  const opts = CLEANUP_SUBFILTERS[cat] || [['all', 'All']];
+  el('cleanup-subfilter').innerHTML = opts
+    .map(([val, label]) => `<option value="${escapeHtml(val)}">${escapeHtml(label)}</option>`)
+    .join('');
+}
+
+function updateCleanupActionButtons() {
+  const selBtn = el('cleanup-delete-selected-btn');
+  const allBtn = el('cleanup-delete-all-btn');
+  selBtn.textContent = `Delete Selected (${cleanupState.selectedIds.size})`;
+  selBtn.disabled = cleanupState.selectedIds.size === 0;
+  allBtn.textContent = `Delete All Matching (${cleanupState.totalCount})`;
+  allBtn.disabled = cleanupState.totalCount === 0;
+}
+
+async function loadCleanupRecords() {
+  const tbody = el('cleanup-body');
+  const summary = el('cleanup-summary');
+  cleanupState.selectedIds.clear();
+  el('cleanup-select-all').checked = false;
+  updateCleanupActionButtons();
+
+  const category = el('cleanup-category').value;
+  const subFilter = el('cleanup-subfilter').value || 'all';
+  const userId = el('cleanup-user-id').value.trim();
+
+  tbody.innerHTML = '<tr><td colspan="6" class="empty-state">Loading matching records...</td></tr>';
+
+  try {
+    const params = new URLSearchParams({ category, subFilter, userId, limit: '150' });
+    const data = await apiFetch(`/api/dev/records?${params.toString()}`);
+    cleanupState.totalCount = Number(data.totalCount || 0);
+    cleanupState.rows = Array.isArray(data.rows) ? data.rows : [];
+    updateCleanupActionButtons();
+
+    summary.textContent = `Found ${cleanupState.totalCount.toLocaleString()} matching record(s)${cleanupState.totalCount > cleanupState.rows.length ? ` (showing newest ${cleanupState.rows.length})` : ''}.`;
+
+    if (!cleanupState.rows.length) {
+      tbody.innerHTML = '<tr><td colspan="6" class="empty-state">No matching records found.</td></tr>';
+      return;
+    }
+
+    tbody.innerHTML = cleanupState.rows
+      .map(
+        (r) => `
+        <tr>
+          <td><input type="checkbox" class="cleanup-row-cb" data-pk="${escapeHtml(r.pk)}" aria-label="Select record ${escapeHtml(r.pk)}"></td>
+          <td class="mono-cell">${escapeHtml(r.pk)}</td>
+          <td>${escapeHtml(r.user_tag || r.user_id || '-')}${r.user_id ? ` <span class="subtitle">(${escapeHtml(r.user_id)})</span>` : ''}</td>
+          <td class="mono-cell">${escapeHtml(r.type_label || '-')}</td>
+          <td>${escapeHtml(String(r.summary || '').slice(0, 140) || '-')}</td>
+          <td class="mono-cell">${r.created_at ? new Date(r.created_at).toLocaleString() : '-'}</td>
+        </tr>
+      `
+      )
+      .join('');
+
+    tbody.querySelectorAll('.cleanup-row-cb').forEach((cb) => {
+      cb.addEventListener('change', () => {
+        if (cb.checked) cleanupState.selectedIds.add(cb.dataset.pk);
+        else cleanupState.selectedIds.delete(cb.dataset.pk);
+        el('cleanup-select-all').checked =
+          cleanupState.rows.length > 0 && cleanupState.selectedIds.size === cleanupState.rows.length;
+        updateCleanupActionButtons();
+      });
+    });
+  } catch (err) {
+    summary.textContent = `Error: ${err.message}`;
+    tbody.innerHTML = `<tr><td colspan="6" class="empty-state">Error: ${escapeHtml(err.message)}</td></tr>`;
+  }
+}
+
 async function loadBackups() {
   const tbody = el('backups-body');
   try {
@@ -619,6 +769,59 @@ function startPolling() {
 function bindEvents() {
   document.querySelectorAll('.tab-btn').forEach((btn) => {
     btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+  });
+
+  populateCleanupSubfilters();
+  el('cleanup-category').addEventListener('change', () => {
+    populateCleanupSubfilters();
+    loadCleanupRecords();
+  });
+  el('cleanup-subfilter').addEventListener('change', loadCleanupRecords);
+  el('cleanup-load-btn').addEventListener('click', loadCleanupRecords);
+  el('cleanup-my-id-btn').addEventListener('click', () => {
+    if (state.devUserId) {
+      el('cleanup-user-id').value = state.devUserId;
+      loadCleanupRecords();
+    }
+  });
+  el('cleanup-select-all').addEventListener('change', (e) => {
+    const checked = e.target.checked;
+    cleanupState.selectedIds.clear();
+    el('cleanup-body')
+      .querySelectorAll('.cleanup-row-cb')
+      .forEach((cb) => {
+        cb.checked = checked;
+        if (checked) cleanupState.selectedIds.add(cb.dataset.pk);
+      });
+    updateCleanupActionButtons();
+  });
+  el('cleanup-delete-selected-btn').addEventListener('click', async () => {
+    const ids = Array.from(cleanupState.selectedIds);
+    if (!ids.length) return;
+    const category = el('cleanup-category').value;
+    if (!window.confirm(`Permanently delete ${ids.length} selected record(s) from ${category}?`)) return;
+    const res = await apiFetch('/api/dev/records/delete', {
+      method: 'POST',
+      body: JSON.stringify({ category, ids }),
+    });
+    showToast(`Deleted ${res.deletedCount} record(s).`);
+    loadCleanupRecords();
+    loadDbUsage();
+  });
+  el('cleanup-delete-all-btn').addEventListener('click', async () => {
+    if (!cleanupState.totalCount) return;
+    const category = el('cleanup-category').value;
+    const subFilter = el('cleanup-subfilter').value || 'all';
+    const userId = el('cleanup-user-id').value.trim();
+    const scope = `${category}${subFilter !== 'all' ? ` (${subFilter})` : ''}${userId ? ` for user ${userId}` : ' (ALL USERS)'}`;
+    if (!window.confirm(`Permanently delete ALL ${cleanupState.totalCount} matching record(s) in ${scope}?`)) return;
+    const res = await apiFetch('/api/dev/records/delete', {
+      method: 'POST',
+      body: JSON.stringify({ category, subFilter, userId, deleteAllMatching: true }),
+    });
+    showToast(`Deleted ${res.deletedCount} record(s).`);
+    loadCleanupRecords();
+    loadDbUsage();
   });
 
   el('refresh-metrics-btn').addEventListener('click', loadMetrics);
@@ -766,6 +969,7 @@ async function init() {
       return;
     }
 
+    state.devUserId = me.user?.id || '';
     el('dev-user-chip').innerHTML = `
       <img src="${escapeHtml(me.user.avatarUrl)}" alt="" width="24" height="24">
       <span>${escapeHtml(me.user.globalName || me.user.username)}</span>

@@ -34,7 +34,7 @@ import {
   sanitizeEmbedData,
 } from '../utils/embedBuilder.js';
 import { BUILTIN_DOT_COMMAND_LIST } from '../utils/dotCommands.js';
-import { getMessageCacheStats, getPersistedMessageCacheStats } from '../utils/messageCache.js';
+import { clearRamMessageCache, getMessageCacheStats, getPersistedMessageCacheStats } from '../utils/messageCache.js';
 import {
   getConfig,
   getDevUserId,
@@ -427,6 +427,252 @@ export function createDashboardApp(client) {
       await clearCommandLogs();
       res.json({ ok: true });
     } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // --- Developer Database Cleanup / Record Deletion ---
+  const CLEANUP_TABLES = {
+    staff_infractions: {
+      table: 'staff_infractions',
+      pk: 'id',
+      pkType: 'bigint',
+      userCol: 'user_id',
+      orderCol: 'id DESC',
+      selectSql: `id::text AS pk, user_id, user_tag, COALESCE(case_code, '#' || id::text) || ' [' || COALESCE(status, CASE WHEN active THEN 'active' ELSE 'ended' END) || '] ' || stage AS type_label, reason AS summary, created_at`,
+      subFilterSql(sf) {
+        if (!sf || sf === 'all') return null;
+        if (sf === 'revoked_ended') return `(active = FALSE OR status IN ('revoked', 'ended'))`;
+        if (sf === 'pending') return `status = 'pending'`;
+        const stages = new Set(['warn', 'strike', 'suspension', 'under_investigation', 'demotion', 'termination', 'staff_blacklist']);
+        if (stages.has(sf)) return { clause: `stage = $`, param: sf };
+        return null;
+      },
+    },
+    staff_records: {
+      table: 'staff_records',
+      pk: 'id',
+      pkType: 'bigint',
+      userCol: 'user_id',
+      orderCol: 'id DESC',
+      selectSql: `id::text AS pk, user_id, user_tag, type AS type_label, details AS summary, created_at`,
+      subFilterSql(sf) {
+        if (!sf || sf === 'all') return null;
+        if (sf === 'infract') return `type LIKE 'infract:%'`;
+        const types = new Set(['promote', 'demote', 'note', 'remove']);
+        if (types.has(sf)) return { clause: `type = $`, param: sf };
+        return null;
+      },
+    },
+    mod_cases: {
+      table: 'mod_cases',
+      pk: 'id',
+      pkType: 'bigint',
+      userCol: 'user_id',
+      orderCol: 'id DESC',
+      selectSql: `id::text AS pk, user_id, user_tag, action AS type_label, COALESCE(reason, '') AS summary, created_at`,
+      subFilterSql(sf) {
+        if (!sf || sf === 'all') return null;
+        const actions = new Set(['warn', 'timeout', 'untimeout', 'kick', 'ban', 'unban']);
+        if (actions.has(sf)) return { clause: `action = $`, param: sf };
+        return null;
+      },
+    },
+    staff_loas: {
+      table: 'staff_loas',
+      pk: 'id',
+      pkType: 'bigint',
+      userCol: 'user_id',
+      orderCol: 'id DESC',
+      selectSql: `id::text AS pk, user_id, user_tag, status || ' (' || duration || ')' AS type_label, reason AS summary, created_at`,
+      subFilterSql(sf) {
+        if (!sf || sf === 'all') return null;
+        const statuses = new Set(['pending', 'approved', 'denied', 'ended']);
+        if (statuses.has(sf)) return { clause: `status = $`, param: sf };
+        return null;
+      },
+    },
+    staff_suspensions: {
+      table: 'staff_suspensions',
+      pk: 'id',
+      pkType: 'bigint',
+      userCol: 'user_id',
+      orderCol: 'id DESC',
+      selectSql: `id::text AS pk, user_id, user_tag, CASE WHEN restored THEN 'restored' ELSE 'active' END AS type_label, COALESCE(reason, '') AS summary, created_at`,
+      subFilterSql(sf) {
+        if (sf === 'active') return `restored = FALSE`;
+        if (sf === 'restored') return `restored = TRUE`;
+        return null;
+      },
+    },
+    investigations: {
+      table: 'investigations',
+      pk: 'id',
+      pkType: 'bigint',
+      userCol: 'user_id',
+      orderCol: 'id DESC',
+      selectSql: `id::text AS pk, user_id, user_tag, status AS type_label, COALESCE(reason, '') AS summary, created_at`,
+      subFilterSql(sf) {
+        if (!sf || sf === 'all') return null;
+        const statuses = new Set(['open', 'cleared', 'terminated']);
+        if (statuses.has(sf)) return { clause: `status = $`, param: sf };
+        return null;
+      },
+    },
+    role_requests: {
+      table: 'role_requests',
+      pk: 'id',
+      pkType: 'bigint',
+      userCol: 'user_id',
+      orderCol: 'id DESC',
+      selectSql: `id::text AS pk, user_id, user_tag, status AS type_label, role_name || COALESCE(' - ' || reason, '') AS summary, created_at`,
+      subFilterSql(sf) {
+        if (!sf || sf === 'all') return null;
+        const statuses = new Set(['pending', 'approved', 'denied']);
+        if (statuses.has(sf)) return { clause: `status = $`, param: sf };
+        return null;
+      },
+    },
+    media_submissions: {
+      table: 'media_submissions',
+      pk: 'id',
+      pkType: 'bigint',
+      userCol: 'user_id',
+      orderCol: 'id DESC',
+      selectSql: `id::text AS pk, user_id, user_tag, status AS type_label, caption AS summary, created_at`,
+      subFilterSql(sf) {
+        if (!sf || sf === 'all') return null;
+        const statuses = new Set(['pending', 'approved', 'denied']);
+        if (statuses.has(sf)) return { clause: `status = $`, param: sf };
+        return null;
+      },
+    },
+    command_logs: {
+      table: 'command_logs',
+      pk: 'id',
+      pkType: 'bigint',
+      userCol: 'user_id',
+      orderCol: 'id DESC',
+      selectSql: `id::text AS pk, user_id, user_tag, status || ' | ' || command_name AS type_label, COALESCE(error_message, '') AS summary, executed_at AS created_at`,
+      subFilterSql(sf) {
+        if (sf === 'ok' || sf === 'error') return { clause: `status = $`, param: sf };
+        return null;
+      },
+    },
+    cached_messages: {
+      table: 'cached_messages',
+      pk: 'message_id',
+      pkType: 'text',
+      userCol: 'author_id',
+      orderCol: 'updated_at DESC',
+      selectSql: `message_id AS pk, COALESCE(author_id, '') AS user_id, COALESCE(author_tag, '') AS user_tag, 'msg #' || channel_id AS type_label, LEFT(content, 180) AS summary, updated_at AS created_at`,
+      subFilterSql() {
+        return null;
+      },
+    },
+    staff_activity: {
+      table: 'staff_activity',
+      pk: 'user_id',
+      pkType: 'text',
+      userCol: 'user_id',
+      orderCol: 'last_active_at DESC',
+      selectSql: `user_id AS pk, user_id, user_id AS user_tag, 'activity' AS type_label, messages_count || ' msgs | ' || commands_count || ' cmds | ' || voice_minutes || 'm voice' AS summary, last_active_at AS created_at`,
+      subFilterSql() {
+        return null;
+      },
+    },
+  };
+
+  function buildCleanupWhere(spec, { userId = '', subFilter = 'all' }) {
+    const clauses = [];
+    const params = [];
+    const cleanUser = String(userId || '').trim();
+    if (cleanUser) {
+      params.push(cleanUser);
+      clauses.push(`${spec.userCol} = $${params.length}`);
+    }
+    const sf = spec.subFilterSql(String(subFilter || 'all').trim());
+    if (typeof sf === 'string') {
+      clauses.push(sf);
+    } else if (sf && typeof sf === 'object') {
+      params.push(sf.param);
+      clauses.push(`${sf.clause}${params.length}`);
+    }
+    return {
+      whereSql: clauses.length ? `WHERE ${clauses.join(' AND ')}` : '',
+      params,
+    };
+  }
+
+  app.get('/api/dev/records', requireDev, async (req, res) => {
+    if (!isDatabaseConnected()) return res.status(503).json({ error: 'Database unavailable.' });
+    const category = String(req.query.category || 'staff_infractions').trim();
+    const spec = CLEANUP_TABLES[category];
+    if (!spec) return res.status(400).json({ error: 'Invalid category.' });
+
+    const userId = String(req.query.userId || '').trim();
+    const subFilter = String(req.query.subFilter || 'all').trim();
+    const limit = Math.min(Math.max(Number(req.query.limit) || 100, 1), 200);
+
+    try {
+      const { whereSql, params } = buildCleanupWhere(spec, { userId, subFilter });
+      const countRes = await query(`SELECT COUNT(*)::int AS c FROM ${spec.table} ${whereSql}`, params);
+      const rowsRes = await query(
+        `SELECT ${spec.selectSql} FROM ${spec.table} ${whereSql} ORDER BY ${spec.orderCol} LIMIT $${params.length + 1}`,
+        [...params, limit]
+      );
+      res.json({
+        category,
+        totalCount: Number(countRes.rows[0]?.c || 0),
+        rows: rowsRes.rows,
+      });
+    } catch (err) {
+      logError('devApi', err, { route: '/api/dev/records', category });
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.post('/api/dev/records/delete', requireDev, async (req, res) => {
+    if (!isDatabaseConnected()) return res.status(503).json({ error: 'Database unavailable.' });
+    const category = String(req.body?.category || '').trim();
+    const spec = CLEANUP_TABLES[category];
+    if (!spec) return res.status(400).json({ error: 'Invalid category.' });
+
+    const userId = String(req.body?.userId || '').trim();
+    const subFilter = String(req.body?.subFilter || 'all').trim();
+    const ids = Array.isArray(req.body?.ids) ? req.body.ids.map((x) => String(x).trim()).filter(Boolean) : [];
+    const deleteAllMatching = Boolean(req.body?.deleteAllMatching);
+
+    if (!ids.length && !deleteAllMatching) {
+      return res.status(400).json({ error: 'Select at least one record or choose Delete All Matching.' });
+    }
+
+    try {
+      let deletedCount = 0;
+      if (ids.length) {
+        const cast = spec.pkType === 'bigint' ? 'bigint[]' : 'text[]';
+        const castIds = spec.pkType === 'bigint' ? ids.filter((x) => /^\d+$/.test(x)) : ids;
+        if (!castIds.length) return res.status(400).json({ error: 'No valid record IDs provided.' });
+        const del = await query(
+          `DELETE FROM ${spec.table} WHERE ${spec.pk} = ANY($1::${cast})`,
+          [castIds]
+        );
+        deletedCount = del.rowCount || 0;
+        if (category === 'cached_messages') clearRamMessageCache(null, castIds);
+      } else {
+        const { whereSql, params } = buildCleanupWhere(spec, { userId, subFilter });
+        const del = await query(`DELETE FROM ${spec.table} ${whereSql}`, params);
+        deletedCount = del.rowCount || 0;
+        if (category === 'cached_messages') clearRamMessageCache(userId || null, null);
+      }
+
+      logInfo(
+        'devCleanup',
+        `Developer deleted ${deletedCount} row(s) from ${category}${userId ? ` for user ${userId}` : ''}${subFilter !== 'all' ? ` (${subFilter})` : ''}.`
+      );
+      res.json({ ok: true, deletedCount });
+    } catch (err) {
+      logError('devApi', err, { route: '/api/dev/records/delete', category });
       res.status(500).json({ error: err.message });
     }
   });

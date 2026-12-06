@@ -39,6 +39,7 @@
       <button type="button" class="tab-btn" data-tab="logs">Runtime Logs <span class="tab-count" id="tab-log-count">0</span></button>
       <button type="button" class="tab-btn" data-tab="errors">Errors <span class="tab-count tab-count-err" id="tab-error-count">0</span></button>
       <button type="button" class="tab-btn" data-tab="access">Admins &amp; Access</button>
+      <button type="button" class="tab-btn" data-tab="cleanup">Data Cleanup</button>
       <button type="button" class="tab-btn" data-tab="backups">Backups</button>
     </nav>
 
@@ -292,6 +293,71 @@
             </div>
           </div>
         </section>
+      </section>
+
+      <section id="panel-cleanup" class="panel" aria-label="Database Cleanup" hidden>
+        <div class="panel-head">
+          <div>
+            <h2>Database Cleanup</h2>
+            <p class="subtitle">Filter and clear specific records by category, type, and Discord User ID. Preview matching rows before deleting.</p>
+          </div>
+          <div class="action-row">
+            <button type="button" class="btn btn-secondary" id="cleanup-load-btn">Load Matching</button>
+            <button type="button" class="btn btn-danger" id="cleanup-delete-selected-btn" disabled>Delete Selected (0)</button>
+            <button type="button" class="btn btn-danger" id="cleanup-delete-all-btn" disabled>Delete All Matching (0)</button>
+          </div>
+        </div>
+
+        <section class="surface-block" style="margin-bottom:16px">
+          <div class="split-sections" style="gap:12px">
+            <div class="field-group" style="margin:0">
+              <label for="cleanup-category">Category</label>
+              <select id="cleanup-category" class="input-control">
+                <option value="staff_infractions">Staff Infractions</option>
+                <option value="staff_records">Staff Action Records (Promotions / Demotions / Notes)</option>
+                <option value="mod_cases">Moderation Cases</option>
+                <option value="staff_loas">Staff LOAs</option>
+                <option value="staff_suspensions">Staff Suspensions</option>
+                <option value="investigations">Investigations (UI)</option>
+                <option value="role_requests">Role Requests</option>
+                <option value="media_submissions">Media Submissions</option>
+                <option value="command_logs">Command Logs</option>
+                <option value="cached_messages">Message Cache</option>
+                <option value="staff_activity">Staff Activity Metrics</option>
+              </select>
+            </div>
+            <div class="field-group" style="margin:0">
+              <label for="cleanup-subfilter">Specific Type / Status</label>
+              <select id="cleanup-subfilter" class="input-control"></select>
+            </div>
+            <div class="field-group" style="margin:0">
+              <label for="cleanup-user-id">Discord User ID (optional, blank = all users)</label>
+              <div class="action-row" style="gap:8px">
+                <input type="text" id="cleanup-user-id" class="input-control mono-cell" placeholder="e.g. 1229353018017841172" style="flex:1">
+                <button type="button" class="btn btn-secondary" id="cleanup-my-id-btn">Use My ID</button>
+              </div>
+            </div>
+          </div>
+          <p class="subtitle" id="cleanup-summary" style="margin-top:10px">Choose a category and optional filters, then click Load Matching.</p>
+        </section>
+
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th style="width:36px"><input type="checkbox" id="cleanup-select-all" aria-label="Select all rows"></th>
+                <th>ID</th>
+                <th>User</th>
+                <th>Type / Status</th>
+                <th>Details</th>
+                <th>Timestamp</th>
+              </tr>
+            </thead>
+            <tbody id="cleanup-body">
+              <tr><td colspan="6" class="empty-state">Click Load Matching to inspect records.</td></tr>
+            </tbody>
+          </table>
+        </div>
       </section>
 
       <section id="panel-backups" class="panel" aria-label="Database Backups" hidden>

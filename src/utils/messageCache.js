@@ -98,6 +98,20 @@ export function deleteCachedMessage(messageId) {
   }
 }
 
+export function clearRamMessageCache(userId = null, messageIds = null) {
+  if (Array.isArray(messageIds) && messageIds.length) {
+    for (const id of messageIds) cache.delete(String(id));
+    return;
+  }
+  if (userId) {
+    for (const [k, v] of cache.entries()) {
+      if (v?.authorId === userId) cache.delete(k);
+    }
+    return;
+  }
+  cache.clear();
+}
+
 export function getMessageCacheStats() {
   return { size: cache.size, max: MAX_CACHED_MESSAGES, indexing: indexingInProgress };
 }
