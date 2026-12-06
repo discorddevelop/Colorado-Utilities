@@ -40,17 +40,6 @@ function isExempt(member, guild, automod) {
   return false;
 }
 
-function normalizeForFilter(text) {
-  return String(text || '')
-    .toLowerCase()
-    .replace(/[@4]/g, 'a')
-    .replace(/[3]/g, 'e')
-    .replace(/[1!|]/g, 'i')
-    .replace(/[0]/g, 'o')
-    .replace(/[$5]/g, 's')
-    .replace(/(.)\1{2,}/g, '$1$1');
-}
-
 export async function runMessageAutomod(message) {
   if (!message?.guild || !message.author || message.author.bot) return false;
 
@@ -89,20 +78,6 @@ export async function runMessageAutomod(message) {
       violation = `Mass mention (${mentionCount} mentions)`;
       ruleType = 'mass_mention';
       matchedDetail = `${mentionCount} mentions (limit: ${maxAllowed})`;
-    }
-  }
-
-  if (!violation && automod.wordFilter && Array.isArray(automod.filteredWords) && automod.filteredWords.length) {
-    const lower = content.toLowerCase();
-    const normalized = normalizeForFilter(content);
-    const matched = automod.filteredWords.find((w) => {
-      const word = String(w || '').trim().toLowerCase();
-      return word && (lower.includes(word) || normalized.includes(word));
-    });
-    if (matched) {
-      violation = 'Filtered language detected';
-      ruleType = 'word_filter';
-      matchedDetail = `Matched word: "${String(matched).trim()}"`;
     }
   }
 
