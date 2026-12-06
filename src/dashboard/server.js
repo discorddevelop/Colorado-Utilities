@@ -22,6 +22,7 @@ import {
   evaluatePanelSectionPermissions,
   evaluatePanelSectionPermissionsForRole,
   evaluateTranscriptAccess,
+  evaluateTranscriptAccessForRole,
   getGuildSnapshot,
   getTargetGuild,
   isConfiguredBotAdmin,
@@ -920,6 +921,15 @@ export function createDashboardApp(client) {
     }
     req.transcriptUser = session.user;
     req.transcriptAccessReason = access.reason;
+
+    const rawPreviewRole = String(req.headers['x-preview-role-id'] || '').trim();
+    if (/^\d{17,22}$/.test(rawPreviewRole) && (await isConfiguredBotAdmin(client, session.user.id))) {
+      const previewAccess = evaluateTranscriptAccessForRole(client, rawPreviewRole);
+      if (!previewAccess.allowed) {
+        return res.status(403).json({ error: previewAccess.reason });
+      }
+      req.transcriptAccessReason = previewAccess.reason;
+    }
     return next();
   }
 

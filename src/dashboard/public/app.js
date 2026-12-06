@@ -552,7 +552,7 @@ function renderPanelPermissionsUI() {
   el('perm-view-role-slot').appendChild(
     createRoleCombobox({
       value: rule.viewMinRoleId || '',
-      emptyLabel: 'None (Owner & User IDs only)',
+      emptyLabel: 'None (Bot Admins & User IDs only)',
       onChange: (val) => {
         rule.viewMinRoleId = val;
       },
@@ -562,7 +562,7 @@ function renderPanelPermissionsUI() {
   el('perm-edit-role-slot').appendChild(
     createRoleCombobox({
       value: rule.editMinRoleId || '',
-      emptyLabel: 'None (Owner & User IDs only)',
+      emptyLabel: 'None (Bot Admins & User IDs only)',
       onChange: (val) => {
         rule.editMinRoleId = val;
       },

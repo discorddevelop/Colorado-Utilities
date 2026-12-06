@@ -157,6 +157,17 @@ export async function evaluateAdminAccess(client, userId) {
   };
 }
 
+function isRoleConfiguredBotAdmin(guild, role) {
+  if (!guild || !role) return false;
+  const botAdmins = getConfig().botAdmins || { roleIds: [], userIds: [] };
+  if (botAdmins.minRoleId) {
+    const minRole = guild.roles.cache.get(botAdmins.minRoleId);
+    if (minRole && role.position >= minRole.position) return true;
+  }
+  if (Array.isArray(botAdmins.roleIds) && botAdmins.roleIds.includes(role.id)) return true;
+  return false;
+}
+
 export function evaluateAdminAccessForRole(client, roleId) {
   const guild = getTargetGuild(client);
   if (!guild) {
@@ -165,6 +176,10 @@ export function evaluateAdminAccessForRole(client, roleId) {
   const role = guild.roles.cache.get(roleId);
   if (!role) {
     return { allowed: false, reason: 'Selected role was not found in this server.', roleName: null };
+  }
+
+  if (isRoleConfiguredBotAdmin(guild, role)) {
+    return { allowed: true, reason: 'Bot Admin Role', roleName: role.name };
   }
 
   const config = getConfig();
@@ -201,6 +216,14 @@ export function evaluatePanelSectionPermissionsForRole(client, roleId) {
   const config = getConfig();
   const guild = getTargetGuild(client);
   const role = guild?.roles?.cache?.get(roleId) || null;
+
+  if (isRoleConfiguredBotAdmin(guild, role)) {
+    for (const sec of PANEL_SECTIONS) {
+      result[sec.id] = { view: true, edit: true };
+    }
+    return result;
+  }
+
   const permsMap = config.panelPermissions || {};
 
   const meetsMinRole = (minRoleId) => {
@@ -229,6 +252,33 @@ export function evaluatePanelSectionPermissionsForRole(client, roleId) {
   }
 
   return result;
+}
+
+export function evaluateTranscriptAccessForRole(client, roleId) {
+  const guild = getTargetGuild(client);
+  if (!guild) return { allowed: false, reason: 'Bot is currently offline.' };
+  const role = guild.roles.cache.get(roleId);
+  if (!role) return { allowed: false, reason: 'Selected role not found.' };
+  if (isRoleConfiguredBotAdmin(guild, role)) return { allowed: true, reason: 'Bot Admin Role' };
+
+  const config = getConfig();
+  const viewerRoleId = config.settings?.tickets?.transcriptViewerRoleId || '';
+  if (viewerRoleId) {
+    const viewerRole = guild.roles.cache.get(viewerRoleId);
+    if (viewerRole && role.position >= viewerRole.position) {
+      return { allowed: true, reason: `${viewerRole.name} & Above` };
+    }
+  }
+
+  const adminAccess = evaluateAdminAccessForRole(client, roleId);
+  if (adminAccess.allowed) {
+    const perms = evaluatePanelSectionPermissionsForRole(client, roleId);
+    if (perms.transcripts?.view !== false) {
+      return { allowed: true, reason: adminAccess.reason };
+    }
+  }
+
+  return { allowed: false, reason: 'This role does not have permission to view ticket transcripts.' };
 }
 
 export async function evaluatePanelSectionPermissions(client, userId) {
