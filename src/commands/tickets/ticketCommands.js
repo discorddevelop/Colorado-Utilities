@@ -1,10 +1,5 @@
 import { PermissionFlagsBits, SlashCommandBuilder } from 'discord.js';
-import {
-  closeTicketChannel,
-  generateTranscriptAttachment,
-  isTicketChannel,
-  reopenTicketChannel,
-} from '../../utils/ticketHelper.js';
+import { closeTicketChannel, isTicketChannel } from '../../utils/ticketHelper.js';
 
 export const commands = [
   {
@@ -22,23 +17,8 @@ export const commands = [
       await interaction.deferReply({ ephemeral: true });
       await closeTicketChannel(interaction.channel, interaction.user, reason);
       return interaction
-        .editReply('Ticket transcript and media archived to the logging channel. Deleting this ticket channel...')
+        .editReply('Ticket transcript and media archived. Deleting this ticket channel...')
         .catch(() => {});
-    },
-  },
-  {
-    category: 'Tickets',
-    defaultAccess: 'staff',
-    data: new SlashCommandBuilder()
-      .setName('ticket-reopen')
-      .setDescription('Reopen a closed ticket and restore opener access'),
-    async execute(interaction) {
-      if (!isTicketChannel(interaction.channel)) {
-        return interaction.reply({ content: 'Run this command inside a ticket channel.', ephemeral: true });
-      }
-      await interaction.deferReply({ ephemeral: true });
-      await reopenTicketChannel(interaction.channel, interaction.user);
-      return interaction.editReply('Ticket reopened.');
     },
   },
   {
@@ -79,21 +59,6 @@ export const commands = [
         [PermissionFlagsBits.ReadMessageHistory]: false,
       });
       return interaction.reply(`Removed <@${user.id}> from this ticket.`);
-    },
-  },
-  {
-    category: 'Tickets',
-    defaultAccess: 'staff',
-    data: new SlashCommandBuilder()
-      .setName('ticket-transcript')
-      .setDescription('Export a text transcript of this ticket channel'),
-    async execute(interaction) {
-      if (!isTicketChannel(interaction.channel)) {
-        return interaction.reply({ content: 'Run this command inside a ticket channel.', ephemeral: true });
-      }
-      await interaction.deferReply();
-      const file = await generateTranscriptAttachment(interaction.channel);
-      return interaction.editReply({ content: 'Ticket transcript generated:', files: [file] });
     },
   },
 ];
