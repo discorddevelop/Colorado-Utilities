@@ -95,8 +95,10 @@
           showError(data.error || 'Discord sign-in failed. Please try again.');
           return;
         }
-        localStorage.setItem(TOKEN_KEY, data.token);
-        sessionStorage.setItem(TOKEN_KEY, data.token);
+        const isAppeal = /\/appeal(\/|\?|$)/i.test(data.returnTo || '');
+        const storageKey = isAppeal ? 'txops_appeal_token' : TOKEN_KEY;
+        localStorage.setItem(storageKey, data.token);
+        sessionStorage.setItem(storageKey, data.token);
         window.location.replace(data.returnTo || '/');
       } catch (err) {
         showError(err?.message || 'Could not reach the authentication server.');

@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Ban Appeal | Texas State Roleplay</title>
+  <link rel="stylesheet" href="/appeal/styles.css">
+</head>
+<body>
+  <main class="shell">
+    <header class="brand-header">
+      <img id="guild-icon" class="guild-icon" alt="" hidden>
+      <div>
+        <h1 id="server-name">Texas State Roleplay</h1>
+        <p class="sub">Ban Appeal Portal</p>
+      </div>
+      <div id="user-bar" class="user-bar" hidden>
+        <div id="user-chip" class="user-chip"></div>
+        <button type="button" id="signout-btn" class="btn btn-secondary">Sign Out</button>
+      </div>
+    </header>
+
+    <div id="banner" class="notice" role="status" hidden></div>
+
+    <!-- Signed Out -->
+    <section id="view-auth" class="card" hidden>
+      <h2>Sign in to check your ban status</h2>
+      <p class="muted">Sign in with your Discord account to verify whether you are banned and submit a ban appeal for staff review.</p>
+      <button type="button" id="signin-btn" class="btn btn-primary btn-full">Sign in with Discord</button>
+    </section>
+
+    <!-- Loading -->
+    <section id="view-loading" class="card" hidden>
+      <p class="muted">Checking your ban status...</p>
+    </section>
+
+    <!-- Not Banned -->
+    <section id="view-not-banned" class="card" hidden>
+      <h2>No Active Ban Found</h2>
+      <p class="muted">Your Discord account is not currently banned from <span id="not-banned-server">this server</span>.</p>
+      <div id="past-appeal-box" class="status-box" hidden></div>
+    </section>
+
+    <!-- Pending Appeal -->
+    <section id="view-pending" class="card" hidden>
+      <h2>Appeal Pending Review</h2>
+      <p class="muted">Your ban appeal (<strong id="pending-id">#0</strong>) has been received and is waiting for staff review. You will receive a Direct Message once a decision is made.</p>
+      <div id="pending-details" class="status-box"></div>
+    </section>
+
+    <!-- Banned & Eligible Form -->
+    <section id="view-form" class="card" hidden>
+      <h2>Submit a Ban Appeal</h2>
+      <p class="muted">Your account is currently banned. Answer all three questions honestly and clearly.</p>
+      <div id="ban-reason-box" class="ban-reason-box" hidden>
+        <span class="label-sm">Recorded Ban Reason</span>
+        <p id="ban-reason-text"></p>
+      </div>
+      <div id="prev-denied-box" class="status-box" hidden></div>
+
+      <form id="appeal-form" class="appeal-form">
+        <div class="field">
+          <label for="f-why-banned">Why were you banned?</label>
+          <textarea id="f-why-banned" rows="4" maxlength="1500" required placeholder="Explain what led to your ban..."></textarea>
+        </div>
+        <div class="field">
+          <label for="f-why-unban">Why should your ban be removed?</label>
+          <textarea id="f-why-unban" rows="4" maxlength="1500" required placeholder="Explain why you believe your ban should be lifted..."></textarea>
+        </div>
+        <div class="field">
+          <label for="f-how-prevent">How will you prevent this from happening in the future?</label>
+          <textarea id="f-how-prevent" rows="4" maxlength="1500" required placeholder="Explain what steps you will take to avoid breaking the rules again..."></textarea>
+        </div>
+        <button type="submit" id="submit-btn" class="btn btn-primary btn-full">Submit Ban Appeal</button>
+      </form>
+    </section>
+  </main>
+
+  <script src="/config.js"></script>
+  <script src="/appeal/app.js"></script>
+</body>
+</html>
