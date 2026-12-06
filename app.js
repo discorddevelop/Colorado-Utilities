@@ -667,13 +667,11 @@ function hydrateSettingsForm() {
   el('am-mention').checked = Boolean(am.antiMassMention);
   el('am-invite').checked = Boolean(am.antiInvite);
   el('am-invite-tickets').checked = am.allowInvitesInTickets !== false;
-  el('am-words').checked = Boolean(am.wordFilter);
   el('am-spam-limit').value = am.spamLimit ?? 6;
   el('am-spam-window').value = am.spamWindowSec ?? 5;
   el('am-raid-threshold').value = am.raidThreshold ?? 8;
   el('am-raid-window').value = am.raidWindowSec ?? 15;
   el('am-max-mentions').value = am.maxMentions ?? 5;
-  el('am-filtered-words').value = (am.filteredWords || []).join(', ');
   el('am-discord-enabled').checked = am.discordAutomodEnabled !== false;
   state.discordAutomodRules = Array.isArray(am.discordRules)
     ? am.discordRules.map((r) => ({ ...r, matchKeywords: Array.isArray(r.matchKeywords) ? [...r.matchKeywords] : [] }))
@@ -1217,8 +1215,6 @@ async function saveSettings() {
         maxMentions: Number(el('am-max-mentions').value) || 5,
         antiInvite: el('am-invite').checked,
         allowInvitesInTickets: el('am-invite-tickets').checked,
-        wordFilter: el('am-words').checked,
-        filteredWords: el('am-filtered-words').value,
         discordAutomodEnabled: el('am-discord-enabled').checked,
         discordRules: state.discordAutomodRules,
         warnEscalation: {
