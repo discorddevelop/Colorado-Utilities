@@ -30,7 +30,7 @@
           <label class="sr-only" for="role-preview-select">View as role</label>
           <select id="role-preview-select" class="input-control role-preview-select" aria-label="View as role"></select>
         </div>
-        <a href="/transcripts" class="btn btn-secondary btn-sm">Transcripts</a>
+        <a href="/transcripts" id="header-transcripts-link" class="btn btn-secondary btn-sm">Transcripts</a>
         <button type="button" class="btn btn-ghost btn-sm" id="theme-toggle-main">Dark Mode</button>
         <div class="user-chip" id="admin-user-chip"></div>
         <button type="button" class="btn btn-secondary btn-sm" id="signout-btn">Sign Out</button>
@@ -62,7 +62,8 @@
         <h2 id="preview-denied-title">Access Denied</h2>
         <p class="subtitle" id="preview-denied-reason"></p>
         <div class="action-row" style="margin-top:12px">
-          <button type="button" class="btn btn-primary btn-sm" id="preview-denied-exit-btn">Exit Role Preview</button>
+          <a href="/transcripts" id="preview-open-transcripts-btn" class="btn btn-primary btn-sm" hidden>Open Ticket Transcripts</a>
+          <button type="button" class="btn btn-secondary btn-sm" id="preview-denied-exit-btn">Exit Role Preview</button>
         </div>
       </section>
 

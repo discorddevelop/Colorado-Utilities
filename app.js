@@ -989,14 +989,24 @@ function applySectionPermissions() {
     }
   }
 
+  const transcriptsLink = el('header-transcripts-link');
+  const canViewTranscripts = perms.transcripts?.view !== false;
+  if (transcriptsLink) {
+    transcriptsLink.hidden = !canViewTranscripts;
+  }
+
   const saveSettingsBtn = el('save-settings-btn');
   if (saveSettingsBtn) {
     saveSettingsBtn.disabled = !canEditAnySetting;
     saveSettingsBtn.textContent = canEditAnySetting ? 'Save Settings' : 'View Only';
   }
 
+  const openTranscriptsBtn = el('preview-open-transcripts-btn');
+  const ctxEl = el('portal-context-bar');
   if (firstVisible) {
     el('preview-denied-card').hidden = true;
+    if (openTranscriptsBtn) openTranscriptsBtn.hidden = true;
+    if (ctxEl) ctxEl.hidden = false;
     const currentActive = document.querySelector('.tab-btn.active');
     if (!currentActive || currentActive.hidden) {
       switchTab(firstVisible);
@@ -1005,9 +1015,18 @@ function applySectionPermissions() {
     document.querySelectorAll('.tab-panel').forEach((p) => {
       p.hidden = true;
     });
-    el('preview-denied-title').textContent = 'No Visible Sections';
-    el('preview-denied-reason').textContent =
-      'This role can sign in to the Admin Panel, but all panel sections are restricted from viewing.';
+    if (ctxEl) ctxEl.hidden = true;
+    if (canViewTranscripts) {
+      el('preview-denied-title').textContent = 'Transcripts Access Only';
+      el('preview-denied-reason').textContent =
+        'All Admin Panel configuration tabs are restricted for this role, but this role can view Ticket Transcripts.';
+      if (openTranscriptsBtn) openTranscriptsBtn.hidden = false;
+    } else {
+      el('preview-denied-title').textContent = 'No Visible Sections';
+      el('preview-denied-reason').textContent =
+        'This role can sign in to the Admin Panel, but all panel sections are restricted from viewing.';
+      if (openTranscriptsBtn) openTranscriptsBtn.hidden = true;
+    }
     el('preview-denied-card').hidden = false;
   }
 }

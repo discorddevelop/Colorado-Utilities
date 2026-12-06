@@ -60,8 +60,12 @@ function consumeHashParams() {
 
 async function apiFetch(path) {
   const base = getApiBaseUrl();
+  const previewRoleId = sessionStorage.getItem('txops_preview_role_id') || '';
   const res = await fetch(`${base}${path}`, {
-    headers: { Authorization: `Bearer ${getToken()}` },
+    headers: {
+      Authorization: `Bearer ${getToken()}`,
+      ...(previewRoleId ? { 'X-Preview-Role-Id': previewRoleId } : {}),
+    },
   });
   if (res.status === 401) {
     setToken('');
