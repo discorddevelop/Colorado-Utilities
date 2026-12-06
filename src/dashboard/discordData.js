@@ -136,6 +136,80 @@ export async function evaluateAdminAccess(client, userId) {
   };
 }
 
+export function evaluateAdminAccessForRole(client, roleId) {
+  const guild = getTargetGuild(client);
+  if (!guild) {
+    return { allowed: false, reason: 'Bot is currently offline or not connected to the target server.', roleName: null };
+  }
+  const role = guild.roles.cache.get(roleId);
+  if (!role) {
+    return { allowed: false, reason: 'Selected role was not found in this server.', roleName: null };
+  }
+
+  const config = getConfig();
+  const access = config.adminAccess || {};
+
+  if (access.minRoleId) {
+    const minRole = guild.roles.cache.get(access.minRoleId);
+    if (minRole && role.position >= minRole.position) {
+      return {
+        allowed: true,
+        reason: `${minRole.name} & Above`,
+        roleName: role.name,
+      };
+    }
+  }
+
+  if (Array.isArray(access.allowedRoleIds) && access.allowedRoleIds.includes(roleId)) {
+    return {
+      allowed: true,
+      reason: `Allowed Role: ${role.name}`,
+      roleName: role.name,
+    };
+  }
+
+  return {
+    allowed: false,
+    reason: 'This role does not have an authorized admin role or minimum rank for the Admin Panel.',
+    roleName: role.name,
+  };
+}
+
+export function evaluatePanelSectionPermissionsForRole(client, roleId) {
+  const result = {};
+  const config = getConfig();
+  const guild = getTargetGuild(client);
+  const role = guild?.roles?.cache?.get(roleId) || null;
+  const permsMap = config.panelPermissions || {};
+
+  const meetsMinRole = (minRoleId) => {
+    if (!role || !minRoleId || !guild) return false;
+    const minRole = guild.roles.cache.get(minRoleId);
+    return Boolean(minRole && role.position >= minRole.position);
+  };
+
+  for (const sec of PANEL_SECTIONS) {
+    const rule = permsMap[sec.id];
+    if (!rule || !rule.restricted) {
+      result[sec.id] = { view: true, edit: true };
+      continue;
+    }
+
+    const canEdit =
+      meetsMinRole(rule.editMinRoleId) ||
+      Boolean(role && (rule.editRoleIds || []).includes(role.id));
+
+    const canView =
+      canEdit ||
+      meetsMinRole(rule.viewMinRoleId) ||
+      Boolean(role && (rule.viewRoleIds || []).includes(role.id));
+
+    result[sec.id] = { view: canView, edit: canEdit };
+  }
+
+  return result;
+}
+
 export async function evaluatePanelSectionPermissions(client, userId) {
   const result = {};
   const config = getConfig();

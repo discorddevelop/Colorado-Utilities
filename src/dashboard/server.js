@@ -18,7 +18,9 @@ import {
 } from './auth.js';
 import {
   evaluateAdminAccess,
+  evaluateAdminAccessForRole,
   evaluatePanelSectionPermissions,
+  evaluatePanelSectionPermissionsForRole,
   evaluateTranscriptAccess,
   getGuildSnapshot,
   getTargetGuild,
@@ -107,7 +109,7 @@ export function createDashboardApp(client) {
       return callback(null, allowed.includes(origin.replace(/\/+$/, '')));
     },
     methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-Preview-Role-Id'],
   });
 
   app.use('/auth/admin', adminCors);
@@ -548,16 +550,55 @@ export function createDashboardApp(client) {
     if (!access.allowed) return res.status(403).json({ error: access.reason });
     req.adminUser = session.user;
     req.adminAccessReason = access.reason;
+
+    const guild = getTargetGuild(client);
+    req.canImpersonate =
+      session.user.id === getDevUserId() || Boolean(guild && guild.ownerId === session.user.id);
+
+    const rawPreviewRole = String(req.headers['x-preview-role-id'] || '').trim();
+    if (req.canImpersonate && /^\d{17,22}$/.test(rawPreviewRole)) {
+      const previewAccess = evaluateAdminAccessForRole(client, rawPreviewRole);
+      if (previewAccess.roleName) {
+        req.previewRoleId = rawPreviewRole;
+        req.previewAccess = previewAccess;
+        // Enforce real backend denial on all endpoints except /me and /guild when previewing a role without panel access.
+        const isBootstrapRoute = req.path === '/api/admin/me' || req.path === '/api/admin/guild';
+        if (!previewAccess.allowed && !isBootstrapRoute) {
+          return res.status(403).json({ error: previewAccess.reason });
+        }
+      }
+    }
     return next();
+  }
+
+  async function getEffectivePerms(req) {
+    if (req.previewRoleId) {
+      if (!req.previewAccess?.allowed) {
+        const denied = {};
+        for (const sec of PANEL_SECTIONS) denied[sec.id] = { view: false, edit: false };
+        return denied;
+      }
+      return evaluatePanelSectionPermissionsForRole(client, req.previewRoleId);
+    }
+    return evaluatePanelSectionPermissions(client, req.adminUser.id);
   }
 
   app.get('/api/admin/me', requireAdmin, async (req, res) => {
     const guild = getGuildSnapshot(client);
-    const sectionPermissions = await evaluatePanelSectionPermissions(client, req.adminUser.id);
+    const sectionPermissions = await getEffectivePerms(req);
     res.json({
       authenticated: true,
       user: req.adminUser,
-      accessReason: req.adminAccessReason,
+      accessReason: req.previewRoleId ? req.previewAccess.reason : req.adminAccessReason,
+      canImpersonate: req.canImpersonate,
+      previewRole: req.previewRoleId
+        ? {
+            id: req.previewRoleId,
+            name: req.previewAccess.roleName,
+            allowed: req.previewAccess.allowed,
+            reason: req.previewAccess.reason,
+          }
+        : null,
       sectionPermissions,
       guild: {
         id: guild.guildId,
@@ -584,7 +625,7 @@ export function createDashboardApp(client) {
 
   app.patch('/api/admin/config', requireAdmin, async (req, res) => {
     try {
-      const perms = await evaluatePanelSectionPermissions(client, req.adminUser.id);
+      const perms = await getEffectivePerms(req);
       const raw = req.body?.settings || req.body || {};
       const filtered = {};
 
@@ -636,7 +677,7 @@ export function createDashboardApp(client) {
 
   app.patch('/api/admin/commands', requireAdmin, async (req, res) => {
     try {
-      const perms = await evaluatePanelSectionPermissions(client, req.adminUser.id);
+      const perms = await getEffectivePerms(req);
       if (!perms.commands?.edit) {
         return res.status(403).json({ error: 'You do not have permission to edit Command Permissions.' });
       }
@@ -717,7 +758,7 @@ export function createDashboardApp(client) {
   }
 
   app.get('/api/admin/embeds', requireAdmin, async (req, res) => {
-    const perms = await evaluatePanelSectionPermissions(client, req.adminUser.id);
+    const perms = await getEffectivePerms(req);
     if (!perms.embeds?.view) return res.status(403).json({ error: 'No view permission for Embed Studio.' });
     if (!isDatabaseConnected()) return res.json({ embeds: [] });
     const rows = await query('SELECT * FROM saved_embeds ORDER BY id DESC');
@@ -725,7 +766,7 @@ export function createDashboardApp(client) {
   });
 
   app.post('/api/admin/embeds', requireAdmin, async (req, res) => {
-    const perms = await evaluatePanelSectionPermissions(client, req.adminUser.id);
+    const perms = await getEffectivePerms(req);
     if (!perms.embeds?.edit) return res.status(403).json({ error: 'No edit permission for Embed Studio.' });
     if (!isDatabaseConnected()) return res.status(503).json({ error: 'Database unavailable.' });
 
@@ -771,7 +812,7 @@ export function createDashboardApp(client) {
   });
 
   app.post('/api/admin/embeds/repost-all', requireAdmin, async (req, res) => {
-    const perms = await evaluatePanelSectionPermissions(client, req.adminUser.id);
+    const perms = await getEffectivePerms(req);
     if (!perms.embeds?.edit) return res.status(403).json({ error: 'No edit permission for Embed Studio.' });
     if (!isDatabaseConnected()) return res.status(503).json({ error: 'Database unavailable.' });
 
@@ -794,7 +835,7 @@ export function createDashboardApp(client) {
   });
 
   app.post('/api/admin/embeds/:id/post', requireAdmin, async (req, res) => {
-    const perms = await evaluatePanelSectionPermissions(client, req.adminUser.id);
+    const perms = await getEffectivePerms(req);
     if (!perms.embeds?.edit) return res.status(403).json({ error: 'No edit permission for Embed Studio.' });
     if (!isDatabaseConnected()) return res.status(503).json({ error: 'Database unavailable.' });
 
@@ -810,7 +851,7 @@ export function createDashboardApp(client) {
   });
 
   app.delete('/api/admin/embeds/:id', requireAdmin, async (req, res) => {
-    const perms = await evaluatePanelSectionPermissions(client, req.adminUser.id);
+    const perms = await getEffectivePerms(req);
     if (!perms.embeds?.edit) return res.status(403).json({ error: 'No edit permission for Embed Studio.' });
     if (!isDatabaseConnected()) return res.status(503).json({ error: 'Database unavailable.' });
 
@@ -819,7 +860,7 @@ export function createDashboardApp(client) {
   });
 
   app.get('/api/admin/embeds/channel/:channelId', requireAdmin, async (req, res) => {
-    const perms = await evaluatePanelSectionPermissions(client, req.adminUser.id);
+    const perms = await getEffectivePerms(req);
     if (!perms.embeds?.view) return res.status(403).json({ error: 'No view permission for Embed Studio.' });
 
     try {
