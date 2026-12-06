@@ -661,6 +661,11 @@ function hydrateSettingsForm() {
   el('am-action').value = am.action || 'delete_warn';
   el('am-timeout-mins').value = am.timeoutMinutes ?? 5;
   attachSearchSelectToNative(el('am-bypass-role'), buildRoleOptions('None (Bot Admins only)', ' & Above'), am.bypassRoleId || '');
+  attachSearchSelectToNative(
+    el('am-invite-reviewer-role'),
+    buildRoleOptions('Default (Staff Role & Above)', ' & Above'),
+    am.inviteReviewerRoleId || ''
+  );
   el('am-spam').checked = Boolean(am.antiSpam);
   el('am-duplicate').checked = Boolean(am.antiDuplicate);
   el('am-raid').checked = Boolean(am.antiRaid);
@@ -1215,6 +1220,7 @@ async function saveSettings() {
         maxMentions: Number(el('am-max-mentions').value) || 5,
         antiInvite: el('am-invite').checked,
         allowInvitesInTickets: el('am-invite-tickets').checked,
+        inviteReviewerRoleId: el('am-invite-reviewer-role').value,
         discordAutomodEnabled: el('am-discord-enabled').checked,
         discordRules: state.discordAutomodRules,
         warnEscalation: {
