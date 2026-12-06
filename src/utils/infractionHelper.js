@@ -401,11 +401,15 @@ export async function resolveInvestigation(guild, userId, actorUser, restoreRole
     nextStatus,
     userId,
   ]);
-  await query(
+  const endedUi = await query(
     `UPDATE staff_infractions SET active = FALSE, status = 'ended', updated_at = NOW()
-     WHERE user_id = $1 AND stage = 'under_investigation' AND active = TRUE`,
+     WHERE user_id = $1 AND stage = 'under_investigation' AND active = TRUE
+     RETURNING *`,
     [userId]
-  ).catch(() => {});
+  ).catch(() => ({ rows: [] }));
+  for (const row of endedUi.rows || []) {
+    await updatePostedInfractionMessage(guild, row).catch(() => {});
+  }
 
   await sendAuditLog(guild.client, 'staffLogs', {
     title: restoreRoles ? 'Investigation Cleared (Roles Restored)' : 'Investigation Concluded (Staff Terminated)',

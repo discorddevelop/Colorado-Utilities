@@ -3,6 +3,7 @@ import { getConfig, getGuildId } from '../configStore.js';
 import { isDatabaseConnected, query } from '../db.js';
 import { getBrandColorInt, sendAuditLog } from './auditLog.js';
 import { sendMemberDm } from './dmNotice.js';
+import { issueInfraction, updatePostedInfractionMessage } from './infractionHelper.js';
 import { logError, logInfo } from './logger.js';
 
 let intervalHandle = null;
@@ -72,12 +73,16 @@ async function processExpiredSuspensions(client) {
 
   for (const row of res.rows) {
     await query('UPDATE staff_suspensions SET restored = TRUE WHERE id = $1', [row.id]);
-    await query(
+    const endedSusp = await query(
       `UPDATE staff_infractions SET active = FALSE, status = 'ended', updated_at = NOW()
-       WHERE user_id = $1 AND stage = 'suspension' AND active = TRUE`,
+       WHERE user_id = $1 AND stage = 'suspension' AND active = TRUE
+       RETURNING *`,
       [row.user_id]
-    ).catch(() => {});
+    ).catch(() => ({ rows: [] }));
     if (!guild) continue;
+    for (const infRow of endedSusp.rows || []) {
+      await updatePostedInfractionMessage(guild, infRow).catch(() => {});
+    }
 
     const member = await guild.members.fetch(row.user_id).catch(() => null);
     let restoredCount = 0;
@@ -269,25 +274,65 @@ async function processDailyBackupAndInactivity(client) {
   lastInactivityCheckAt = now;
 
   const staffCfg = config.settings?.staff || {};
-  const notifyChannelId = staffCfg.inactivityChannelId || config.settings?.channels?.staffLogs;
-  if (!notifyChannelId) return;
+  const infCfg = config.settings?.infractions || {};
+  const staffRoleId = config.settings?.roles?.staff || '';
+  const guild = client.guilds.cache.get(getGuildId());
+  if (!guild) return;
 
   const days = Math.max(1, Number(staffCfg.inactivityDays) || 7);
   const res = await query(
-    `SELECT user_id, last_active_at FROM staff_activity
+    `SELECT user_id, last_active_at, last_inactivity_warn_at FROM staff_activity
      WHERE last_active_at < NOW() - ($1 || ' days')::interval
-     ORDER BY last_active_at ASC LIMIT 20`,
+       AND (last_inactivity_warn_at IS NULL OR last_inactivity_warn_at < NOW() - ($1 || ' days')::interval)
+     ORDER BY last_active_at ASC LIMIT 25`,
     [days]
   );
 
   if (!res.rows.length) return;
-  const lines = res.rows.map(
-    (r) => `<@${r.user_id}> - last active <t:${Math.floor(new Date(r.last_active_at).getTime() / 1000)}:R>`
-  );
+
+  // Load users currently on an approved LOA so they are exempt from inactivity warnings.
+  const loaRes = await query(`SELECT DISTINCT user_id FROM staff_loas WHERE status = 'approved'`).catch(() => ({
+    rows: [],
+  }));
+  const onLoaSet = new Set(loaRes.rows.map((r) => r.user_id));
+
+  const warnedLines = [];
+  for (const r of res.rows) {
+    if (onLoaSet.has(r.user_id)) continue;
+
+    const member = guild.members.cache.get(r.user_id) || (await guild.members.fetch(r.user_id).catch(() => null));
+    if (!member || member.user.bot) continue;
+
+    // Only warn current staff members; exempt LOA role, Suspension role, and UI role holders.
+    if (staffRoleId && !member.roles.cache.has(staffRoleId)) continue;
+    if (staffCfg.loaRoleId && member.roles.cache.has(staffCfg.loaRoleId)) continue;
+    if (infCfg.suspensionRoleId && member.roles.cache.has(infCfg.suspensionRoleId)) continue;
+    if (infCfg.uiRoleId && member.roles.cache.has(infCfg.uiRoleId)) continue;
+
+    await query('UPDATE staff_activity SET last_inactivity_warn_at = NOW() WHERE user_id = $1', [r.user_id]).catch(
+      () => {}
+    );
+
+    if (infCfg.enabled !== false) {
+      await issueInfraction(guild, {
+        targetUser: member.user,
+        issuerUser: client.user,
+        stageOverride: 'warn',
+        reason: `Automatic inactivity warning: no tracked staff activity for ${days}+ days.`,
+        notes: 'Issued automatically by the staff inactivity monitor.',
+      }).catch((err) => logError('scheduler:inactivityWarn', err));
+    }
+
+    warnedLines.push(
+      `<@${r.user_id}> (last active <t:${Math.floor(new Date(r.last_active_at).getTime() / 1000)}:R>) -> Warning issued`
+    );
+  }
+
+  if (!warnedLines.length) return;
 
   await sendAuditLog(client, 'staffLogs', {
-    title: `Staff Inactivity Notice (${days}+ days)`,
-    description: lines.join('\n'),
+    title: `Staff Inactivity Warnings Issued (${days}+ days)`,
+    description: warnedLines.join('\n'),
     color: 0xd97706,
   });
 }

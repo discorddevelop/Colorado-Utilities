@@ -328,7 +328,7 @@ export const commands = [
       const totals = totalsRes.rows[0] || { active_count: 0, ended_count: 0, pending_count: 0, total_count: 0 };
 
       const lines = res.rows.map((r) => {
-        const effStatus = (r.status || (r.active ? 'active' : 'revoked')).toUpperCase();
+        const effStatus = (!r.active && (!r.status || r.status === 'active') ? 'ended' : r.status || (r.active ? 'active' : 'ended')).toUpperCase();
         const label = formatStageLabel(r.stage, r.stage_number, infCfg, r.duration);
         const ts = Math.floor(new Date(r.created_at).getTime() / 1000);
         const extras = [];
@@ -523,13 +523,15 @@ export const commands = [
     defaultAccess: 'staff',
     data: new SlashCommandBuilder()
       .setName('loa')
-      .setDescription('Submit a leave of absence request')
+      .setDescription('Submit a leave of absence request (or create one for another staff member)')
       .addStringOption((o) => o.setName('duration').setDescription('Expected length (e.g. 5d, 2w, or until May 10)').setRequired(true))
-      .addStringOption((o) => o.setName('reason').setDescription('Reason for leave').setRequired(true)),
+      .addStringOption((o) => o.setName('reason').setDescription('Reason for leave').setRequired(true))
+      .addUserOption((o) => o.setName('member').setDescription('Optional staff member to place on LOA (LOA Approver+ only)').setRequired(false)),
     async execute(interaction) {
       if (!isDatabaseConnected()) return interaction.reply({ content: 'Database unavailable.', ephemeral: true });
       const duration = interaction.options.getString('duration', true).trim();
       const reason = interaction.options.getString('reason', true).trim();
+      const requestedTarget = interaction.options.getUser('member');
 
       const config = getConfig();
       const staffCfg = config.settings?.staff || {};
@@ -542,30 +544,48 @@ export const commands = [
         isBotAdmin(interaction.member, interaction.guild) ||
         Boolean(loaApproverMinRoleId && hasRoleOrAbove(interaction.member, loaApproverMinRoleId));
 
+      const isForOther = Boolean(requestedTarget && requestedTarget.id !== interaction.user.id);
+      if (isForOther && !isApprover) {
+        return interaction.reply({
+          content: 'Only LOA Approvers and Bot Admins can create an LOA for another user.',
+          ephemeral: true,
+        });
+      }
+
+      const targetUser = requestedTarget || interaction.user;
+      const targetMember =
+        targetUser.id === interaction.user.id
+          ? interaction.member
+          : await interaction.guild.members.fetch(targetUser.id).catch(() => null);
+      if (!targetMember) {
+        return interaction.reply({ content: 'Target member not found in this server.', ephemeral: true });
+      }
+
       const durationMs = parseDurationMs(duration);
       const endsAt = durationMs ? new Date(Date.now() + durationMs) : null;
 
-      await recordStaffAction(interaction.user, interaction.user, 'loa', `Duration: ${duration} | Reason: ${reason}`);
+      await recordStaffAction(targetUser, interaction.user, 'loa', `Duration: ${duration} | Reason: ${reason}`);
 
       if (isApprover) {
+        const approverLabel = isForOther ? interaction.user.tag : 'System';
         const inserted = await query(
           `INSERT INTO staff_loas (user_id, user_tag, duration, reason, status, ends_at, reviewed_by, reviewed_at)
            VALUES ($1, $2, $3, $4, 'approved', $5, $6, NOW()) RETURNING id`,
-          [interaction.user.id, interaction.user.tag, duration, reason, endsAt, 'System']
+          [targetUser.id, targetUser.tag, duration, reason, endsAt, approverLabel]
         );
         const loaId = inserted.rows[0].id;
 
         if (loaRoleId && interaction.guild.roles.cache.has(loaRoleId)) {
-          await interaction.member.roles.add(loaRoleId, `LOA #${loaId} approved`).catch(() => {});
+          await targetMember.roles.add(loaRoleId, `LOA #${loaId} approved`).catch(() => {});
         }
 
         const embed = new EmbedBuilder()
           .setTitle(`Leave of Absence Approved (#${loaId})`)
           .setColor(0x10b981)
           .addFields(
-            { name: 'Staff Member', value: `<@${interaction.user.id}> (${interaction.user.tag})`, inline: true },
+            { name: 'Staff Member', value: `<@${targetUser.id}> (${targetUser.tag})`, inline: true },
             { name: 'Duration', value: duration, inline: true },
-            { name: 'Approved By', value: 'System', inline: true },
+            { name: 'Approved By', value: approverLabel, inline: true },
             { name: 'Reason', value: reason, inline: false }
           )
           .setTimestamp();
@@ -577,13 +597,25 @@ export const commands = [
           new ButtonBuilder().setCustomId(`loa_end:${loaId}`).setLabel('End LOA').setStyle(ButtonStyle.Secondary)
         );
 
+        if (isForOther) {
+          await sendMemberDm(targetUser, interaction.guild, {
+            title: `Leave of Absence Created (#${loaId})`,
+            description: `An approved Leave of Absence (${duration}) has been created for you by **${interaction.user.tag}**.`,
+            fields: [{ name: 'Reason', value: reason, inline: false }],
+            color: 0x10b981,
+          });
+        }
+
         const targetCh = loaChannelId
           ? interaction.guild.channels.cache.get(loaChannelId) || (await interaction.guild.channels.fetch(loaChannelId).catch(() => null))
           : null;
         if (targetCh && targetCh.isTextBased()) {
           const sent = await targetCh.send({ embeds: [embed], components: [endRow] });
           await query('UPDATE staff_loas SET channel_id = $1, message_id = $2 WHERE id = $3', [targetCh.id, sent.id, loaId]).catch(() => {});
-          return interaction.reply({ content: `LOA #${loaId} approved by System and posted in <#${targetCh.id}>.`, ephemeral: true });
+          return interaction.reply({
+            content: `LOA #${loaId} for **${targetUser.tag}** approved by ${approverLabel} and posted in <#${targetCh.id}>.`,
+            ephemeral: true,
+          });
         }
         return interaction.reply({ embeds: [embed], components: [endRow] });
       }

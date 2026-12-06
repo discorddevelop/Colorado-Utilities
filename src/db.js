@@ -176,6 +176,8 @@ CREATE TABLE IF NOT EXISTS staff_activity (
   last_active_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+ALTER TABLE staff_activity ADD COLUMN IF NOT EXISTS last_inactivity_warn_at TIMESTAMPTZ;
+
 CREATE TABLE IF NOT EXISTS member_history (
   id BIGSERIAL PRIMARY KEY,
   user_id TEXT NOT NULL,
@@ -241,6 +243,7 @@ ALTER TABLE staff_infractions ADD COLUMN IF NOT EXISTS revoked_by TEXT;
 ALTER TABLE staff_infractions ADD COLUMN IF NOT EXISTS revoke_reason TEXT;
 ALTER TABLE staff_infractions ADD COLUMN IF NOT EXISTS revoked_at TIMESTAMPTZ;
 ALTER TABLE staff_infractions ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ;
+UPDATE staff_infractions SET status = 'ended' WHERE active = FALSE AND status = 'active';
 
 CREATE TABLE IF NOT EXISTS investigations (
   id BIGSERIAL PRIMARY KEY,
