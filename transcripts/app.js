@@ -1,4 +1,8 @@
 const TOKEN_KEY = 'txops_admin_token';
+const IS_EMBED = new URLSearchParams(window.location.search).get('embed') === '1';
+if (IS_EMBED) {
+  document.body.classList.add('is-embed');
+}
 
 const state = {
   transcripts: [],
@@ -225,7 +229,7 @@ function renderTranscriptList() {
       </div>
     `;
     btn.addEventListener('click', () => {
-      window.history.pushState(null, '', `?id=${t.ticket_number}`);
+      window.history.pushState(null, '', IS_EMBED ? `?embed=1&id=${t.ticket_number}` : `?id=${t.ticket_number}`);
       openTranscriptViewer(t.ticket_number);
     });
     container.appendChild(btn);
@@ -463,7 +467,7 @@ function bindEvents() {
   });
 
   el('back-to-list-btn').addEventListener('click', () => {
-    window.history.pushState(null, '', window.location.pathname);
+    window.history.pushState(null, '', IS_EMBED ? `${window.location.pathname}?embed=1` : window.location.pathname);
     loadTranscriptList();
   });
 

@@ -1002,6 +1002,29 @@ button:disabled {
   margin: 24px auto;
 }
 
+.tab-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tab-lock-icon {
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+  opacity: 0.72;
+}
+
+.transcripts-frame {
+  width: 100%;
+  height: calc(100vh - 175px);
+  min-height: 560px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: #313338;
+  display: block;
+}
+
 @media (prefers-reduced-motion: reduce) {
   * {
     transition: none !important;

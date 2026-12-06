@@ -30,7 +30,6 @@
           <label class="sr-only" for="role-preview-select">View as role</label>
           <select id="role-preview-select" class="input-control role-preview-select" aria-label="View as role"></select>
         </div>
-        <a href="/transcripts" id="header-transcripts-link" class="btn btn-secondary btn-sm">Transcripts</a>
         <button type="button" class="btn btn-ghost btn-sm" id="theme-toggle-main">Dark Mode</button>
         <div class="user-chip" id="admin-user-chip"></div>
         <button type="button" class="btn btn-secondary btn-sm" id="signout-btn">Sign Out</button>
@@ -52,6 +51,7 @@
       <button type="button" class="tab-btn" data-tab="dms">DMs</button>
       <button type="button" class="tab-btn" data-tab="automod">Automod</button>
       <button type="button" class="tab-btn" data-tab="tickets">Tickets &amp; Role Requests</button>
+      <button type="button" class="tab-btn" data-tab="transcripts">Transcripts</button>
       <button type="button" class="tab-btn" data-tab="community">Welcome, Verify &amp; Staff</button>
     </nav>
 
@@ -62,7 +62,6 @@
         <h2 id="preview-denied-title">Access Denied</h2>
         <p class="subtitle" id="preview-denied-reason"></p>
         <div class="action-row" style="margin-top:12px">
-          <a href="/transcripts" id="preview-open-transcripts-btn" class="btn btn-primary btn-sm" hidden>Open Ticket Transcripts</a>
           <button type="button" class="btn btn-secondary btn-sm" id="preview-denied-exit-btn">Exit Role Preview</button>
         </div>
       </section>
@@ -648,6 +647,11 @@
       </section>
 
       <!-- TAB: Welcome, Verification & Staff -->
+      <!-- TAB: Transcripts -->
+      <section id="tab-transcripts" class="tab-panel" aria-label="Ticket Transcripts" hidden>
+        <iframe id="transcripts-frame" class="transcripts-frame" title="Ticket Transcripts"></iframe>
+      </section>
+
       <section id="tab-community" class="tab-panel" aria-label="Welcome, Verification, and Staff" hidden>
         <div class="panel-stack">
           <section class="section-block">

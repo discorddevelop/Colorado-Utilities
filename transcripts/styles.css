@@ -707,6 +707,10 @@ a:hover {
   word-break: break-all;
 }
 
+body.is-embed .top-bar {
+  display: none;
+}
+
 @media (max-width: 640px) {
   .tkt-row {
     grid-template-columns: 1fr;

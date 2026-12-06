@@ -953,9 +953,25 @@ function syncLogModuleSubStates(changedParentId = null) {
   });
 }
 
+const TAB_LOCK_SVG =
+  '<svg class="tab-lock-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="7.5" width="9" height="6.5" rx="1.5"/><path d="M5.5 7.5V5a2.5 2.5 0 0 1 5 0v2.5"/></svg>';
+
+function syncTranscriptsFrame(forceReload = false) {
+  const frame = el('transcripts-frame');
+  if (!frame) return;
+  const params = new URLSearchParams(window.location.search);
+  const ticketId = params.get('id') || params.get('ticket') || '';
+  const previewKey = getPreviewRoleId() || 'self';
+  const targetSrc = `/transcripts/?embed=1${ticketId ? `&id=${encodeURIComponent(ticketId)}` : ''}`;
+  if (forceReload || frame.dataset.loadedKey !== `${targetSrc}|${previewKey}`) {
+    frame.dataset.loadedKey = `${targetSrc}|${previewKey}`;
+    frame.src = targetSrc;
+  }
+}
+
 function applySectionPermissions() {
   const perms = state.sectionPermissions || {};
-  const allTabs = ['commands', 'dotcommands', 'infractions', 'embeds', 'general', 'logging', 'dms', 'automod', 'tickets', 'community'];
+  const allTabs = ['commands', 'dotcommands', 'infractions', 'embeds', 'general', 'logging', 'dms', 'automod', 'tickets', 'transcripts', 'community'];
   let firstVisible = null;
   let canEditAnySetting = false;
 
@@ -968,9 +984,20 @@ function applySectionPermissions() {
 
     btn.hidden = !rule.view;
     if (rule.view && !firstVisible) firstVisible = id;
-    if (id !== 'commands' && rule.edit) canEditAnySetting = true;
+    if (id !== 'commands' && id !== 'transcripts' && rule.edit) canEditAnySetting = true;
 
     const readOnly = rule.view && !rule.edit;
+    const existingLock = btn.querySelector('.tab-lock-icon');
+    if (readOnly && !existingLock) {
+      btn.insertAdjacentHTML('beforeend', TAB_LOCK_SVG);
+      btn.title = 'View only (cannot edit)';
+    } else if (!readOnly && existingLock) {
+      existingLock.remove();
+      btn.title = '';
+    }
+
+    if (id === 'transcripts') continue;
+
     panel
       .querySelectorAll(
         'input, textarea, select, button.ss-trigger, #add-dot-cmd-btn, #embed-save-draft-btn, #embed-post-btn, #embed-repost-one-btn, #embed-repost-all-btn, #embed-add-field-btn'
@@ -989,44 +1016,35 @@ function applySectionPermissions() {
     }
   }
 
-  const transcriptsLink = el('header-transcripts-link');
-  const canViewTranscripts = perms.transcripts?.view !== false;
-  if (transcriptsLink) {
-    transcriptsLink.hidden = !canViewTranscripts;
-  }
-
   const saveSettingsBtn = el('save-settings-btn');
   if (saveSettingsBtn) {
     saveSettingsBtn.disabled = !canEditAnySetting;
     saveSettingsBtn.textContent = canEditAnySetting ? 'Save Settings' : 'View Only';
   }
 
-  const openTranscriptsBtn = el('preview-open-transcripts-btn');
   const ctxEl = el('portal-context-bar');
   if (firstVisible) {
     el('preview-denied-card').hidden = true;
-    if (openTranscriptsBtn) openTranscriptsBtn.hidden = true;
-    if (ctxEl) ctxEl.hidden = false;
+    const requestedTab = new URLSearchParams(window.location.search).get('tab');
+    const requestedBtn = requestedTab ? document.querySelector(`.tab-btn[data-tab="${requestedTab}"]`) : null;
     const currentActive = document.querySelector('.tab-btn.active');
-    if (!currentActive || currentActive.hidden) {
+    if (requestedBtn && !requestedBtn.hidden && !state._consumedInitialTab) {
+      state._consumedInitialTab = true;
+      switchTab(requestedTab);
+    } else if (!currentActive || currentActive.hidden) {
       switchTab(firstVisible);
+    } else if (currentActive.dataset.tab === 'transcripts') {
+      syncTranscriptsFrame(true);
+      if (ctxEl) ctxEl.hidden = true;
     }
   } else {
     document.querySelectorAll('.tab-panel').forEach((p) => {
       p.hidden = true;
     });
     if (ctxEl) ctxEl.hidden = true;
-    if (canViewTranscripts) {
-      el('preview-denied-title').textContent = 'Transcripts Access Only';
-      el('preview-denied-reason').textContent =
-        'All Admin Panel configuration tabs are restricted for this role, but this role can view Ticket Transcripts.';
-      if (openTranscriptsBtn) openTranscriptsBtn.hidden = false;
-    } else {
-      el('preview-denied-title').textContent = 'No Visible Sections';
-      el('preview-denied-reason').textContent =
-        'This role can sign in to the Admin Panel, but all panel sections are restricted from viewing.';
-      if (openTranscriptsBtn) openTranscriptsBtn.hidden = true;
-    }
+    el('preview-denied-title').textContent = 'No Visible Sections';
+    el('preview-denied-reason').textContent =
+      'This role can sign in to the Admin Panel, but all panel sections are restricted from viewing.';
     el('preview-denied-card').hidden = false;
   }
 }
@@ -1234,9 +1252,15 @@ function switchTab(name) {
   document.querySelectorAll('.tab-btn').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.tab === name);
   });
-  ['commands', 'dotcommands', 'infractions', 'embeds', 'general', 'logging', 'dms', 'automod', 'tickets', 'community'].forEach((id) => {
-    el(`tab-${id}`).hidden = id !== name;
+  ['commands', 'dotcommands', 'infractions', 'embeds', 'general', 'logging', 'dms', 'automod', 'tickets', 'transcripts', 'community'].forEach((id) => {
+    const panel = el(`tab-${id}`);
+    if (panel) panel.hidden = id !== name;
   });
+  const ctxEl = el('portal-context-bar');
+  if (ctxEl) ctxEl.hidden = name === 'transcripts';
+  if (name === 'transcripts') {
+    syncTranscriptsFrame(false);
+  }
 }
 
 // --- Visual Embed Studio ---
