@@ -26,6 +26,10 @@
         <span class="role-badge" id="access-reason-badge">Authorized</span>
       </div>
       <div class="header-right">
+        <div id="role-preview-control" class="role-preview-control" hidden>
+          <label class="sr-only" for="role-preview-select">View as role</label>
+          <select id="role-preview-select" class="input-control role-preview-select" aria-label="View as role"></select>
+        </div>
         <a href="/transcripts" class="btn btn-secondary btn-sm">Transcripts</a>
         <button type="button" class="btn btn-ghost btn-sm" id="theme-toggle-main">Dark Mode</button>
         <div class="user-chip" id="admin-user-chip"></div>
@@ -33,7 +37,12 @@
       </div>
     </header>
 
-    <nav class="nav-tabs" aria-label="Admin Panel sections">
+    <div id="role-preview-banner" class="role-preview-banner" hidden>
+      <span id="role-preview-banner-text"></span>
+      <button type="button" class="btn btn-secondary btn-sm" id="role-preview-exit-btn">Exit Preview</button>
+    </div>
+
+    <nav class="nav-tabs" id="portal-nav-tabs" aria-label="Admin Panel sections">
       <button type="button" class="tab-btn active" data-tab="commands">Command Permissions</button>
       <button type="button" class="tab-btn" data-tab="dotcommands">Dot Commands</button>
       <button type="button" class="tab-btn" data-tab="infractions">Infractions</button>
@@ -49,7 +58,15 @@
     <main class="portal-main">
       <div id="status-banner" class="notice" role="status" aria-live="polite" hidden></div>
 
-      <div class="context-bar">
+      <section id="preview-denied-card" class="section-block preview-denied-card" hidden>
+        <h2 id="preview-denied-title">Access Denied</h2>
+        <p class="subtitle" id="preview-denied-reason"></p>
+        <div class="action-row" style="margin-top:12px">
+          <button type="button" class="btn btn-primary btn-sm" id="preview-denied-exit-btn">Exit Role Preview</button>
+        </div>
+      </section>
+
+      <div class="context-bar" id="portal-context-bar">
         <p class="subtitle" id="guild-meta-line">Loading server information...</p>
         <div class="action-row">
           <button type="button" class="btn btn-secondary btn-sm" id="reload-data-btn">Refresh</button>

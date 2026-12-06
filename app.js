@@ -1,5 +1,6 @@
 const TOKEN_KEY = 'txops_admin_token';
 const THEME_KEY = 'txops_theme';
+const PREVIEW_ROLE_KEY = 'txops_preview_role_id';
 
 const state = {
   guild: { roles: [], channels: [], categories: [] },
@@ -54,6 +55,16 @@ function getToken() {
   return localStorage.getItem(TOKEN_KEY) || sessionStorage.getItem(TOKEN_KEY) || '';
 }
 
+function getPreviewRoleId() {
+  return sessionStorage.getItem(PREVIEW_ROLE_KEY) || '';
+}
+
+function setPreviewRoleId(roleId) {
+  const cleaned = String(roleId || '').trim();
+  if (cleaned) sessionStorage.setItem(PREVIEW_ROLE_KEY, cleaned);
+  else sessionStorage.removeItem(PREVIEW_ROLE_KEY);
+}
+
 function applyTheme(theme) {
   const next = theme === 'dark' ? 'dark' : 'light';
   document.documentElement.setAttribute('data-theme', next);
@@ -78,10 +89,12 @@ async function apiFetch(path, options = {}) {
   const base = getApiBaseUrl();
   if (!base) throw new Error('Bot Server URL is missing in config.js.');
   const token = getToken();
+  const previewRoleId = getPreviewRoleId();
   const res = await fetch(`${base}${path}`, {
     headers: {
       'Content-Type': 'application/json',
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(previewRoleId ? { 'X-Preview-Role-Id': previewRoleId } : {}),
       ...(options.headers || {}),
     },
     ...options,
@@ -811,27 +824,94 @@ function renderTicketCategoryRoles() {
   }
 }
 
+function renderRolePreviewControls(me, guild) {
+  const wrap = el('role-preview-control');
+  const select = el('role-preview-select');
+  const banner = el('role-preview-banner');
+  const bannerText = el('role-preview-banner-text');
+
+  if (!me.canImpersonate) {
+    wrap.hidden = true;
+    banner.hidden = true;
+    setPreviewRoleId('');
+    return;
+  }
+
+  wrap.hidden = false;
+  const activeId = me.previewRole?.id || '';
+  if (!activeId && getPreviewRoleId()) {
+    setPreviewRoleId('');
+  }
+
+  const roles = Array.isArray(guild.roles) ? guild.roles : [];
+  select.innerHTML = [
+    '<option value="">View as: Yourself (Full Access)</option>',
+    ...roles.map((r) => `<option value="${escapeHtml(r.id)}">View as: @${escapeHtml(r.name)}</option>`),
+  ].join('');
+  select.value = activeId;
+
+  if (me.previewRole) {
+    banner.hidden = false;
+    banner.classList.toggle('is-denied', !me.previewRole.allowed);
+    bannerText.textContent = me.previewRole.allowed
+      ? `Previewing as @${me.previewRole.name} (${me.previewRole.reason}). Permissions and saves behave as this role.`
+      : `Previewing as @${me.previewRole.name}: Admin Panel access would be denied.`;
+  } else {
+    banner.hidden = true;
+  }
+}
+
 async function loadAllData() {
   try {
-    const [me, guild, cfg, cmdData] = await Promise.all([
+    const [me, guild] = await Promise.all([
       apiFetch('/api/admin/me'),
       apiFetch('/api/admin/guild'),
-      apiFetch('/api/admin/config'),
-      apiFetch('/api/admin/commands'),
     ]);
 
     state.guild = guild;
-    state.settings = cfg.settings || {};
-    state.builtinDotCommands = Array.isArray(cfg.builtinDotCommands) ? cfg.builtinDotCommands : [];
-    state.commands = cmdData.commands || [];
-    state.permissions = cmdData.permissions || {};
     state.sectionPermissions = me.sectionPermissions || {};
 
-    el('access-reason-badge').textContent = me.accessReason || 'Authorized';
+    el('access-reason-badge').textContent = me.previewRole
+      ? `Role Preview: @${me.previewRole.name}`
+      : me.accessReason || 'Authorized';
     el('admin-user-chip').innerHTML = `
       <img src="${escapeHtml(me.user.avatarUrl)}" alt="" width="24" height="24">
       <span>${escapeHtml(me.user.globalName || me.user.username)}</span>
     `;
+
+    renderRolePreviewControls(me, guild);
+
+    const navEl = el('portal-nav-tabs');
+    const ctxEl = el('portal-context-bar');
+    const deniedCard = el('preview-denied-card');
+
+    if (me.previewRole && !me.previewRole.allowed) {
+      navEl.hidden = true;
+      ctxEl.hidden = true;
+      document.querySelectorAll('.tab-panel').forEach((p) => {
+        p.hidden = true;
+      });
+      el('preview-denied-title').textContent = `Access Denied as @${me.previewRole.name}`;
+      el('preview-denied-reason').textContent =
+        me.previewRole.reason || 'This role does not have access to the Admin Panel.';
+      deniedCard.hidden = false;
+      return;
+    }
+
+    navEl.hidden = false;
+    ctxEl.hidden = false;
+    deniedCard.hidden = true;
+
+    const [cfg, cmdData] = await Promise.all([
+      apiFetch('/api/admin/config'),
+      apiFetch('/api/admin/commands'),
+    ]);
+
+    state.settings = cfg.settings || {};
+    state.builtinDotCommands = Array.isArray(cfg.builtinDotCommands) ? cfg.builtinDotCommands : [];
+    state.commands = cmdData.commands || [];
+    state.permissions = cmdData.permissions || {};
+
     el('guild-meta-line').textContent = guild.connected
       ? `Connected to ${guild.name} (${guild.memberCount} members) | ${state.commands.length} configurable commands`
       : 'Bot is currently offline.';
@@ -845,7 +925,9 @@ async function loadAllData() {
     renderCommandPermissions();
     hydrateSettingsForm();
     initEmbedStudioPickers();
-    await loadSavedEmbeds();
+    if (state.sectionPermissions.embeds?.view !== false) {
+      await loadSavedEmbeds();
+    }
     applySectionPermissions();
   } catch (err) {
     showBanner(`Failed to load portal data: ${err.message}`, 'error');
@@ -889,10 +971,14 @@ function applySectionPermissions() {
     if (id !== 'commands' && rule.edit) canEditAnySetting = true;
 
     const readOnly = rule.view && !rule.edit;
-    panel.querySelectorAll('input, textarea, select, button.ss-trigger, #add-dot-cmd-btn').forEach((ctrl) => {
-      if (ctrl.id === 'cmd-cat-filter' || ctrl.id === 'cmd-perm-search' || ctrl.type === 'search') return;
-      ctrl.disabled = readOnly;
-    });
+    panel
+      .querySelectorAll(
+        'input, textarea, select, button.ss-trigger, #add-dot-cmd-btn, #embed-save-draft-btn, #embed-post-btn, #embed-repost-one-btn, #embed-repost-all-btn, #embed-add-field-btn'
+      )
+      .forEach((ctrl) => {
+        if (ctrl.id === 'cmd-cat-filter' || ctrl.id === 'cmd-perm-search' || ctrl.type === 'search') return;
+        ctrl.disabled = readOnly;
+      });
 
     if (id === 'commands') {
       const savePermsBtn = el('save-perms-btn');
@@ -910,10 +996,19 @@ function applySectionPermissions() {
   }
 
   if (firstVisible) {
+    el('preview-denied-card').hidden = true;
     const currentActive = document.querySelector('.tab-btn.active');
     if (!currentActive || currentActive.hidden) {
       switchTab(firstVisible);
     }
+  } else {
+    document.querySelectorAll('.tab-panel').forEach((p) => {
+      p.hidden = true;
+    });
+    el('preview-denied-title').textContent = 'No Visible Sections';
+    el('preview-denied-reason').textContent =
+      'This role can sign in to the Admin Panel, but all panel sections are restricted from viewing.';
+    el('preview-denied-card').hidden = false;
   }
 }
 
@@ -1701,12 +1796,24 @@ function bindEvents() {
     }
   });
 
+  el('role-preview-select').addEventListener('change', (e) => {
+    setPreviewRoleId(e.target.value);
+    loadAllData();
+  });
+  const exitPreview = () => {
+    setPreviewRoleId('');
+    loadAllData();
+  };
+  el('role-preview-exit-btn').addEventListener('click', exitPreview);
+  el('preview-denied-exit-btn').addEventListener('click', exitPreview);
+
   el('reload-data-btn').addEventListener('click', loadAllData);
   el('save-settings-btn').addEventListener('click', saveSettings);
   el('save-perms-btn').addEventListener('click', saveCommandPermissions);
   el('signout-btn').addEventListener('click', () => {
     localStorage.removeItem(TOKEN_KEY);
     sessionStorage.removeItem(TOKEN_KEY);
+    sessionStorage.removeItem(PREVIEW_ROLE_KEY);
     window.location.reload();
   });
 }
