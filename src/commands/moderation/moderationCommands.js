@@ -7,6 +7,7 @@ import {
   PermissionFlagsBits,
   SlashCommandBuilder,
 } from 'discord.js';
+import { APP_CONFIG } from '../../config.js';
 import { isDatabaseConnected, query } from '../../db.js';
 import { getBrandColorInt, sendAuditLog } from '../../utils/auditLog.js';
 import { sendMemberDm } from '../../utils/dmNotice.js';
@@ -252,12 +253,16 @@ export const commands = [
       const check = canModerateTarget(interaction, member);
       if (!check.ok) return interaction.reply({ content: check.reason, ephemeral: true });
 
+      const appealBase = (APP_CONFIG.adminPagesUrls?.[0] || 'https://texas-operations.pages.dev').replace(/\/+$/, '');
+      const appealUrl = `${appealBase}/appeal`;
+
       await sendMemberDm(user, interaction.guild, {
         title: durationMs ? 'Temporary Ban Issued' : 'Permanent Ban Issued',
-        description: 'You have been banned from the server.',
+        description: `You have been banned from the server.\n\nIf you believe this ban was unfair or would like to appeal, submit a ban appeal here:\n${appealUrl}`,
         fields: [
           ...(durationMs ? [{ name: 'Duration', value: formatDuration(durationMs), inline: true }] : []),
           { name: 'Reason', value: reason, inline: false },
+          { name: 'Ban Appeal Portal', value: `[Submit Ban Appeal](${appealUrl})`, inline: false },
         ],
         color: 0xb91c1c,
         category: 'moderation',

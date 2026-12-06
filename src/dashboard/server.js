@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ChannelType } from 'discord.js';
+import { ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, EmbedBuilder } from 'discord.js';
 import express from 'express';
 import cors from 'cors';
 import { APP_CONFIG } from '../config.js';
@@ -115,6 +115,7 @@ export function createDashboardApp(client) {
   });
 
   app.use('/auth/admin', adminCors);
+  app.use('/api/appeal', adminCors);
 
   app.get('/health', (_req, res) => {
     res.json({
@@ -211,6 +212,13 @@ export function createDashboardApp(client) {
     try {
       const user = await exchangeCodeForDiscordUser(req, code, stateData.redirectUri || null);
       const returnTo = stateData.returnTo || getPrimaryAdminUrl();
+      const isAppealReturn = /\/appeal(\/|\?|$)/i.test(returnTo);
+      if (isAppealReturn) {
+        const token = signSession({ scope: 'appeal', user });
+        logInfo('auth', `User signed into Ban Appeal Portal: ${user.username} (${user.id})`);
+        return res.json({ token, returnTo });
+      }
+
       const isTranscriptReturn = /\/transcripts(\/|\?|$)/i.test(returnTo);
       const access = await evaluateAdminAccess(client, user.id);
 
@@ -332,6 +340,7 @@ export function createDashboardApp(client) {
   });
 
   const TABLE_LABELS = {
+    ban_appeals: 'Ban Appeals',
     automod_logs: 'Automod Flagged Messages',
     cached_messages: 'Message Cache (Edit/Delete Logs)',
     command_logs: 'Command Logs',
@@ -1229,6 +1238,144 @@ export function createDashboardApp(client) {
     } catch (err) {
       res.status(500).json({ error: err.message });
     }
+  });
+
+  // --- Ban Appeal Portal API (/appeal) ---
+  function requireAppealUser(req, res, next) {
+    const auth = req.headers.authorization || '';
+    const token = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
+    const session = verifySession(token);
+    if (!session || !['appeal', 'admin', 'transcripts'].includes(session.scope) || !session.user?.id) {
+      return res.status(401).json({ error: 'Discord sign-in required.' });
+    }
+    req.appealUser = session.user;
+    return next();
+  }
+
+  app.get('/api/appeal/status', requireAppealUser, async (req, res) => {
+    const guild = getTargetGuild(client);
+    const config = getConfig();
+    const serverName = config.settings?.serverName || guild?.name || 'Texas State Roleplay';
+    const guildIcon = guild?.iconURL({ size: 128 }) || null;
+
+    let isBanned = false;
+    let banReason = null;
+    if (guild) {
+      const ban = await guild.bans.fetch(req.appealUser.id).catch(() => null);
+      if (ban) {
+        isBanned = true;
+        banReason = ban.reason || null;
+      }
+    }
+
+    let latestAppeal = null;
+    if (isDatabaseConnected()) {
+      const r = await query(
+        `SELECT id, status, ban_reason, why_banned, why_unban, how_prevent, review_note, created_at, reviewed_at
+         FROM ban_appeals
+         WHERE user_id = $1
+         ORDER BY id DESC
+         LIMIT 1`,
+        [req.appealUser.id]
+      ).catch(() => ({ rows: [] }));
+      latestAppeal = r.rows[0] || null;
+    }
+
+    res.json({
+      user: req.appealUser,
+      serverName,
+      guildIcon,
+      isBanned,
+      banReason,
+      latestAppeal,
+    });
+  });
+
+  app.post('/api/appeal/submit', requireAppealUser, async (req, res) => {
+    if (!isDatabaseConnected()) return res.status(503).json({ error: 'Database is currently unavailable.' });
+    const guild = getTargetGuild(client);
+    if (!guild) return res.status(503).json({ error: 'Bot is currently offline.' });
+
+    const ban = await guild.bans.fetch(req.appealUser.id).catch(() => null);
+    if (!ban) {
+      return res.status(403).json({ error: 'Your account is not currently banned from this server.' });
+    }
+
+    const existing = await query(
+      `SELECT id FROM ban_appeals WHERE user_id = $1 AND status = 'pending' LIMIT 1`,
+      [req.appealUser.id]
+    );
+    if (existing.rows.length) {
+      return res.status(409).json({ error: `You already have a pending appeal (#${existing.rows[0].id}). Please wait for staff to review it.` });
+    }
+
+    const whyBanned = String(req.body?.whyBanned || '').trim().slice(0, 1500);
+    const whyUnban = String(req.body?.whyUnban || '').trim().slice(0, 1500);
+    const howPrevent = String(req.body?.howPrevent || '').trim().slice(0, 1500);
+    if (!whyBanned || !whyUnban || !howPrevent) {
+      return res.status(400).json({ error: 'Please answer all three questions before submitting.' });
+    }
+
+    const userTag = req.appealUser.globalName || req.appealUser.username || req.appealUser.id;
+    const inserted = await query(
+      `INSERT INTO ban_appeals (user_id, user_tag, ban_reason, why_banned, why_unban, how_prevent, status)
+       VALUES ($1, $2, $3, $4, $5, $6, 'pending')
+       RETURNING *`,
+      [req.appealUser.id, userTag, ban.reason || null, whyBanned, whyUnban, howPrevent]
+    );
+    const appeal = inserted.rows[0];
+
+    const config = getConfig();
+    const targetChId =
+      config.settings?.channels?.banAppeals ||
+      config.settings?.infractions?.approvalsChannelId ||
+      config.settings?.channels?.staffLogs ||
+      '';
+
+    if (targetChId) {
+      const ch = guild.channels.cache.get(targetChId) || (await guild.channels.fetch(targetChId).catch(() => null));
+      if (ch && ch.isTextBased()) {
+        const embed = new EmbedBuilder()
+          .setAuthor({
+            name: `${config.settings?.serverName || guild.name} | Ban Appeal`,
+            ...(guild.iconURL() ? { iconURL: guild.iconURL({ size: 128 }) } : {}),
+          })
+          .setTitle(`Ban Appeal #${appeal.id}`)
+          .setColor(0x00a1d8)
+          .setThumbnail(req.appealUser.avatarUrl || null)
+          .addFields(
+            { name: 'Applicant', value: `<@${req.appealUser.id}> (${userTag})\n\`${req.appealUser.id}\``, inline: true },
+            { name: 'Original Ban Reason', value: ban.reason || 'No reason recorded', inline: true },
+            { name: 'Why were you banned?', value: whyBanned.slice(0, 1024), inline: false },
+            { name: 'Why should your ban be removed?', value: whyUnban.slice(0, 1024), inline: false },
+            { name: 'How will you prevent this in the future?', value: howPrevent.slice(0, 1024), inline: false }
+          )
+          .setTimestamp();
+
+        const row = new ActionRowBuilder().addComponents(
+          new ButtonBuilder()
+            .setCustomId(`appeal_approve:${appeal.id}`)
+            .setLabel('Approve & Unban')
+            .setStyle(ButtonStyle.Success),
+          new ButtonBuilder()
+            .setCustomId(`appeal_deny:${appeal.id}`)
+            .setLabel('Deny Appeal')
+            .setStyle(ButtonStyle.Danger)
+        );
+
+        const sent = await ch.send({ embeds: [embed], components: [row] }).catch(() => null);
+        if (sent) {
+          await query('UPDATE ban_appeals SET channel_id = $1, message_id = $2 WHERE id = $3', [
+            ch.id,
+            sent.id,
+            appeal.id,
+          ]).catch(() => {});
+        }
+      }
+    }
+
+    logInfo('appeals', `New ban appeal #${appeal.id} submitted by ${userTag} (${req.appealUser.id})`);
+    res.json({ ok: true, appeal });
   });
 
   // Ticket Transcripts Viewer API (accessible to Admin Panel admins with transcripts.view OR Transcript Viewer role+).

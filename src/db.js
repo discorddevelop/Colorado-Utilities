@@ -249,6 +249,25 @@ UPDATE staff_infractions
 SET case_code = 'INF-' || to_char(created_at AT TIME ZONE 'UTC', 'YYYYMMDD') || '-' || lpad(id::text, 3, '0')
 WHERE case_code IS NULL;
 
+CREATE TABLE IF NOT EXISTS ban_appeals (
+  id BIGSERIAL PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  user_tag TEXT NOT NULL,
+  ban_reason TEXT,
+  why_banned TEXT NOT NULL,
+  why_unban TEXT NOT NULL,
+  how_prevent TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',
+  reviewer_id TEXT,
+  reviewer_tag TEXT,
+  review_note TEXT,
+  channel_id TEXT,
+  message_id TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  reviewed_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_ban_appeals_user_id ON ban_appeals (user_id);
+
 CREATE TABLE IF NOT EXISTS automod_logs (
   id BIGSERIAL PRIMARY KEY,
   user_id TEXT NOT NULL,

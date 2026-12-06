@@ -166,6 +166,7 @@ export function createDefaultConfig() {
         roleRequestLogs: '',
         staffLogs: '',
         promotions: '',
+        banAppeals: '',
         loaChannel: '',
         welcome: '',
         goodbye: '',

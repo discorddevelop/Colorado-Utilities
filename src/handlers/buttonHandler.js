@@ -1515,4 +1515,157 @@ function showMathVerificationModal(interaction) {
       ephemeral: true,
     });
   }
+
+  // Ban Appeal Approve & Unban / Deny buttons.
+  if (id.startsWith('appeal_approve:') || id.startsWith('appeal_deny:')) {
+    const canReview =
+      isBotAdmin(interaction.member, interaction.guild) ||
+      isStaffMember(interaction.member, interaction.guild) ||
+      Boolean(interaction.member?.permissions?.has('BanMembers'));
+    if (!canReview) {
+      return interaction.reply({ content: 'You do not have permission to review ban appeals.', ephemeral: true });
+    }
+    if (!isDatabaseConnected()) {
+      return interaction.reply({ content: 'Database is unavailable.', ephemeral: true });
+    }
+
+    const appealId = Number(id.split(':')[1]);
+    const res = await query('SELECT * FROM ban_appeals WHERE id = $1', [appealId]);
+    const appeal = res.rows[0];
+    if (!appeal) return interaction.reply({ content: `Ban Appeal #${appealId} not found.`, ephemeral: true });
+    if (appeal.status !== 'pending') {
+      return interaction.reply({ content: `Ban Appeal #${appealId} is already \`${appeal.status}\`.`, ephemeral: true });
+    }
+
+    if (id.startsWith('appeal_approve:')) {
+      await interaction.deferUpdate();
+      await interaction.guild.members
+        .unban(appeal.user_id, `Ban appeal #${appealId} approved by ${interaction.user.tag}`)
+        .catch(() => {});
+
+      await query(
+        `UPDATE ban_appeals SET status = 'approved', reviewer_id = $1, reviewer_tag = $2, reviewed_at = NOW() WHERE id = $3`,
+        [interaction.user.id, interaction.user.tag, appealId]
+      );
+
+      let inviteUrl = (getConfig().settings?.inviteUrl || '').trim();
+      if (!inviteUrl) {
+        const ch =
+          interaction.guild.channels.cache.get(getConfig().settings?.channels?.welcome) ||
+          interaction.guild.systemChannel ||
+          interaction.guild.channels.cache.find((c) => c.isTextBased() && !c.isThread());
+        if (ch && typeof ch.createInvite === 'function') {
+          const inv = await ch
+            .createInvite({ maxAge: 7 * 24 * 60 * 60, maxUses: 1, unique: true, reason: `Ban appeal #${appealId} approved` })
+            .catch(() => null);
+          if (inv?.url) inviteUrl = inv.url;
+        }
+      }
+
+      const applicant = await interaction.client.users.fetch(appeal.user_id).catch(() => null);
+      let dmSent = false;
+      if (applicant) {
+        dmSent = await sendMemberDm(applicant, interaction.guild, {
+          title: `Ban Appeal Approved (#${appealId})`,
+          description: `Your ban appeal has been approved and your ban has been lifted.${inviteUrl ? `\n\nRejoin the server using this invite link:\n${inviteUrl}` : ''}`,
+          fields: [
+            { name: 'Reviewed By', value: interaction.user.tag, inline: true },
+            ...(inviteUrl ? [{ name: 'Server Invite', value: inviteUrl, inline: false }] : []),
+          ],
+          color: 0x10b981,
+          category: 'moderation',
+        });
+      }
+
+      const updatedEmbed = EmbedBuilder.from(interaction.message.embeds[0])
+        .setColor(0x10b981)
+        .addFields({
+          name: 'Approved & Unbanned',
+          value: `By ${interaction.user.tag}${dmSent ? ' (DM + invite sent)' : ' (could not DM user)'}`,
+          inline: false,
+        });
+
+      await interaction.editReply({ embeds: [updatedEmbed], components: [] });
+
+      await sendAuditLog(interaction.client, 'modLogs', {
+        title: `Ban Appeal #${appealId} Approved (Unbanned)`,
+        color: 0x10b981,
+        fields: [
+          { name: 'User', value: `${appeal.user_tag} (${appeal.user_id})`, inline: true },
+          { name: 'Approved By', value: interaction.user.tag, inline: true },
+        ],
+      });
+      return;
+    }
+
+    // appeal_deny -> modal for optional reason.
+    const modal = new ModalBuilder()
+      .setCustomId(`appeal_deny_modal:${appealId}`)
+      .setTitle(`Deny Ban Appeal #${appealId}`);
+    const reasonInput = new TextInputBuilder()
+      .setCustomId('appeal_deny_reason')
+      .setLabel('Reason for Denial (optional)')
+      .setStyle(TextInputStyle.Paragraph)
+      .setPlaceholder('Optional note sent to the applicant...')
+      .setRequired(false)
+      .setMaxLength(500);
+    modal.addComponents(new ActionRowBuilder().addComponents(reasonInput));
+    return interaction.showModal(modal);
+  }
+
+  if (id.startsWith('appeal_deny_modal:') && interaction.isModalSubmit()) {
+    const canReview =
+      isBotAdmin(interaction.member, interaction.guild) ||
+      isStaffMember(interaction.member, interaction.guild) ||
+      Boolean(interaction.member?.permissions?.has('BanMembers'));
+    if (!canReview) {
+      return interaction.reply({ content: 'You do not have permission to review ban appeals.', ephemeral: true });
+    }
+    const appealId = Number(id.split(':')[1]);
+    const denyReason = interaction.fields.getTextInputValue('appeal_deny_reason').trim() || 'No reason provided.';
+
+    const res = await query(
+      `UPDATE ban_appeals
+       SET status = 'denied', reviewer_id = $1, reviewer_tag = $2, review_note = $3, reviewed_at = NOW()
+       WHERE id = $4 AND status = 'pending'
+       RETURNING *`,
+      [interaction.user.id, interaction.user.tag, denyReason, appealId]
+    );
+    const appeal = res.rows[0];
+    if (!appeal) return interaction.reply({ content: `Ban Appeal #${appealId} is no longer pending.`, ephemeral: true });
+
+    const applicant = await interaction.client.users.fetch(appeal.user_id).catch(() => null);
+    if (applicant) {
+      await sendMemberDm(applicant, interaction.guild, {
+        title: `Ban Appeal Denied (#${appealId})`,
+        description: 'Your ban appeal was reviewed and denied.',
+        fields: [{ name: 'Reason', value: denyReason, inline: false }],
+        color: 0xb91c1c,
+        category: 'moderation',
+      });
+    }
+
+    const updatedEmbed = interaction.message?.embeds?.[0]
+      ? EmbedBuilder.from(interaction.message.embeds[0])
+          .setColor(0xb91c1c)
+          .addFields({ name: 'Denied', value: `By ${interaction.user.tag}: ${denyReason}`, inline: false })
+      : null;
+
+    if (interaction.isFromMessage() && updatedEmbed) {
+      await interaction.update({ embeds: [updatedEmbed], components: [] });
+    } else {
+      await interaction.reply({ content: `Denied Ban Appeal #${appealId}.`, ephemeral: true });
+    }
+
+    await sendAuditLog(interaction.client, 'modLogs', {
+      title: `Ban Appeal #${appealId} Denied`,
+      color: 0xb91c1c,
+      fields: [
+        { name: 'User', value: `${appeal.user_tag} (${appeal.user_id})`, inline: true },
+        { name: 'Denied By', value: interaction.user.tag, inline: true },
+        { name: 'Reason', value: denyReason, inline: false },
+      ],
+    });
+    return;
+  }
 }

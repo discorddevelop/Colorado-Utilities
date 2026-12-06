@@ -1,8 +1,14 @@
+import { APP_CONFIG } from '../config.js';
 import { DEFAULT_DISCORD_AUTOMOD_RULES, DEFAULT_WARN_ESCALATION, getConfig } from '../configStore.js';
 import { isDatabaseConnected, query } from '../db.js';
 import { sendAuditLog } from './auditLog.js';
 import { sendMemberDm } from './dmNotice.js';
 import { hasRoleOrAbove, isBotAdmin } from './permissions.js';
+
+function getAppealUrl() {
+  const base = (APP_CONFIG.adminPagesUrls?.[0] || 'https://texas-operations.pages.dev').replace(/\/+$/, '');
+  return `${base}/appeal`;
+}
 
 // Deduplicate multi-action executions (Discord fires one event per configured action on a rule).
 const seenExecutions = new Map();
@@ -54,10 +60,14 @@ async function checkWarnEscalation(guild, member, user, automodCfg) {
 
   if (warnCount >= banAt) {
     const reason = `Reached ${warnCount} warnings within ${windowDays} days.`;
+    const appealUrl = getAppealUrl();
     await sendMemberDm(user, guild, {
       title: 'Automatic Ban Issued',
-      description: `You have been banned from the server for reaching ${warnCount} warnings within ${windowDays} days.`,
-      fields: [{ name: 'Reason', value: reason, inline: false }],
+      description: `You have been banned from the server for reaching ${warnCount} warnings within ${windowDays} days.\n\nAppeal your ban: ${appealUrl}`,
+      fields: [
+        { name: 'Reason', value: reason, inline: false },
+        { name: 'Ban Appeal Portal', value: `[Submit Ban Appeal](${appealUrl})`, inline: false },
+      ],
       color: 0xb91c1c,
       category: 'automod',
     });
@@ -216,14 +226,14 @@ export async function handleDiscordAutoModExecution(execution) {
       }
       actionTaken = 'Blocked + Kicked';
     } else if (mode === 'ban') {
-      if (dmBody) {
-        await sendMemberDm(user, guild, {
-          title: `Banned From Server | ${ruleName}`,
-          description: dmBody,
-          color: 0xb91c1c,
-          category: 'automod',
-        });
-      }
+      const appealUrl = getAppealUrl();
+      await sendMemberDm(user, guild, {
+        title: `Banned From Server | ${ruleName}`,
+        description: `${dmBody || 'You have been banned from the server.'}\n\nAppeal your ban: ${appealUrl}`,
+        fields: [{ name: 'Ban Appeal Portal', value: `[Submit Ban Appeal](${appealUrl})`, inline: false }],
+        color: 0xb91c1c,
+        category: 'automod',
+      });
       if (member?.bannable) {
         await member.ban({ reason: `Discord AutoMod: ${ruleName}` }).catch(() => {});
       }
@@ -298,9 +308,11 @@ export async function handleDiscordAutoModExecution(execution) {
         });
         actionTaken = 'Hit 4/5 (7d): Timeout 3d + DM';
       } else {
+        const appealUrl = getAppealUrl();
         await sendMemberDm(user, guild, {
           title: `AutoMod Ban (5/5 in 7d) | ${ruleName}`,
-          description: 'You have been banned for reaching 5 AutoMod violations within 7 days.',
+          description: `You have been banned for reaching 5 AutoMod violations within 7 days.\n\nAppeal your ban: ${appealUrl}`,
+          fields: [{ name: 'Ban Appeal Portal', value: `[Submit Ban Appeal](${appealUrl})`, inline: false }],
           color: 0xb91c1c,
           category: 'automod',
         });
