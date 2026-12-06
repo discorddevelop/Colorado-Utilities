@@ -1,3 +1,4 @@
+import { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder } from 'discord.js';
 import { getConfig } from '../configStore.js';
 import { isDatabaseConnected, query } from '../db.js';
 import { sendAuditLog } from './auditLog.js';
@@ -17,9 +18,57 @@ function findDisallowedInvite(content, config) {
   const ownInviteRaw = String(config?.settings?.inviteUrl || '').trim();
   const ownCodeMatch = ownInviteRaw.match(/(?:discord(?:\.gg|app\.com\/invite|\.com\/invite)|dsc\.gg|invite\.gg)\/([a-z0-9-]+)/i);
   const ownCode = ownCodeMatch?.[1]?.toLowerCase() || null;
-  if (!ownCode) return matches[0]?.[0] || matches[0]?.[1] || 'invite';
-  const bad = matches.find((m) => (m[1] || '').toLowerCase() !== ownCode);
-  return bad ? bad[0] || bad[1] : null;
+  for (const m of matches) {
+    const code = String(m[1] || '').trim();
+    if (!code) continue;
+    if (ownCode && code.toLowerCase() === ownCode) continue;
+    return { code, fullUrl: `https://discord.gg/${code}`, raw: m[0] };
+  }
+  return null;
+}
+
+export async function addInviteToDiscordAutomod(guild, code) {
+  if (!guild || !code) return { added: false, ruleName: null };
+  try {
+    const rules = await guild.autoModerationRules.fetch();
+    const automodCfg = getConfig().settings?.automod || {};
+    const softCfg = (automodCfg.discordRules || []).find((r) => r.key === 'soft_keywords');
+
+    let targetRule = softCfg?.discordRuleId ? rules.get(softCfg.discordRuleId) : null;
+    if (!targetRule) {
+      targetRule = Array.from(rules.values()).find(
+        (r) => r.triggerType === 1 && /soft/i.test(r.name || '')
+      );
+    }
+    if (!targetRule) {
+      targetRule = Array.from(rules.values()).find((r) => r.triggerType === 1);
+    }
+    if (!targetRule) return { added: false, ruleName: null };
+
+    const existing = Array.isArray(targetRule.triggerMetadata?.keywordFilter)
+      ? [...targetRule.triggerMetadata.keywordFilter]
+      : [];
+    const patterns = [`*discord.gg/${code}*`, `*discord.com/invite/${code}*`];
+    let changed = false;
+    for (const pat of patterns) {
+      if (!existing.some((k) => k.toLowerCase() === pat.toLowerCase()) && existing.length < 1000) {
+        existing.push(pat);
+        changed = true;
+      }
+    }
+    if (changed) {
+      await targetRule.edit({
+        triggerMetadata: {
+          ...targetRule.triggerMetadata,
+          keywordFilter: existing,
+        },
+        reason: `Automod denied invite ${code}`,
+      });
+    }
+    return { added: true, ruleName: targetRule.name };
+  } catch {
+    return { added: false, ruleName: null };
+  }
 }
 
 function isTicketChannel(channel, config) {
@@ -59,11 +108,121 @@ export async function runMessageAutomod(message) {
 
   const allowInviteHere = automod.allowInvitesInTickets !== false && isTicketChannel(message.channel, config);
   if (automod.antiInvite && !allowInviteHere) {
-    const badInvite = findDisallowedInvite(content, config);
-    if (badInvite) {
-      violation = 'Discord invite link';
-      ruleType = 'invite';
-      matchedDetail = `Matched invite: ${badInvite}`;
+    const foundInvite = findDisallowedInvite(content, config);
+    if (foundInvite) {
+      const inviteMeta = await message.client.fetchInvite(foundInvite.code).catch(() => null);
+      const targetGuildId = inviteMeta?.guild?.id || null;
+      const targetGuildName = inviteMeta?.guild?.name || null;
+
+      // Always allow invites pointing to this server itself.
+      if (targetGuildId && targetGuildId === message.guild.id) {
+        // Allowed (own server invite).
+      } else {
+        let decision = null;
+        if (isDatabaseConnected()) {
+          const decRes = await query(
+            `SELECT status FROM invite_reviews
+             WHERE status IN ('allowed', 'denied')
+               AND (LOWER(code) = LOWER($1) OR ($2::text IS NOT NULL AND target_guild_id = $2))
+             ORDER BY reviewed_at DESC NULLS LAST, id DESC
+             LIMIT 1`,
+            [foundInvite.code, targetGuildId]
+          ).catch(() => ({ rows: [] }));
+          decision = decRes.rows[0]?.status || null;
+        }
+
+        if (decision === 'allowed') {
+          // Previously approved by staff.
+        } else if (decision === 'denied') {
+          violation = 'Blocked Discord invite link (previously denied)';
+          ruleType = 'invite';
+          matchedDetail = `Denied invite: ${foundInvite.fullUrl}${targetGuildName ? ` (${targetGuildName})` : ''}`;
+        } else {
+          // Unreviewed invite: delete message and post staff review card right in chat.
+          markSuppressedDelete(message.id);
+          await message.delete().catch(() => {});
+
+          let reviewId = null;
+          if (isDatabaseConnected()) {
+            const ins = await query(
+              `INSERT INTO invite_reviews
+                 (code, full_url, target_guild_id, target_guild_name, author_id, author_tag, channel_id, original_content, status)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'pending')
+               RETURNING id`,
+              [
+                foundInvite.code,
+                foundInvite.fullUrl,
+                targetGuildId,
+                targetGuildName,
+                message.author.id,
+                message.author.tag,
+                message.channelId,
+                content.slice(0, 2000),
+              ]
+            ).catch(() => ({ rows: [] }));
+            reviewId = ins.rows[0]?.id || null;
+
+            await query(
+              `INSERT INTO automod_logs
+                 (user_id, user_tag, channel_id, channel_name, rule_type, trigger_reason, matched_detail, action_taken, message_content)
+               VALUES ($1, $2, $3, $4, 'invite', 'Unapproved Discord invite link', $5, 'Deleted (Pending Review)', $6)`,
+              [
+                message.author.id,
+                message.author.tag,
+                message.channelId || null,
+                message.channel?.name || null,
+                `${foundInvite.fullUrl}${targetGuildName ? ` (${targetGuildName})` : ''}`,
+                content.slice(0, 4000),
+              ]
+            ).catch(() => {});
+          }
+
+          const embed = new EmbedBuilder()
+            .setTitle('Invite Link Removed')
+            .setDescription(
+              `<@${message.author.id}> That Discord invite link is not approved yet and has been removed.\nStaff can review and accept or deny it below.`
+            )
+            .setColor(0xd97706)
+            .setTimestamp();
+
+          const components = reviewId
+            ? [
+                new ActionRowBuilder().addComponents(
+                  new ButtonBuilder()
+                    .setCustomId(`invite_view:${reviewId}`)
+                    .setLabel('View Invite')
+                    .setStyle(ButtonStyle.Secondary),
+                  new ButtonBuilder()
+                    .setCustomId(`invite_accept:${reviewId}`)
+                    .setLabel('Accept')
+                    .setStyle(ButtonStyle.Success),
+                  new ButtonBuilder()
+                    .setCustomId(`invite_deny:${reviewId}`)
+                    .setLabel('Deny')
+                    .setStyle(ButtonStyle.Danger)
+                ),
+              ]
+            : [];
+
+          await message.channel.send({ embeds: [embed], components }).catch(() => {});
+
+          await sendAuditLog(message.client, 'automodLogs', {
+            title: 'Invite Link Pending Review',
+            color: 0xd97706,
+            fields: [
+              { name: 'Member', value: `${message.author.tag} (${message.author.id})`, inline: true },
+              { name: 'Channel', value: `<#${message.channelId}>`, inline: true },
+              {
+                name: 'Invite',
+                value: `${foundInvite.fullUrl}${targetGuildName ? ` (${targetGuildName})` : ''}`,
+                inline: false,
+              },
+            ],
+          });
+
+          return true;
+        }
+      }
     }
   }
 

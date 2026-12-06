@@ -249,6 +249,25 @@ UPDATE staff_infractions
 SET case_code = 'INF-' || to_char(created_at AT TIME ZONE 'UTC', 'YYYYMMDD') || '-' || lpad(id::text, 3, '0')
 WHERE case_code IS NULL;
 
+CREATE TABLE IF NOT EXISTS invite_reviews (
+  id BIGSERIAL PRIMARY KEY,
+  code TEXT NOT NULL,
+  full_url TEXT NOT NULL,
+  target_guild_id TEXT,
+  target_guild_name TEXT,
+  author_id TEXT NOT NULL,
+  author_tag TEXT NOT NULL,
+  channel_id TEXT,
+  original_content TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'pending',
+  reviewer_id TEXT,
+  reviewer_tag TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  reviewed_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_invite_reviews_code ON invite_reviews (LOWER(code));
+CREATE INDEX IF NOT EXISTS idx_invite_reviews_target_guild ON invite_reviews (target_guild_id);
+
 CREATE TABLE IF NOT EXISTS ban_appeals (
   id BIGSERIAL PRIMARY KEY,
   user_id TEXT NOT NULL,

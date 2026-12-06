@@ -45,6 +45,7 @@ import {
   submitInfractionForApproval,
   updatePostedInfractionMessage,
 } from '../utils/infractionHelper.js';
+import { addInviteToDiscordAutomod } from '../utils/automod.js';
 import { markSuppressedDelete } from '../utils/dotCommands.js';
 
 const pendingCaptchas = new Map();
@@ -1664,6 +1665,93 @@ function showMathVerificationModal(interaction) {
         { name: 'User', value: `${appeal.user_tag} (${appeal.user_id})`, inline: true },
         { name: 'Denied By', value: interaction.user.tag, inline: true },
         { name: 'Reason', value: denyReason, inline: false },
+      ],
+    });
+    return;
+  }
+
+  // Invite Review buttons (View Invite / Accept / Deny).
+  if (id.startsWith('invite_view:') || id.startsWith('invite_accept:') || id.startsWith('invite_deny:')) {
+    const automodCfg = getConfig().settings?.automod || {};
+    const reviewerRoleId = automodCfg.inviteReviewerRoleId || '';
+    const canReviewInvite =
+      isBotAdmin(interaction.member, interaction.guild) ||
+      (reviewerRoleId
+        ? hasRoleOrAbove(interaction.member, reviewerRoleId)
+        : isStaffMember(interaction.member, interaction.guild));
+
+    if (!canReviewInvite) {
+      return interaction.reply({ content: 'You do not have permission to review invite links.', ephemeral: true });
+    }
+    if (!isDatabaseConnected()) {
+      return interaction.reply({ content: 'Database is unavailable.', ephemeral: true });
+    }
+
+    const reviewId = Number(id.split(':')[1]);
+    const res = await query('SELECT * FROM invite_reviews WHERE id = $1', [reviewId]);
+    const row = res.rows[0];
+    if (!row) {
+      return interaction.reply({ content: 'Invite review record not found.', ephemeral: true });
+    }
+
+    if (id.startsWith('invite_view:')) {
+      // Putting the raw invite URL in message content triggers Discord's native server preview card inside the ephemeral reply.
+      const serverLine = row.target_guild_name ? `**Server:** ${row.target_guild_name}\n` : '';
+      const msgSnippet = row.original_content ? `\n**Original Message:**\n> ${row.original_content.slice(0, 800)}` : '';
+      return interaction.reply({
+        content: `**Invite Review #${row.id}**\n**Sent By:** <@${row.author_id}> (${row.author_tag})\n${serverLine}${row.full_url}${msgSnippet}`,
+        ephemeral: true,
+      });
+    }
+
+    if (row.status !== 'pending') {
+      return interaction.reply({
+        content: `This invite was already marked as \`${row.status}\` by ${row.reviewer_tag || 'staff'}.`,
+        ephemeral: true,
+      });
+    }
+
+    const accept = id.startsWith('invite_accept:');
+    const nextStatus = accept ? 'allowed' : 'denied';
+    await query(
+      `UPDATE invite_reviews
+       SET status = $1, reviewer_id = $2, reviewer_tag = $3, reviewed_at = NOW()
+       WHERE id = $4`,
+      [nextStatus, interaction.user.id, interaction.user.tag, reviewId]
+    );
+
+    let automodNote = '';
+    if (!accept) {
+      const added = await addInviteToDiscordAutomod(interaction.guild, row.code);
+      if (added.added) {
+        automodNote = ` and added to Discord AutoMod (${added.ruleName})`;
+      }
+    }
+
+    const label = row.target_guild_name ? `**${row.target_guild_name}**` : `that invite`;
+    const updatedEmbed = new EmbedBuilder()
+      .setTitle(accept ? 'Invite Approved' : 'Invite Denied')
+      .setDescription(
+        accept
+          ? `Approved by <@${interaction.user.id}>. Future links to ${label} are now allowed.`
+          : `Denied by <@${interaction.user.id}>. Future links to ${label} are blocked${automodNote}.`
+      )
+      .setColor(accept ? 0x10b981 : 0xb91c1c)
+      .setTimestamp();
+
+    await interaction.update({ embeds: [updatedEmbed], components: [] });
+
+    await sendAuditLog(interaction.client, 'automodLogs', {
+      title: accept ? `Invite Approved (#${row.id})` : `Invite Denied (#${row.id})`,
+      color: accept ? 0x10b981 : 0xb91c1c,
+      fields: [
+        { name: 'Reviewed By', value: interaction.user.tag, inline: true },
+        { name: 'Sent By', value: `${row.author_tag} (${row.author_id})`, inline: true },
+        {
+          name: 'Invite',
+          value: `${row.full_url}${row.target_guild_name ? ` (${row.target_guild_name})` : ''}`,
+          inline: false,
+        },
       ],
     });
     return;
