@@ -19,6 +19,14 @@ import {
   revokeInfractionById,
   searchInfractionsForAutocomplete,
 } from '../../utils/infractionHelper.js';
+import {
+  applyStaffRankChange,
+  filterRankAutocompleteChoices,
+  findStaffRankByInput,
+  getCurrentStaffRank,
+  getRanksAbove,
+  getRanksBelow,
+} from '../../utils/staffHierarchy.js';
 
 async function recordStaffAction(targetUser, actorUser, type, details) {
   if (!isDatabaseConnected()) return;
@@ -124,37 +132,59 @@ export const commands = [
     defaultAccess: 'admin',
     data: new SlashCommandBuilder()
       .setName('promote')
-      .setDescription('Promote a staff member to a new role')
+      .setDescription('Promote a member to a higher staff rank (auto-removes their old rank)')
       .addUserOption((o) => o.setName('member').setDescription('Member to promote').setRequired(true))
-      .addRoleOption((o) => o.setName('role').setDescription('New role to grant').setRequired(true))
-      .addStringOption((o) => o.setName('reason').setDescription('Reason for promotion').setRequired(false))
-      .addRoleOption((o) => o.setName('remove_role').setDescription('Optional previous role to remove').setRequired(false)),
+      .addStringOption((o) =>
+        o
+          .setName('rank')
+          .setDescription('New staff rank (only shows ranks above their current rank)')
+          .setAutocomplete(true)
+          .setRequired(true)
+      )
+      .addStringOption((o) => o.setName('reason').setDescription('Reason for promotion').setRequired(false)),
+    async autocomplete(interaction) {
+      const focused = interaction.options.getFocused(true);
+      if (focused.name !== 'rank') return interaction.respond([]);
+      const memberId = interaction.options.get('member')?.value || null;
+      const member = memberId
+        ? interaction.guild.members.cache.get(memberId) || (await interaction.guild.members.fetch(memberId).catch(() => null))
+        : null;
+      const current = member ? getCurrentStaffRank(member) : null;
+      const candidates = getRanksAbove(current ? current.index : null);
+      return interaction.respond(filterRankAutocompleteChoices(candidates, focused.value));
+    },
     async execute(interaction) {
       const user = interaction.options.getUser('member', true);
-      const role = interaction.options.getRole('role', true);
-      const removeRole = interaction.options.getRole('remove_role');
+      const rankInput = interaction.options.getString('rank', true);
       const reason = interaction.options.getString('reason')?.trim() || 'Staff promotion';
       const member = await interaction.guild.members.fetch(user.id).catch(() => null);
       if (!member) return interaction.reply({ content: 'Member not found in this server.', ephemeral: true });
 
-      const botHighest = interaction.guild.members.me?.roles?.highest?.position ?? 0;
-      if (role.managed || role.position >= botHighest) {
+      const target = findStaffRankByInput(rankInput);
+      if (!target) {
+        return interaction.reply({ content: 'Select a valid staff rank from the list.', ephemeral: true });
+      }
+
+      const current = getCurrentStaffRank(member);
+      if (current && target.index <= current.index) {
         return interaction.reply({
-          content: `Cannot assign **${role.name}** because it is managed or above the bot's highest role.`,
+          content: `**${target.rank.name}** is not above **${user.tag}**'s current rank (**${current.rank.name}**). Use \`/demote\` to lower a rank.`,
           ephemeral: true,
         });
       }
 
-      await member.roles.add(role.id, `Promoted by ${interaction.user.tag}: ${reason}`);
-      if (removeRole && !removeRole.managed && removeRole.position < botHighest && member.roles.cache.has(removeRole.id)) {
-        await member.roles.remove(removeRole.id, `Promoted by ${interaction.user.tag}: ${reason}`).catch(() => {});
+      let result;
+      try {
+        result = await applyStaffRankChange(interaction.guild, member, target.rank, interaction.user, reason, 'promote');
+      } catch (err) {
+        return interaction.reply({ content: err.message, ephemeral: true });
       }
 
       await recordStaffAction(
         user,
         interaction.user,
         'promote',
-        `Promoted to ${role.name}${removeRole ? ` (from ${removeRole.name})` : ''}: ${reason}`
+        `Promoted ${result.previousRank ? `from ${result.previousRank.name} ` : ''}to ${target.rank.name}: ${reason}`
       );
 
       await sendAuditLog(interaction.client, 'staffLogs', {
@@ -162,8 +192,8 @@ export const commands = [
         subType: 'roster',
         fields: [
           { name: 'Member', value: `<@${user.id}> (${user.tag})`, inline: true },
-          { name: 'New Role', value: `<@&${role.id}>`, inline: true },
-          ...(removeRole ? [{ name: 'Removed Role', value: `<@&${removeRole.id}>`, inline: true }] : []),
+          ...(result.previousRank ? [{ name: 'Previous Rank', value: `<@&${result.previousRank.id}>`, inline: true }] : []),
+          { name: 'New Rank', value: `<@&${target.rank.id}>`, inline: true },
           { name: 'Promoted By', value: interaction.user.tag, inline: true },
           { name: 'Reason', value: reason, inline: false },
         ],
@@ -173,8 +203,9 @@ export const commands = [
       const serverName = getConfig().settings?.serverName || interaction.guild.name;
       const lines = [
         `**Member:** <@${user.id}>`,
-        `**New Role:** <@&${role.id}>`,
-        ...(removeRole ? [`**Previous Role:** <@&${removeRole.id}>`] : []),
+        ...(result.previousRank ? [`**Previous Rank:** <@&${result.previousRank.id}>`] : []),
+        `**New Rank:** <@&${target.rank.id}>`,
+        `**Team:** ${target.rank.teamName}`,
         `**Reason:** ${reason}`,
         `**Promoted By:** <@${interaction.user.id}>`,
       ];
@@ -188,6 +219,109 @@ export const commands = [
         .setDescription(lines.join('\n'))
         .setThumbnail(user.displayAvatarURL({ size: 128 }))
         .setColor(0x10b981)
+        .setTimestamp();
+
+      return interaction.reply({ content: `<@${user.id}>`, embeds: [embed] });
+    },
+  },
+  {
+    category: 'Staff',
+    defaultAccess: 'admin',
+    data: new SlashCommandBuilder()
+      .setName('demote')
+      .setDescription('Demote a staff member to a lower staff rank (auto-removes their old rank)')
+      .addUserOption((o) => o.setName('member').setDescription('Staff member to demote').setRequired(true))
+      .addStringOption((o) =>
+        o
+          .setName('rank')
+          .setDescription('New lower staff rank (only shows ranks below their current rank)')
+          .setAutocomplete(true)
+          .setRequired(true)
+      )
+      .addStringOption((o) => o.setName('reason').setDescription('Reason for demotion').setRequired(false)),
+    async autocomplete(interaction) {
+      const focused = interaction.options.getFocused(true);
+      if (focused.name !== 'rank') return interaction.respond([]);
+      const memberId = interaction.options.get('member')?.value || null;
+      const member = memberId
+        ? interaction.guild.members.cache.get(memberId) || (await interaction.guild.members.fetch(memberId).catch(() => null))
+        : null;
+      const current = member ? getCurrentStaffRank(member) : null;
+      const candidates = getRanksBelow(current ? current.index : null);
+      return interaction.respond(filterRankAutocompleteChoices(candidates, focused.value));
+    },
+    async execute(interaction) {
+      const user = interaction.options.getUser('member', true);
+      const rankInput = interaction.options.getString('rank', true);
+      const reason = interaction.options.getString('reason')?.trim() || 'Staff demotion';
+      const member = await interaction.guild.members.fetch(user.id).catch(() => null);
+      if (!member) return interaction.reply({ content: 'Member not found in this server.', ephemeral: true });
+
+      const current = getCurrentStaffRank(member);
+      if (!current) {
+        return interaction.reply({
+          content: `**${user.tag}** does not currently hold a staff rank on the ladder.`,
+          ephemeral: true,
+        });
+      }
+
+      const target = findStaffRankByInput(rankInput);
+      if (!target) {
+        return interaction.reply({ content: 'Select a valid staff rank from the list.', ephemeral: true });
+      }
+      if (target.index >= current.index) {
+        return interaction.reply({
+          content: `**${target.rank.name}** is not below **${user.tag}**'s current rank (**${current.rank.name}**). Use \`/promote\` to raise a rank.`,
+          ephemeral: true,
+        });
+      }
+
+      let result;
+      try {
+        result = await applyStaffRankChange(interaction.guild, member, target.rank, interaction.user, reason, 'demote');
+      } catch (err) {
+        return interaction.reply({ content: err.message, ephemeral: true });
+      }
+
+      await recordStaffAction(
+        user,
+        interaction.user,
+        'demote',
+        `Demoted from ${current.rank.name} to ${target.rank.name}: ${reason}`
+      );
+
+      await sendAuditLog(interaction.client, 'staffLogs', {
+        title: 'Staff Demotion',
+        subType: 'roster',
+        fields: [
+          { name: 'Member', value: `<@${user.id}> (${user.tag})`, inline: true },
+          { name: 'Previous Rank', value: `<@&${current.rank.id}>`, inline: true },
+          { name: 'New Rank', value: `<@&${target.rank.id}>`, inline: true },
+          { name: 'Demoted By', value: interaction.user.tag, inline: true },
+          { name: 'Reason', value: reason, inline: false },
+        ],
+        color: 0xd97706,
+      });
+
+      const serverName = getConfig().settings?.serverName || interaction.guild.name;
+      const lines = [
+        `**Member:** <@${user.id}>`,
+        `**Previous Rank:** <@&${current.rank.id}>`,
+        `**New Rank:** <@&${target.rank.id}>`,
+        `**Team:** ${target.rank.teamName}`,
+        `**Reason:** ${reason}`,
+        `**Demoted By:** <@${interaction.user.id}>`,
+      ];
+
+      const embed = new EmbedBuilder()
+        .setAuthor({
+          name: `${serverName} | Staff Demotion`,
+          ...(interaction.guild.iconURL() ? { iconURL: interaction.guild.iconURL({ size: 128 }) } : {}),
+        })
+        .setTitle('Staff Demotion')
+        .setDescription(lines.join('\n'))
+        .setThumbnail(user.displayAvatarURL({ size: 128 }))
+        .setColor(0xd97706)
         .setTimestamp();
 
       return interaction.reply({ content: `<@${user.id}>`, embeds: [embed] });
