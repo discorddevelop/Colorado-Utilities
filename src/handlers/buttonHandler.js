@@ -26,6 +26,7 @@ import {
 } from '../utils/ticketHelper.js';
 import {
   buildDraftButtons,
+  buildHistoryPagePayload,
   buildInfractionEmbed,
   buildInfractionModal,
   canApproveInfraction,
@@ -119,6 +120,16 @@ async function buildDraftPreviewPayload(guild, member, draft) {
 
 export async function handleComponentInteraction(interaction) {
   const id = interaction.customId || '';
+
+  // /history pagination buttons (Newer / Older).
+  if (id.startsWith('history_page:')) {
+    const [, userId, rawPage] = id.split(':');
+    const page = Number(rawPage) || 0;
+    const targetUser =
+      (await interaction.client.users.fetch(userId).catch(() => null)) || { id: userId, tag: userId, username: userId };
+    const payload = await buildHistoryPagePayload(interaction.guild, targetUser, page);
+    return interaction.update(payload);
+  }
 
   // LOA approval, denial, and early-end buttons.
   if (id.startsWith('loa_approve:') || id.startsWith('loa_deny:') || id.startsWith('loa_end:')) {
@@ -508,7 +519,7 @@ export async function handleComponentInteraction(interaction) {
         const submitted = await submitInfractionForApproval(interaction.guild, draft, interaction.user);
         deleteInfractionDraft(draftId);
         return interaction.editReply({
-          content: `Submitted **Case #${submitted.caseId} (${submitted.label})** for approval in <#${submitted.channelId}>.`,
+          content: `Submitted **${submitted.caseCode} (${submitted.label})** for approval in <#${submitted.channelId}>.`,
           embeds: [],
           components: [],
         });
@@ -535,7 +546,7 @@ export async function handleComponentInteraction(interaction) {
         : '';
 
       return interaction.editReply({
-        content: `Issued **Case #${issued.caseId} (${issued.label})** to **${targetUser.tag}**.${extra}`,
+        content: `Issued **${issued.caseCode} (${issued.label})** to **${targetUser.tag}**.${extra}`,
         embeds: [],
         components: [],
       });

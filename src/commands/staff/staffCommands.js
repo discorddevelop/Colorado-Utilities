@@ -6,14 +6,18 @@ import { sendMemberDm } from '../../utils/dmNotice.js';
 import { formatDuration, parseDurationMs } from '../../utils/duration.js';
 import { hasRoleOrAbove, isBotAdmin } from '../../utils/permissions.js';
 import {
+  buildHistoryPagePayload,
   buildInfractionActionButtons,
   buildInfractionEmbed,
   buildInfractionModal,
   createInfractionDraft,
+  findInfractionByIdentifier,
   formatStageLabel,
   getActiveInfractionCounts,
+  getRowCaseCode,
   getStageColor,
   revokeInfractionById,
+  searchInfractionsForAutocomplete,
 } from '../../utils/infractionHelper.js';
 
 async function recordStaffAction(targetUser, actorUser, type, details) {
@@ -248,37 +252,43 @@ export const commands = [
     defaultAccess: 'staff',
     data: new SlashCommandBuilder()
       .setName('history')
-      .setDescription('View full staff infraction history (active, ended, revoked, pending) or inspect a case')
+      .setDescription('View paginated staff infraction history or inspect a specific case')
       .addUserOption((o) => o.setName('member').setDescription('Staff member to inspect').setRequired(false))
       .addStringOption((o) =>
         o
-          .setName('filter')
-          .setDescription('Filter which infractions to display')
-          .addChoices(
-            { name: 'All (Active + Ended + Revoked)', value: 'all' },
-            { name: 'Active Only', value: 'active' },
-            { name: 'Ended / Revoked Only', value: 'ended' }
-          )
+          .setName('case')
+          .setDescription('Search by Case ID, username, infraction type, or date')
+          .setAutocomplete(true)
           .setRequired(false)
-      )
-      .addIntegerOption((o) => o.setName('case_id').setDescription('Inspect a specific infraction case ID in full detail').setRequired(false)),
+      ),
+    async autocomplete(interaction) {
+      const focused = interaction.options.getFocused(true);
+      if (focused.name !== 'case') return interaction.respond([]);
+      const memberOpt = interaction.options.get('member')?.value || null;
+      const choices = await searchInfractionsForAutocomplete({
+        queryText: focused.value,
+        userId: memberOpt,
+        activeOnly: false,
+        limit: 25,
+      });
+      return interaction.respond(choices);
+    },
     async execute(interaction) {
       if (!isDatabaseConnected()) return interaction.reply({ content: 'Database unavailable.', ephemeral: true });
       const infCfg = getConfig().settings?.infractions || {};
-      const caseId = interaction.options.getInteger('case_id');
+      const caseInput = interaction.options.getString('case');
 
-      if (caseId) {
-        const res = await query('SELECT * FROM staff_infractions WHERE id = $1', [caseId]);
-        const row = res.rows[0];
-        if (!row) return interaction.reply({ content: `Infraction Case #${caseId} not found.`, ephemeral: true });
+      if (caseInput) {
+        const row = await findInfractionByIdentifier(caseInput);
+        if (!row) return interaction.reply({ content: `Infraction \`${caseInput}\` not found.`, ephemeral: true });
 
         const counts = await getActiveInfractionCounts(row.user_id);
         const label = formatStageLabel(row.stage, row.stage_number, infCfg, row.duration);
         const targetUser = await interaction.client.users.fetch(row.user_id).catch(() => null);
-        const status = row.status || (row.active ? 'active' : 'revoked');
+        const status = !row.active && (!row.status || row.status === 'active') ? 'ended' : row.status || (row.active ? 'active' : 'ended');
 
         const embed = buildInfractionEmbed(interaction.guild, {
-          caseId: row.id,
+          caseId: getRowCaseCode(row),
           targetId: row.user_id,
           targetTag: row.user_tag,
           targetAvatarUrl: targetUser?.displayAvatarURL?.({ size: 128 }) || null,
@@ -305,58 +315,8 @@ export const commands = [
       }
 
       const user = interaction.options.getUser('member') || interaction.user;
-      const filter = interaction.options.getString('filter') || 'all';
-
-      let where = 'user_id = $1';
-      if (filter === 'active') where += " AND active = TRUE AND (status IS NULL OR status = 'active')";
-      else if (filter === 'ended') where += " AND (active = FALSE OR status IN ('revoked', 'ended', 'denied'))";
-
-      const [res, counts, totalsRes] = await Promise.all([
-        query(`SELECT * FROM staff_infractions WHERE ${where} ORDER BY id DESC LIMIT 25`, [user.id]),
-        getActiveInfractionCounts(user.id),
-        query(
-          `SELECT
-             COUNT(*) FILTER (WHERE active = TRUE AND (status IS NULL OR status = 'active'))::int AS active_count,
-             COUNT(*) FILTER (WHERE active = FALSE OR status IN ('revoked', 'ended'))::int AS ended_count,
-             COUNT(*) FILTER (WHERE status = 'pending')::int AS pending_count,
-             COUNT(*)::int AS total_count
-           FROM staff_infractions WHERE user_id = $1`,
-          [user.id]
-        ),
-      ]);
-
-      const totals = totalsRes.rows[0] || { active_count: 0, ended_count: 0, pending_count: 0, total_count: 0 };
-
-      const lines = res.rows.map((r) => {
-        const effStatus = (!r.active && (!r.status || r.status === 'active') ? 'ended' : r.status || (r.active ? 'active' : 'ended')).toUpperCase();
-        const label = formatStageLabel(r.stage, r.stage_number, infCfg, r.duration);
-        const ts = Math.floor(new Date(r.created_at).getTime() / 1000);
-        const extras = [];
-        if (r.proof_url || r.proof_note) extras.push('Proof attached');
-        if (r.notes) extras.push('Has notes');
-        if (effStatus === 'REVOKED' && r.revoked_by) extras.push(`Revoked by ${r.revoked_by}`);
-        const extraStr = extras.length ? ` (${extras.join(', ')})` : '';
-        return `**Case #${r.id}** \`[${effStatus}]\` **${label}** (<t:${ts}:d>) by <@${r.issuer_id}>\n> ${r.reason}${extraStr}`;
-      });
-
-      const serverName = getConfig().settings?.serverName || interaction.guild.name;
-      const embed = new EmbedBuilder()
-        .setAuthor({ name: `${serverName} | Infraction History`, ...(interaction.guild.iconURL() ? { iconURL: interaction.guild.iconURL({ size: 128 }) } : {}) })
-        .setTitle(`Staff History: ${user.tag}`)
-        .setThumbnail(user.displayAvatarURL({ size: 128 }))
-        .setColor(getBrandColorInt())
-        .setDescription(
-          [
-            `**Active:** ${totals.active_count} | **Ended/Revoked:** ${totals.ended_count} | **Pending:** ${totals.pending_count} | **Total:** ${totals.total_count}`,
-            `**Ladder:** Warnings ${counts.warnings}/${infCfg.maxWarnings || 3} | Strikes ${counts.strikes}/${infCfg.maxStrikes || 3}`,
-            '',
-            lines.length ? lines.join('\n\n').slice(0, 3600) : 'No infractions found for this filter.',
-          ].join('\n')
-        )
-        .setFooter({ text: 'Tip: Use /history case_id:<id> to view full details, proof, or Edit/Revoke a case.' })
-        .setTimestamp();
-
-      return interaction.reply({ embeds: [embed] });
+      const payload = await buildHistoryPagePayload(interaction.guild, user, 0);
+      return interaction.reply(payload);
     },
   },
   {
@@ -396,19 +356,39 @@ export const commands = [
     defaultAccess: 'admin',
     data: new SlashCommandBuilder()
       .setName('infract-clear')
-      .setDescription('Void a specific staff infraction or clear all active infractions for a member')
+      .setDescription('Revoke a specific staff infraction or clear all active infractions for a member')
       .addUserOption((o) => o.setName('member').setDescription('Staff member').setRequired(true))
-      .addIntegerOption((o) => o.setName('id').setDescription('Optional specific infraction ID (omit to clear all)').setRequired(false)),
+      .addStringOption((o) =>
+        o
+          .setName('case')
+          .setDescription('Optional case to revoke (search by Case ID, name, type, or date; omit to clear all)')
+          .setAutocomplete(true)
+          .setRequired(false)
+      ),
+    async autocomplete(interaction) {
+      const focused = interaction.options.getFocused(true);
+      if (focused.name !== 'case') return interaction.respond([]);
+      const memberOpt = interaction.options.get('member')?.value || null;
+      const choices = await searchInfractionsForAutocomplete({
+        queryText: focused.value,
+        userId: memberOpt,
+        activeOnly: true,
+        limit: 25,
+      });
+      return interaction.respond(choices);
+    },
     async execute(interaction) {
       if (!isDatabaseConnected()) return interaction.reply({ content: 'Database unavailable.', ephemeral: true });
       const user = interaction.options.getUser('member', true);
-      const id = interaction.options.getInteger('id');
+      const caseInput = interaction.options.getString('case');
 
-      if (id) {
+      if (caseInput) {
+        const row = await findInfractionByIdentifier(caseInput);
+        if (!row) return interaction.reply({ content: `Infraction \`${caseInput}\` not found.`, ephemeral: true });
         try {
-          const result = await revokeInfractionById(interaction.guild, id, interaction.user, 'Cleared via /infract-clear');
+          const result = await revokeInfractionById(interaction.guild, row.id, interaction.user, 'Cleared via /infract-clear');
           return interaction.reply({
-            content: `Revoked infraction Case #${id} for **${user.tag}**.${result.restoredCount ? ` Restored ${result.restoredCount} role(s).` : ''}`,
+            content: `Revoked infraction **${getRowCaseCode(row)}** for **${user.tag}**.${result.restoredCount ? ` Restored ${result.restoredCount} role(s).` : ''}`,
             ephemeral: true,
           });
         } catch (err) {

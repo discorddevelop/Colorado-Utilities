@@ -20,6 +20,168 @@ import { hasRoleOrAbove, isBotAdmin } from './permissions.js';
 const pendingDrafts = new Map();
 const DRAFT_TTL_MS = 30 * 60 * 1000;
 
+export function formatCaseCode(id, date = new Date()) {
+  const d = date instanceof Date ? date : new Date(date || Date.now());
+  const y = d.getUTCFullYear();
+  const m = String(d.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(d.getUTCDate()).padStart(2, '0');
+  return `INF-${y}${m}${day}-${String(id).padStart(3, '0')}`;
+}
+
+export function getRowCaseCode(row) {
+  if (!row) return 'INF-UNKNOWN';
+  return row.case_code || formatCaseCode(row.id, row.created_at);
+}
+
+export async function findInfractionByIdentifier(identifier) {
+  if (!isDatabaseConnected() || !identifier) return null;
+  const raw = String(identifier).trim();
+  if (!raw) return null;
+
+  if (/^\d+$/.test(raw)) {
+    const res = await query('SELECT * FROM staff_infractions WHERE id = $1', [Number(raw)]);
+    return res.rows[0] || null;
+  }
+
+  const byCode = await query('SELECT * FROM staff_infractions WHERE UPPER(case_code) = UPPER($1) LIMIT 1', [raw]);
+  if (byCode.rows[0]) return byCode.rows[0];
+
+  const tailNum = raw.match(/(\d+)$/);
+  if (tailNum) {
+    const res = await query('SELECT * FROM staff_infractions WHERE id = $1', [Number(tailNum[1])]);
+    return res.rows[0] || null;
+  }
+  return null;
+}
+
+export async function searchInfractionsForAutocomplete({ queryText = '', userId = null, activeOnly = false, limit = 25 } = {}) {
+  if (!isDatabaseConnected()) return [];
+  const infCfg = getConfig().settings?.infractions || {};
+  const q = String(queryText || '').trim().toLowerCase();
+
+  const whereParts = [];
+  const params = [];
+  if (userId) {
+    params.push(userId);
+    whereParts.push(`user_id = $${params.length}`);
+  }
+  if (activeOnly) {
+    whereParts.push(`active = TRUE AND (status IS NULL OR status = 'active')`);
+  }
+  const whereClause = whereParts.length ? `WHERE ${whereParts.join(' AND ')}` : '';
+
+  const res = await query(
+    `SELECT id, case_code, user_id, user_tag, stage, stage_number, duration, reason, active, status, created_at
+     FROM staff_infractions
+     ${whereClause}
+     ORDER BY id DESC
+     LIMIT 150`,
+    params
+  );
+
+  const choices = [];
+  for (const r of res.rows) {
+    const code = getRowCaseCode(r);
+    const label = formatStageLabel(r.stage, r.stage_number, infCfg, r.duration);
+    const d = new Date(r.created_at);
+    const dateStr = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+    const isoDate = d.toISOString().slice(0, 10);
+    const effStatus = (!r.active && (!r.status || r.status === 'active') ? 'ended' : r.status || (r.active ? 'active' : 'ended')).toUpperCase();
+
+    if (q) {
+      const hay = `${code} #${r.id} ${r.user_tag} ${r.user_id} ${label} ${r.stage} ${dateStr} ${isoDate} ${effStatus} ${r.reason}`.toLowerCase();
+      if (!hay.includes(q)) continue;
+    }
+
+    const shortUser = String(r.user_tag || r.user_id).split('#')[0];
+    const name = `${code} | ${shortUser} | ${label} | ${dateStr} [${effStatus}]`.slice(0, 100);
+    choices.push({ name, value: code });
+    if (choices.length >= Math.min(limit, 25)) break;
+  }
+  return choices;
+}
+
+export async function buildHistoryPagePayload(guild, user, page = 0) {
+  const infCfg = getConfig().settings?.infractions || {};
+  const pageSize = 5;
+
+  const [counts, totalsRes] = await Promise.all([
+    getActiveInfractionCounts(user.id),
+    query(
+      `SELECT
+         COUNT(*) FILTER (WHERE active = TRUE AND (status IS NULL OR status = 'active'))::int AS active_count,
+         COUNT(*) FILTER (WHERE active = FALSE OR status IN ('revoked', 'ended'))::int AS ended_count,
+         COUNT(*) FILTER (WHERE status = 'pending')::int AS pending_count,
+         COUNT(*)::int AS total_count
+       FROM staff_infractions WHERE user_id = $1`,
+      [user.id]
+    ),
+  ]);
+
+  const totals = totalsRes.rows[0] || { active_count: 0, ended_count: 0, pending_count: 0, total_count: 0 };
+  const totalPages = Math.max(1, Math.ceil(totals.total_count / pageSize));
+  const safePage = Math.min(Math.max(0, Number(page) || 0), totalPages - 1);
+  const offset = safePage * pageSize;
+
+  const res = await query(
+    `SELECT * FROM staff_infractions WHERE user_id = $1 ORDER BY id DESC LIMIT $2 OFFSET $3`,
+    [user.id, pageSize, offset]
+  );
+
+  const lines = res.rows.map((r) => {
+    const code = getRowCaseCode(r);
+    const effStatus = (!r.active && (!r.status || r.status === 'active') ? 'ended' : r.status || (r.active ? 'active' : 'ended')).toUpperCase();
+    const label = formatStageLabel(r.stage, r.stage_number, infCfg, r.duration);
+    const ts = Math.floor(new Date(r.created_at).getTime() / 1000);
+    const extras = [];
+    if (r.proof_url || r.proof_note) extras.push('Proof attached');
+    if (r.notes) extras.push('Has notes');
+    if (effStatus === 'REVOKED' && r.revoked_by) extras.push(`Revoked by ${r.revoked_by}`);
+    const extraStr = extras.length ? ` (${extras.join(', ')})` : '';
+    return `**${code}** \`[${effStatus}]\` **${label}** (<t:${ts}:d>) by <@${r.issuer_id}>\n> ${r.reason}${extraStr}`;
+  });
+
+  const serverName = getConfig().settings?.serverName || guild?.name || 'Server';
+  const embed = new EmbedBuilder()
+    .setAuthor({
+      name: `${serverName} | Infraction History`,
+      ...(guild?.iconURL() ? { iconURL: guild.iconURL({ size: 128 }) } : {}),
+    })
+    .setTitle(`Staff History: ${user.tag || user.username}`)
+    .setThumbnail(user.displayAvatarURL?.({ size: 128 }) || null)
+    .setColor(getBrandColorInt())
+    .setDescription(
+      [
+        `**Active:** ${totals.active_count} | **Ended/Revoked:** ${totals.ended_count} | **Pending:** ${totals.pending_count} | **Total:** ${totals.total_count}`,
+        `**Ladder:** Warnings ${counts.warnings}/${infCfg.maxWarnings || 3} | Strikes ${counts.strikes}/${infCfg.maxStrikes || 3}`,
+        '',
+        lines.length ? lines.join('\n\n') : 'No infractions on record.',
+      ].join('\n')
+    )
+    .setFooter({ text: `Page ${safePage + 1} of ${totalPages} | Use /history case:<ID> to inspect, edit, or revoke a case` })
+    .setTimestamp();
+
+  const components =
+    totalPages > 1
+      ? [
+          new ActionRowBuilder().addComponents(
+            new ButtonBuilder()
+              .setCustomId(`history_page:${user.id}:${safePage - 1}`)
+              .setLabel('Newer')
+              .setStyle(ButtonStyle.Secondary)
+              .setDisabled(safePage <= 0),
+            new ButtonBuilder()
+              .setCustomId(`history_page:${user.id}:${safePage + 1}`)
+              .setLabel('Older')
+              .setStyle(ButtonStyle.Secondary)
+              .setDisabled(safePage >= totalPages - 1)
+          ),
+        ]
+      : [];
+
+  return { embeds: [embed], components };
+}
+
 export function createInfractionDraft(data) {
   const id = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
   const draft = {
@@ -473,13 +635,12 @@ export function buildInfractionEmbed(
   if (statusUpper === 'DENIED') embedColor = 0x475569;
   if (isDraft || statusUpper === 'PENDING') embedColor = 0x00a1d8;
 
+  const caseDisplay = caseId ? (String(caseId).startsWith('INF-') ? String(caseId) : `Case #${caseId}`) : null;
   const titlePrefix = isDraft
     ? 'Infraction Draft'
     : statusUpper === 'REVOKED'
-    ? `[REVOKED] Case #${caseId}`
-    : caseId
-    ? `Case #${caseId}`
-    : 'Staff Infraction';
+    ? `[REVOKED] ${caseDisplay || 'Staff Infraction'}`
+    : caseDisplay || 'Staff Infraction';
 
   const fields = [
     { name: 'Staff Member', value: `<@${targetId}>\n\`${targetTag || targetId}\``, inline: true },
@@ -536,7 +697,7 @@ export function buildInfractionEmbed(
     .setTitle(`${titlePrefix} | ${label}`)
     .setColor(embedColor)
     .addFields(fields)
-    .setFooter({ text: caseId ? `${serverName} | Case #${caseId}` : `${serverName} | Staff Infraction System` })
+    .setFooter({ text: caseDisplay ? `${serverName} | ${caseDisplay}` : `${serverName} | Staff Infraction System` })
     .setTimestamp(createdAt ? new Date(createdAt) : new Date());
 
   if (targetAvatarUrl) {
@@ -631,7 +792,7 @@ export async function postInfractionEmbed(guild, payload) {
   if (!ch || !ch.isTextBased()) return null;
 
   const embed = buildInfractionEmbed(guild, {
-    caseId: payload.caseId || null,
+    caseId: payload.caseCode || payload.caseId || null,
     targetId: payload.targetUser.id,
     targetTag: payload.targetUser.tag,
     targetAvatarUrl: payload.targetUser.displayAvatarURL?.({ size: 128 }) || null,
@@ -672,7 +833,7 @@ export async function updatePostedInfractionMessage(guild, row) {
   const targetUser = await guild.client.users.fetch(row.user_id).catch(() => null);
 
   const embed = buildInfractionEmbed(guild, {
-    caseId: row.id,
+    caseId: getRowCaseCode(row),
     targetId: row.user_id,
     targetTag: row.user_tag,
     targetAvatarUrl: targetUser?.displayAvatarURL?.({ size: 128 }) || null,
@@ -723,13 +884,15 @@ export async function issueInfraction(
   const label = formatStageLabel(next.stage, next.stageNumber, infCfg, duration);
 
   let caseId = existingId;
+  let caseCode = null;
   if (existingId) {
-    await query(
+    const upd = await query(
       `UPDATE staff_infractions
        SET stage = $1, stage_number = $2, reason = $3, duration = $4, notes = $5,
            custom_message = $6, proof_url = $7, proof_note = $8,
            active = TRUE, status = 'active', approved_by = $9, updated_at = NOW()
-       WHERE id = $10`,
+       WHERE id = $10
+       RETURNING id, case_code, created_at`,
       [
         next.stage,
         next.stageNumber,
@@ -743,12 +906,13 @@ export async function issueInfraction(
         existingId,
       ]
     );
+    caseCode = upd.rows[0]?.case_code || formatCaseCode(existingId, upd.rows[0]?.created_at);
   } else {
     const inserted = await query(
       `INSERT INTO staff_infractions
          (user_id, user_tag, issuer_id, issuer_tag, stage, stage_number, reason, duration, notes, custom_message, proof_url, proof_note, active, status, approved_by)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, TRUE, 'active', $13)
-       RETURNING id`,
+       RETURNING id, created_at`,
       [
         targetUser.id,
         targetUser.tag,
@@ -766,12 +930,14 @@ export async function issueInfraction(
       ]
     );
     caseId = inserted.rows[0].id;
+    caseCode = formatCaseCode(caseId, inserted.rows[0].created_at);
+    await query('UPDATE staff_infractions SET case_code = $1 WHERE id = $2', [caseCode, caseId]).catch(() => {});
   }
 
   await query(
     `INSERT INTO staff_records (user_id, user_tag, type, details, actor_id, actor_tag)
      VALUES ($1, $2, $3, $4, $5, $6)`,
-    [targetUser.id, targetUser.tag, `infract:${next.stage}`, `Case #${caseId} (${label}): ${reason}`, issuerUser.id, issuerUser.tag]
+    [targetUser.id, targetUser.tag, `infract:${next.stage}`, `${caseCode} (${label}): ${reason}`, issuerUser.id, issuerUser.tag]
   ).catch(() => {});
 
   let uiResult = null;
@@ -820,6 +986,7 @@ export async function issueInfraction(
   const updatedCounts = await getActiveInfractionCounts(targetUser.id);
   const posted = await postInfractionEmbed(guild, {
     caseId,
+    caseCode,
     targetUser,
     issuerUser,
     approvedBy: approverUser ? approverUser.tag : null,
@@ -845,7 +1012,7 @@ export async function issueInfraction(
   }
 
   const dmFields = [
-    { name: 'Case ID', value: `#${caseId}`, inline: true },
+    { name: 'Case ID', value: caseCode, inline: true },
     { name: 'Punishment', value: label, inline: true },
     { name: 'Issued By', value: issuerUser.tag, inline: true },
   ];
@@ -867,7 +1034,7 @@ export async function issueInfraction(
     color: next.color,
   });
 
-  return { caseId, label, next, uiResult, removedCount, posted };
+  return { caseId, caseCode, label, next, uiResult, removedCount, posted };
 }
 
 export async function submitInfractionForApproval(guild, draft, issuerUser) {
@@ -892,7 +1059,7 @@ export async function submitInfractionForApproval(guild, draft, issuerUser) {
     `INSERT INTO staff_infractions
        (user_id, user_tag, issuer_id, issuer_tag, stage, stage_number, reason, duration, notes, custom_message, proof_url, proof_note, active, status)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, FALSE, 'pending')
-     RETURNING id`,
+     RETURNING id, created_at`,
     [
       draft.targetId,
       draft.targetTag,
@@ -909,10 +1076,12 @@ export async function submitInfractionForApproval(guild, draft, issuerUser) {
     ]
   );
   const caseId = inserted.rows[0].id;
+  const caseCode = formatCaseCode(caseId, inserted.rows[0].created_at);
+  await query('UPDATE staff_infractions SET case_code = $1 WHERE id = $2', [caseCode, caseId]).catch(() => {});
 
   const targetUser = await guild.client.users.fetch(draft.targetId).catch(() => null);
   const embed = buildInfractionEmbed(guild, {
-    caseId,
+    caseId: caseCode,
     targetId: draft.targetId,
     targetTag: draft.targetTag,
     targetAvatarUrl: targetUser?.displayAvatarURL?.({ size: 128 }) || null,
@@ -943,7 +1112,7 @@ export async function submitInfractionForApproval(guild, draft, issuerUser) {
 
   const ping = infCfg.approverMinRoleId ? `<@&${infCfg.approverMinRoleId}> ` : '';
   const msg = await ch.send({
-    content: `${ping}New staff infraction pending approval (Case #${caseId})`,
+    content: `${ping}New staff infraction pending approval (${caseCode})`,
     embeds: [embed],
     components: [row],
   });
@@ -954,7 +1123,7 @@ export async function submitInfractionForApproval(guild, draft, issuerUser) {
     caseId,
   ]).catch(() => {});
 
-  return { caseId, channelId: ch.id, label };
+  return { caseId, caseCode, channelId: ch.id, label };
 }
 
 export async function revokeInfractionById(guild, infractionId, actorUser, revokeReason = 'Revoked by leadership') {

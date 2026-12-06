@@ -49,6 +49,20 @@ export default {
       return;
     }
 
+    if (interaction.isAutocomplete()) {
+      const command = interaction.client.commands?.get(interaction.commandName);
+      if (command && typeof command.autocomplete === 'function') {
+        try {
+          await command.autocomplete(interaction);
+        } catch {
+          await interaction.respond([]).catch(() => {});
+        }
+      } else {
+        await interaction.respond([]).catch(() => {});
+      }
+      return;
+    }
+
     if (!interaction.isChatInputCommand()) return;
 
     const command = interaction.client.commands?.get(interaction.commandName);

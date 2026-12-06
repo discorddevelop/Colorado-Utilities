@@ -243,7 +243,11 @@ ALTER TABLE staff_infractions ADD COLUMN IF NOT EXISTS revoked_by TEXT;
 ALTER TABLE staff_infractions ADD COLUMN IF NOT EXISTS revoke_reason TEXT;
 ALTER TABLE staff_infractions ADD COLUMN IF NOT EXISTS revoked_at TIMESTAMPTZ;
 ALTER TABLE staff_infractions ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ;
+ALTER TABLE staff_infractions ADD COLUMN IF NOT EXISTS case_code TEXT;
 UPDATE staff_infractions SET status = 'ended' WHERE active = FALSE AND status = 'active';
+UPDATE staff_infractions
+SET case_code = 'INF-' || to_char(created_at AT TIME ZONE 'UTC', 'YYYYMMDD') || '-' || lpad(id::text, 3, '0')
+WHERE case_code IS NULL;
 
 CREATE TABLE IF NOT EXISTS investigations (
   id BIGSERIAL PRIMARY KEY,
