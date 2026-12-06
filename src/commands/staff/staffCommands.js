@@ -497,38 +497,6 @@ export const commands = [
   },
   {
     category: 'Staff',
-    defaultAccess: 'staff',
-    data: new SlashCommandBuilder()
-      .setName('infractions')
-      .setDescription('View active staff infractions for a member')
-      .addUserOption((o) => o.setName('member').setDescription('Staff member to check').setRequired(true)),
-    async execute(interaction) {
-      if (!isDatabaseConnected()) return interaction.reply({ content: 'Database unavailable.', ephemeral: true });
-      const user = interaction.options.getUser('member', true);
-      const counts = await getActiveInfractionCounts(user.id);
-      const infCfg = getConfig().settings?.infractions || {};
-      const res = await query(
-        `SELECT id, stage, stage_number, issuer_tag, reason, active, created_at
-         FROM staff_infractions WHERE user_id = $1 ORDER BY id DESC LIMIT 15`,
-        [user.id]
-      );
-
-      const lines = res.rows.map(
-        (r) =>
-          `**#${r.id}** [${r.stage.toUpperCase()} ${r.stage_number}]${r.active ? '' : ' (cleared)'} (<t:${Math.floor(new Date(r.created_at).getTime() / 1000)}:d>) by ${r.issuer_tag}: ${r.reason}`
-      );
-
-      const embed = new EmbedBuilder()
-        .setTitle(`Staff Infractions: ${user.tag}`)
-        .setDescription(
-          `**Active Warnings:** ${counts.warnings}/${infCfg.maxWarnings || 3} | **Active Strikes:** ${counts.strikes}/${infCfg.maxStrikes || 3}\n\n${lines.join('\n') || 'No infractions on record.'}`
-        )
-        .setColor(getBrandColorInt());
-      return interaction.reply({ embeds: [embed] });
-    },
-  },
-  {
-    category: 'Staff',
     defaultAccess: 'admin',
     data: new SlashCommandBuilder()
       .setName('infract-clear')

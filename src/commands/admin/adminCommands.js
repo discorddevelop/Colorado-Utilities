@@ -85,27 +85,6 @@ export const commands = [
   },
   {
     category: 'Admin',
-    defaultAccess: 'admin',
-    data: new SlashCommandBuilder()
-      .setName('bot-config')
-      .setDescription('View current bot configuration summary and Admin Panel link'),
-    async execute(interaction) {
-      const config = getConfig();
-      const adminUrl = APP_CONFIG.adminPagesUrls?.[0] || 'https://texas-operations.pages.dev';
-      const embed = new EmbedBuilder()
-        .setTitle('Bot Configuration')
-        .setDescription(`Edit all channels, roles, automod rules, and command permissions in the [Admin Panel](${adminUrl}).`)
-        .setColor(getBrandColorInt())
-        .addFields(
-          { name: 'Automod', value: config.settings?.automod?.enabled ? 'Enabled' : 'Disabled', inline: true },
-          { name: 'Welcome', value: config.settings?.welcome?.enabled ? 'Enabled' : 'Disabled', inline: true },
-          { name: 'Tickets', value: config.settings?.tickets?.enabled ? 'Enabled' : 'Disabled', inline: true }
-        );
-      return interaction.reply({ embeds: [embed], ephemeral: true });
-    },
-  },
-  {
-    category: 'Admin',
     defaultAccess: 'staff',
     data: new SlashCommandBuilder()
       .setName('bot-status')
@@ -155,38 +134,6 @@ export const commands = [
       const m = await updateMaintenance(enabled, reason);
       return interaction.reply({
         content: m.enabled ? `Maintenance mode enabled: ${m.reason}` : 'Maintenance mode disabled.',
-        ephemeral: true,
-      });
-    },
-  },
-  {
-    category: 'Admin',
-    defaultAccess: 'admin',
-    data: new SlashCommandBuilder()
-      .setName('bot-permissions')
-      .setDescription('Set the minimum role (and above) required to run a command')
-      .addStringOption((o) => o.setName('command').setDescription('Command name without slash').setRequired(true))
-      .addRoleOption((o) => o.setName('min_role').setDescription('Minimum role required (omit for everyone)').setRequired(false)),
-    async execute(interaction) {
-      const cmdName = interaction.options.getString('command', true).replace(/^\//, '').toLowerCase();
-      const minRole = interaction.options.getRole('min_role');
-      const blocked = getDevOnlyCommandNames(interaction.client);
-
-      if (blocked.has(cmdName)) {
-        return interaction.reply({ content: `Permissions for /${cmdName} cannot be modified.`, ephemeral: true });
-      }
-      if (!interaction.client.commands?.has(cmdName)) {
-        return interaction.reply({ content: `Command /${cmdName} does not exist.`, ephemeral: true });
-      }
-
-      await updateCommandPermissions(
-        { [cmdName]: { minRoleId: minRole?.id || '', allowEveryone: !minRole } },
-        blocked
-      );
-      return interaction.reply({
-        content: minRole
-          ? `/${cmdName} now requires **${minRole.name}** or higher.`
-          : `/${cmdName} is now open to everyone.`,
         ephemeral: true,
       });
     },

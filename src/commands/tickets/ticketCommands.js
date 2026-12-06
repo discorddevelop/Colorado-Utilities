@@ -1,26 +1,7 @@
 import { PermissionFlagsBits, SlashCommandBuilder } from 'discord.js';
-import { closeTicketChannel, isTicketChannel } from '../../utils/ticketHelper.js';
+import { isTicketChannel } from '../../utils/ticketHelper.js';
 
 export const commands = [
-  {
-    category: 'Tickets',
-    defaultAccess: 'staff',
-    data: new SlashCommandBuilder()
-      .setName('ticket-close')
-      .setDescription('Close the current ticket channel and save its transcript')
-      .addStringOption((o) => o.setName('reason').setDescription('Reason for closing').setRequired(false)),
-    async execute(interaction) {
-      if (!isTicketChannel(interaction.channel)) {
-        return interaction.reply({ content: 'Run this command inside a ticket channel.', ephemeral: true });
-      }
-      const reason = interaction.options.getString('reason') || 'Closed by staff';
-      await interaction.deferReply({ ephemeral: true });
-      await closeTicketChannel(interaction.channel, interaction.user, reason);
-      return interaction
-        .editReply('Ticket transcript and media archived. Deleting this ticket channel...')
-        .catch(() => {});
-    },
-  },
   {
     category: 'Tickets',
     defaultAccess: 'staff',

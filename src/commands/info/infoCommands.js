@@ -133,21 +133,4 @@ export const commands = [
       return interaction.reply({ embeds: [embed] });
     },
   },
-  {
-    category: 'Info',
-    defaultAccess: 'everyone',
-    data: new SlashCommandBuilder()
-      .setName('joined')
-      .setDescription('Check when a member created their account and joined the server')
-      .addUserOption((o) => o.setName('member').setDescription('Member to check').setRequired(false)),
-    async execute(interaction) {
-      const user = interaction.options.getUser('member') || interaction.user;
-      const member = await interaction.guild.members.fetch(user.id).catch(() => null);
-      const created = `<t:${Math.floor(user.createdTimestamp / 1000)}:F> (<t:${Math.floor(user.createdTimestamp / 1000)}:R>)`;
-      const joined = member?.joinedTimestamp
-        ? `<t:${Math.floor(member.joinedTimestamp / 1000)}:F> (<t:${Math.floor(member.joinedTimestamp / 1000)}:R>)`
-        : 'Not in server';
-      return interaction.reply(`**${user.tag}**\nAccount Created: ${created}\nJoined Server: ${joined}`);
-    },
-  },
 ];
