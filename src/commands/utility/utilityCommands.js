@@ -53,6 +53,29 @@ export const commands = [
     category: 'Utility',
     defaultAccess: 'staff',
     data: new SlashCommandBuilder()
+      .setName('embed')
+      .setDescription('Send a custom formatted embed in this channel')
+      .addStringOption((o) => o.setName('title').setDescription('Embed title').setRequired(true))
+      .addStringOption((o) => o.setName('description').setDescription('Embed body text').setRequired(true))
+      .addStringOption((o) => o.setName('color').setDescription('Optional hex color like #00a1d8').setRequired(false)),
+    async execute(interaction) {
+      const title = interaction.options.getString('title', true);
+      const description = interaction.options.getString('description', true);
+      const colorRaw = interaction.options.getString('color');
+      const color =
+        colorRaw && /^#[0-9a-fA-F]{6}$/.test(colorRaw.trim())
+          ? parseInt(colorRaw.trim().slice(1), 16)
+          : getBrandColorInt();
+
+      const embed = new EmbedBuilder().setTitle(title).setDescription(description).setColor(color).setTimestamp();
+      await interaction.channel.send({ embeds: [embed] });
+      return interaction.reply({ content: 'Embed sent.', ephemeral: true });
+    },
+  },
+  {
+    category: 'Utility',
+    defaultAccess: 'staff',
+    data: new SlashCommandBuilder()
       .setName('say')
       .setDescription('Send a message through the bot with optional subtext ping')
       .addStringOption((o) => o.setName('message').setDescription('Message text').setRequired(true))
@@ -83,6 +106,66 @@ export const commands = [
       const content = pings.length ? `${text}\n-# ${pings.join(' ')}` : text;
       await interaction.channel.send({ content, allowedMentions });
       return interaction.reply({ content: 'Message sent.', ephemeral: true });
+    },
+  },
+  {
+    category: 'Utility',
+    defaultAccess: 'everyone',
+    data: new SlashCommandBuilder()
+      .setName('calculate')
+      .setDescription('Evaluate a math expression')
+      .addStringOption((o) => o.setName('expression').setDescription('Example: (12 + 8) * 3').setRequired(true)),
+    async execute(interaction) {
+      const expr = interaction.options.getString('expression', true);
+      const result = safeEvaluateMath(expr);
+      if (result === null) {
+        return interaction.reply({ content: 'Invalid expression. Use numbers and + - * / ( ) % only.', ephemeral: true });
+      }
+      return interaction.reply(`\`${expr}\` = **${result}**`);
+    },
+  },
+  {
+    category: 'Utility',
+    defaultAccess: 'everyone',
+    data: new SlashCommandBuilder()
+      .setName('translate')
+      .setDescription('Translate text to another language')
+      .addStringOption((o) => o.setName('to').setDescription('Target language code (e.g. en, es, fr, nl, de)').setRequired(true))
+      .addStringOption((o) => o.setName('text').setDescription('Text to translate').setRequired(true))
+      .addStringOption((o) => o.setName('from').setDescription('Source language code (default: auto)').setRequired(false)),
+    async execute(interaction) {
+      const to = interaction.options.getString('to', true).trim().toLowerCase();
+      const from = (interaction.options.getString('from') || 'autodetect').trim().toLowerCase();
+      const text = interaction.options.getString('text', true).slice(0, 500);
+
+      await interaction.deferReply();
+      const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(text)}&langpair=${encodeURIComponent(from)}|${encodeURIComponent(to)}`;
+      const res = await fetch(url);
+      if (!res.ok) {
+        return interaction.editReply('Translation service is temporarily unavailable.');
+      }
+      const data = await res.json();
+      const translated = data?.responseData?.translatedText;
+      if (!translated) {
+        return interaction.editReply('Could not translate that text. Check the target language code (e.g. en, es, fr).');
+      }
+      return interaction.editReply(`**Translation (${to}):** ${translated}`);
+    },
+  },
+  {
+    category: 'Utility',
+    defaultAccess: 'everyone',
+    data: new SlashCommandBuilder()
+      .setName('countdown')
+      .setDescription('Post a live Discord countdown timestamp')
+      .addStringOption((o) => o.setName('duration').setDescription('Time until event (e.g. 30m, 2h, 1d)').setRequired(true))
+      .addStringOption((o) => o.setName('label').setDescription('Event label').setRequired(false)),
+    async execute(interaction) {
+      const ms = parseDurationMs(interaction.options.getString('duration', true));
+      if (!ms) return interaction.reply({ content: 'Invalid duration (use 15m, 2h, 1d).', ephemeral: true });
+      const label = interaction.options.getString('label') || 'Countdown';
+      const ts = Math.floor((Date.now() + ms) / 1000);
+      return interaction.reply(`**${label}:** <t:${ts}:R> (<t:${ts}:F>)`);
     },
   },
   {

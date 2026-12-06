@@ -162,4 +162,35 @@ export const commands = [
       return interaction.reply({ embeds: [embed] });
     },
   },
+  {
+    category: 'Roles',
+    defaultAccess: 'everyone',
+    data: new SlashCommandBuilder()
+      .setName('rolelist')
+      .setDescription('List available requestable server roles'),
+    async execute(interaction) {
+      const rrCfg = getConfig().settings?.roleRequests || {};
+      const ids = Array.isArray(rrCfg.requestableRoleIds) ? rrCfg.requestableRoleIds : [];
+
+      let lines = [];
+      if (ids.length) {
+        lines = ids
+          .map((id) => interaction.guild.roles.cache.get(id))
+          .filter(Boolean)
+          .map((r) => `<@&${r.id}> (${r.members.size} members)`);
+      } else {
+        lines = interaction.guild.roles.cache
+          .filter((r) => r.id !== interaction.guild.id && !r.managed)
+          .sort((a, b) => b.position - a.position)
+          .first(30)
+          .map((r) => `<@&${r.id}>`);
+      }
+
+      const embed = new EmbedBuilder()
+        .setTitle(ids.length ? 'Requestable Roles' : 'Server Roles (Top 30)')
+        .setDescription(lines.join('\n') || 'No roles available.')
+        .setColor(getBrandColorInt());
+      return interaction.reply({ embeds: [embed] });
+    },
+  },
 ];
