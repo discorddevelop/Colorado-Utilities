@@ -553,7 +553,7 @@ export function createDashboardApp(client) {
     req.adminUser = session.user;
     req.adminAccessReason = access.reason;
 
-    req.canImpersonate = await isConfiguredBotAdmin(client, session.user.id);
+    req.canImpersonate = session.user.id === getDevUserId();
 
     const rawPreviewRole = String(req.headers['x-preview-role-id'] || '').trim();
     if (req.canImpersonate && /^\d{17,22}$/.test(rawPreviewRole)) {
@@ -923,7 +923,7 @@ export function createDashboardApp(client) {
     req.transcriptAccessReason = access.reason;
 
     const rawPreviewRole = String(req.headers['x-preview-role-id'] || '').trim();
-    if (/^\d{17,22}$/.test(rawPreviewRole) && (await isConfiguredBotAdmin(client, session.user.id))) {
+    if (/^\d{17,22}$/.test(rawPreviewRole) && session.user.id === getDevUserId()) {
       const previewAccess = evaluateTranscriptAccessForRole(client, rawPreviewRole);
       if (!previewAccess.allowed) {
         return res.status(403).json({ error: previewAccess.reason });

@@ -389,9 +389,15 @@ export async function openTicketForUser(
     ticketNumber = Number(seq.rows[0]?.next_num || 1);
   }
 
-  const padded = String(ticketNumber).padStart(4, '0');
-  const safeName = user.username.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 12) || 'user';
-  const channelName = `ticket-${padded}-${safeName}`;
+  const firstCatWord =
+    String(category || 'ticket')
+      .trim()
+      .split(/\s+/)[0]
+      .toLowerCase()
+      .replace(/[^a-z0-9]/g, '')
+      .slice(0, 24) || 'ticket';
+  const safeName = user.username.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 24) || 'user';
+  const channelName = `${firstCatWord}-${safeName}`.slice(0, 96);
 
   const overwrites = [
     { id: guild.id, deny: [PermissionFlagsBits.ViewChannel] },

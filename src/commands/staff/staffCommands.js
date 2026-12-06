@@ -1,4 +1,4 @@
-import { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, SlashCommandBuilder } from 'discord.js';
+import { ActionRowBuilder, AttachmentBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, SlashCommandBuilder } from 'discord.js';
 import { getConfig } from '../../configStore.js';
 import { isDatabaseConnected, query } from '../../db.js';
 import { getBrandColorInt, sendAuditLog } from '../../utils/auditLog.js';
@@ -117,6 +117,121 @@ export const commands = [
           { name: 'Recent Staff History', value: historyText.slice(0, 1000), inline: false }
         );
       return interaction.reply({ embeds: [embed] });
+    },
+  },
+  {
+    category: 'Staff',
+    defaultAccess: 'admin',
+    data: new SlashCommandBuilder()
+      .setName('promote')
+      .setDescription('Promote a staff member to a new role')
+      .addUserOption((o) => o.setName('member').setDescription('Member to promote').setRequired(true))
+      .addRoleOption((o) => o.setName('role').setDescription('New role to grant').setRequired(true))
+      .addStringOption((o) => o.setName('reason').setDescription('Reason for promotion').setRequired(false))
+      .addRoleOption((o) => o.setName('remove_role').setDescription('Optional previous role to remove').setRequired(false)),
+    async execute(interaction) {
+      const user = interaction.options.getUser('member', true);
+      const role = interaction.options.getRole('role', true);
+      const removeRole = interaction.options.getRole('remove_role');
+      const reason = interaction.options.getString('reason')?.trim() || 'Staff promotion';
+      const member = await interaction.guild.members.fetch(user.id).catch(() => null);
+      if (!member) return interaction.reply({ content: 'Member not found in this server.', ephemeral: true });
+
+      const botHighest = interaction.guild.members.me?.roles?.highest?.position ?? 0;
+      if (role.managed || role.position >= botHighest) {
+        return interaction.reply({
+          content: `Cannot assign **${role.name}** because it is managed or above the bot's highest role.`,
+          ephemeral: true,
+        });
+      }
+
+      await member.roles.add(role.id, `Promoted by ${interaction.user.tag}: ${reason}`);
+      if (removeRole && !removeRole.managed && removeRole.position < botHighest && member.roles.cache.has(removeRole.id)) {
+        await member.roles.remove(removeRole.id, `Promoted by ${interaction.user.tag}: ${reason}`).catch(() => {});
+      }
+
+      await recordStaffAction(
+        user,
+        interaction.user,
+        'promote',
+        `Promoted to ${role.name}${removeRole ? ` (from ${removeRole.name})` : ''}: ${reason}`
+      );
+
+      await sendAuditLog(interaction.client, 'staffLogs', {
+        title: 'Staff Promotion',
+        subType: 'roster',
+        fields: [
+          { name: 'Member', value: `<@${user.id}> (${user.tag})`, inline: true },
+          { name: 'New Role', value: `<@&${role.id}>`, inline: true },
+          ...(removeRole ? [{ name: 'Removed Role', value: `<@&${removeRole.id}>`, inline: true }] : []),
+          { name: 'Promoted By', value: interaction.user.tag, inline: true },
+          { name: 'Reason', value: reason, inline: false },
+        ],
+        color: 0x10b981,
+      });
+
+      const serverName = getConfig().settings?.serverName || interaction.guild.name;
+      const lines = [
+        `**Member:** <@${user.id}>`,
+        `**New Role:** <@&${role.id}>`,
+        ...(removeRole ? [`**Previous Role:** <@&${removeRole.id}>`] : []),
+        `**Reason:** ${reason}`,
+        `**Promoted By:** <@${interaction.user.id}>`,
+      ];
+
+      const embed = new EmbedBuilder()
+        .setAuthor({
+          name: `${serverName} | Staff Promotion`,
+          ...(interaction.guild.iconURL() ? { iconURL: interaction.guild.iconURL({ size: 128 }) } : {}),
+        })
+        .setTitle('Staff Promotion')
+        .setDescription(lines.join('\n'))
+        .setThumbnail(user.displayAvatarURL({ size: 128 }))
+        .setColor(0x10b981)
+        .setTimestamp();
+
+      return interaction.reply({ content: `<@${user.id}>`, embeds: [embed] });
+    },
+  },
+  {
+    category: 'Staff',
+    defaultAccess: 'admin',
+    data: new SlashCommandBuilder()
+      .setName('role-ids')
+      .setDescription('Privately display a copyable list of all server role names and IDs'),
+    async execute(interaction) {
+      await interaction.deferReply({ ephemeral: true });
+      const roles = interaction.guild.roles.cache
+        .filter((r) => r.id !== interaction.guild.id)
+        .sort((a, b) => b.position - a.position);
+
+      const lines = roles.map((r) => `${r.name}: ${r.id}`);
+      const fullText = lines.join('\n') || 'No roles found.';
+
+      const chunks = [];
+      let current = '';
+      for (const line of lines) {
+        if (current.length + line.length + 1 > 1850) {
+          chunks.push(current);
+          current = line;
+        } else {
+          current = current ? `${current}\n${line}` : line;
+        }
+      }
+      if (current) chunks.push(current);
+
+      const attachment = new AttachmentBuilder(Buffer.from(fullText, 'utf8'), { name: 'role-ids.txt' });
+      await interaction.editReply({
+        content: `**Server Roles (${roles.size})**\n\`\`\`text\n${chunks[0] || 'No roles found.'}\n\`\`\``,
+        files: chunks.length > 1 ? [attachment] : [],
+      });
+
+      for (let i = 1; i < chunks.length; i++) {
+        await interaction.followUp({
+          content: `\`\`\`text\n${chunks[i]}\n\`\`\``,
+          ephemeral: true,
+        });
+      }
     },
   },
   {
