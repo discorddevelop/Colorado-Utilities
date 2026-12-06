@@ -14,7 +14,7 @@ export default {
     }
     if (!newMessage.author || newMessage.author.bot) return;
 
-    const cached = getCachedMessage(newMessage.id);
+    const cached = await getCachedMessage(newMessage.id);
     const hasOldText = typeof oldMessage?.content === 'string' && !oldMessage.partial;
     const beforeContent = hasOldText ? oldMessage.content : cached ? cached.content : null;
     const afterContent = typeof newMessage.content === 'string' ? newMessage.content : '';
@@ -28,7 +28,7 @@ export default {
 
     if (await runMessageAutomod(newMessage)) return;
 
-    if (newMessage.channel?.name?.startsWith('ticket-') && isDatabaseConnected()) {
+    if (isDatabaseConnected()) {
       await query(
         `UPDATE ticket_messages
          SET original_content = COALESCE(original_content, content),

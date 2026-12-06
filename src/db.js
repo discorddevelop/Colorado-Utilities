@@ -249,6 +249,16 @@ UPDATE staff_infractions
 SET case_code = 'INF-' || to_char(created_at AT TIME ZONE 'UTC', 'YYYYMMDD') || '-' || lpad(id::text, 3, '0')
 WHERE case_code IS NULL;
 
+CREATE TABLE IF NOT EXISTS cached_messages (
+  message_id TEXT PRIMARY KEY,
+  channel_id TEXT NOT NULL,
+  author_id TEXT,
+  author_tag TEXT,
+  content TEXT NOT NULL DEFAULT '',
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_cached_messages_updated_at ON cached_messages (updated_at DESC);
+
 CREATE TABLE IF NOT EXISTS investigations (
   id BIGSERIAL PRIMARY KEY,
   user_id TEXT UNIQUE NOT NULL,

@@ -34,7 +34,7 @@ import {
   sanitizeEmbedData,
 } from '../utils/embedBuilder.js';
 import { BUILTIN_DOT_COMMAND_LIST } from '../utils/dotCommands.js';
-import { getMessageCacheStats } from '../utils/messageCache.js';
+import { getMessageCacheStats, getPersistedMessageCacheStats } from '../utils/messageCache.js';
 import {
   getConfig,
   getDevUserId,
@@ -332,6 +332,7 @@ export function createDashboardApp(client) {
   });
 
   const TABLE_LABELS = {
+    cached_messages: 'Message Cache (Edit/Delete Logs)',
     command_logs: 'Command Logs',
     ticket_messages: 'Ticket Transcripts (Messages)',
     tickets: 'Tickets',
@@ -359,7 +360,7 @@ export function createDashboardApp(client) {
 
   app.get('/api/dev/db-usage', requireDev, async (_req, res) => {
     try {
-      const messageCache = getMessageCacheStats();
+      const messageCache = await getPersistedMessageCacheStats();
       if (!isDatabaseConnected()) {
         return res.json({
           connected: false,

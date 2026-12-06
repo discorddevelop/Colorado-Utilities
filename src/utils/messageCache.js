@@ -1,38 +1,140 @@
 import { ChannelType, PermissionFlagsBits } from 'discord.js';
+import { isDatabaseConnected, query } from '../db.js';
 import { isIgnoredLogSourceChannel } from './auditLog.js';
 
-export const MAX_CACHED_MESSAGES = 5000;
+export const MAX_CACHED_MESSAGES = 10000;
+const RAM_CACHE_LIMIT = 5000;
 const cache = new Map();
 let indexingInProgress = false;
+let writesSincePrune = 0;
 
-export function cacheMessage(message) {
-  if (!message?.id || !message.guild || message.author?.bot) return;
-  if (typeof message.content !== 'string') return;
-  if (cache.has(message.id)) {
-    cache.delete(message.id);
+function putInRam(messageId, entry) {
+  if (cache.has(messageId)) {
+    cache.delete(messageId);
   }
-  cache.set(message.id, {
-    content: message.content,
-    authorId: message.author?.id || null,
-    authorTag: message.author?.tag || null,
-    channelId: message.channelId || null,
-  });
-  if (cache.size > MAX_CACHED_MESSAGES) {
+  cache.set(messageId, entry);
+  if (cache.size > RAM_CACHE_LIMIT) {
     const oldestKey = cache.keys().next().value;
     if (oldestKey) cache.delete(oldestKey);
   }
 }
 
-export function getCachedMessage(messageId) {
-  return cache.get(messageId) || null;
+async function pruneDatabaseCache() {
+  if (!isDatabaseConnected()) return;
+  await query(
+    `DELETE FROM cached_messages
+     WHERE message_id IN (
+       SELECT message_id FROM cached_messages
+       ORDER BY updated_at DESC
+       OFFSET $1
+     )`,
+    [MAX_CACHED_MESSAGES]
+  ).catch(() => {});
+}
+
+export function cacheMessage(message) {
+  if (!message?.id || !message.guild || message.author?.bot) return;
+  if (typeof message.content !== 'string') return;
+
+  const entry = {
+    content: message.content,
+    authorId: message.author?.id || null,
+    authorTag: message.author?.tag || null,
+    channelId: message.channelId || null,
+  };
+  putInRam(message.id, entry);
+
+  if (isDatabaseConnected()) {
+    writesSincePrune += 1;
+    query(
+      `INSERT INTO cached_messages (message_id, channel_id, author_id, author_tag, content, updated_at)
+       VALUES ($1, $2, $3, $4, $5, NOW())
+       ON CONFLICT (message_id) DO UPDATE
+       SET content = EXCLUDED.content, author_tag = EXCLUDED.author_tag, updated_at = NOW()`,
+      [message.id, entry.channelId || '', entry.authorId, entry.authorTag, entry.content]
+    ).catch(() => {});
+
+    if (writesSincePrune >= 250) {
+      writesSincePrune = 0;
+      pruneDatabaseCache();
+    }
+  }
+}
+
+export async function getCachedMessage(messageId) {
+  if (!messageId) return null;
+  const inRam = cache.get(messageId);
+  if (inRam) return inRam;
+
+  if (!isDatabaseConnected()) return null;
+  try {
+    const res = await query(
+      `SELECT content, author_id, author_tag, channel_id
+       FROM cached_messages
+       WHERE message_id = $1
+       LIMIT 1`,
+      [messageId]
+    );
+    const row = res.rows[0];
+    if (!row) return null;
+    const entry = {
+      content: row.content ?? '',
+      authorId: row.author_id || null,
+      authorTag: row.author_tag || null,
+      channelId: row.channel_id || null,
+    };
+    putInRam(messageId, entry);
+    return entry;
+  } catch {
+    return null;
+  }
 }
 
 export function deleteCachedMessage(messageId) {
+  if (!messageId) return;
   cache.delete(messageId);
+  if (isDatabaseConnected()) {
+    query('DELETE FROM cached_messages WHERE message_id = $1', [messageId]).catch(() => {});
+  }
 }
 
 export function getMessageCacheStats() {
   return { size: cache.size, max: MAX_CACHED_MESSAGES, indexing: indexingInProgress };
+}
+
+export async function getPersistedMessageCacheStats() {
+  let dbCount = cache.size;
+  if (isDatabaseConnected()) {
+    const res = await query('SELECT COUNT(*)::int AS c FROM cached_messages').catch(() => null);
+    if (res?.rows?.[0]) dbCount = Number(res.rows[0].c || 0);
+  }
+  return { size: dbCount, ramSize: cache.size, max: MAX_CACHED_MESSAGES, indexing: indexingInProgress };
+}
+
+async function persistBatchMessages(messages) {
+  if (!messages.length || !isDatabaseConnected()) return;
+  const ids = [];
+  const channelIds = [];
+  const authorIds = [];
+  const authorTags = [];
+  const contents = [];
+
+  for (const msg of messages) {
+    ids.push(msg.id);
+    channelIds.push(msg.channelId || '');
+    authorIds.push(msg.author?.id || null);
+    authorTags.push(msg.author?.tag || null);
+    contents.push(msg.content);
+  }
+
+  await query(
+    `INSERT INTO cached_messages (message_id, channel_id, author_id, author_tag, content, updated_at)
+     SELECT * FROM UNNEST($1::text[], $2::text[], $3::text[], $4::text[], $5::text[]) AS t(message_id, channel_id, author_id, author_tag, content)
+     CROSS JOIN (SELECT NOW() AS updated_at) n
+     ON CONFLICT (message_id) DO UPDATE
+     SET content = EXCLUDED.content, author_tag = EXCLUDED.author_tag, updated_at = NOW()`,
+    [ids, channelIds, authorIds, authorTags, contents]
+  ).catch(() => {});
 }
 
 export async function indexRecentGuildMessages(guild, { maxTotal = 2000, perChannel = 400, onProgress = null } = {}) {
@@ -89,12 +191,17 @@ export async function indexRecentGuildMessages(guild, { maxTotal = 2000, perChan
         await new Promise((r) => setTimeout(r, 150));
       }
 
-      // Insert oldest-first so oldest indexed messages evict first as live traffic fills the 5,000 cap.
-      for (const msg of collected.reverse()) {
-        cacheMessage(msg);
+      const ordered = collected.reverse().slice(0, targetMax - indexed);
+      for (const msg of ordered) {
+        putInRam(msg.id, {
+          content: msg.content,
+          authorId: msg.author?.id || null,
+          authorTag: msg.author?.tag || null,
+          channelId: msg.channelId || null,
+        });
         indexed += 1;
-        if (indexed >= targetMax) break;
       }
+      await persistBatchMessages(ordered);
 
       if (typeof onProgress === 'function') {
         await onProgress({
@@ -110,9 +217,12 @@ export async function indexRecentGuildMessages(guild, { maxTotal = 2000, perChan
 
       await new Promise((r) => setTimeout(r, 150));
     }
+
+    await pruneDatabaseCache();
   } finally {
     indexingInProgress = false;
   }
 
-  return { indexed, channelsScanned, totalChannels, cacheSize: cache.size, max: MAX_CACHED_MESSAGES };
+  const stats = await getPersistedMessageCacheStats();
+  return { indexed, channelsScanned, totalChannels, cacheSize: stats.size, max: MAX_CACHED_MESSAGES };
 }

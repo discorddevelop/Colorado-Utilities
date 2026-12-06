@@ -9,7 +9,7 @@ export default {
   async execute(message) {
     if (!message?.guild) return;
 
-    const cached = getCachedMessage(message.id);
+    const cached = await getCachedMessage(message.id);
     deleteCachedMessage(message.id);
 
     // Always mark deleted ticket messages in PostgreSQL (even if uncached after a restart or channel rename).
