@@ -27,8 +27,14 @@
       </div>
       <div class="header-right">
         <div id="role-preview-control" class="role-preview-control" hidden>
-          <label class="sr-only" for="role-preview-select">View as role</label>
-          <select id="role-preview-select" class="input-control role-preview-select" aria-label="View as role"></select>
+          <button type="button" id="role-preview-trigger" class="btn btn-secondary btn-sm role-preview-trigger" aria-haspopup="listbox" aria-expanded="false">
+            <span id="role-preview-trigger-label">View as</span>
+            <span class="role-preview-caret" aria-hidden="true">▾</span>
+          </button>
+          <div id="role-preview-menu" class="role-preview-menu" hidden>
+            <input type="search" id="role-preview-search" class="ss-search" placeholder="Search role...">
+            <div id="role-preview-list" class="ss-list" role="listbox"></div>
+          </div>
         </div>
         <button type="button" class="btn btn-ghost btn-sm" id="theme-toggle-main">Dark Mode</button>
         <div class="user-chip" id="admin-user-chip"></div>

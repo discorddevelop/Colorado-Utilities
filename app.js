@@ -824,15 +824,62 @@ function renderTicketCategoryRoles() {
   }
 }
 
+function closeRolePreviewMenu() {
+  const menu = el('role-preview-menu');
+  const trigger = el('role-preview-trigger');
+  if (menu) menu.hidden = true;
+  if (trigger) trigger.setAttribute('aria-expanded', 'false');
+}
+
+function renderRolePreviewList(queryText = '') {
+  const listEl = el('role-preview-list');
+  if (!listEl) return;
+  const activeId = getPreviewRoleId();
+  const q = String(queryText || '').trim().toLowerCase();
+  const roles = Array.isArray(state.guild?.roles) ? state.guild.roles : [];
+  const items = [
+    { id: '', name: 'Yourself (Full Access)', color: '' },
+    ...roles.map((r) => ({ id: r.id, name: `@${r.name}`, color: r.color || '' })),
+  ].filter((item) => !q || item.name.toLowerCase().includes(q) || item.id.includes(q));
+
+  listEl.innerHTML = '';
+  if (!items.length) {
+    const empty = document.createElement('div');
+    empty.className = 'empty-state';
+    empty.style.padding = '8px';
+    empty.textContent = 'No matching roles';
+    listEl.appendChild(empty);
+    return;
+  }
+
+  for (const item of items) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `ss-option${item.id === activeId ? ' selected' : ''}`;
+    const dot =
+      item.color && item.color !== '#000000'
+        ? `<span class="role-swatch" style="background:${escapeHtml(item.color)}"></span>`
+        : '';
+    btn.innerHTML = `<span class="ss-option-main">${dot}<span>${escapeHtml(item.name)}</span></span>`;
+    btn.addEventListener('click', () => {
+      closeRolePreviewMenu();
+      setPreviewRoleId(item.id);
+      loadAllData();
+    });
+    listEl.appendChild(btn);
+  }
+}
+
 function renderRolePreviewControls(me, guild) {
   const wrap = el('role-preview-control');
-  const select = el('role-preview-select');
+  const label = el('role-preview-trigger-label');
   const banner = el('role-preview-banner');
   const bannerText = el('role-preview-banner-text');
 
   if (!me.canImpersonate) {
     wrap.hidden = true;
     banner.hidden = true;
+    closeRolePreviewMenu();
     setPreviewRoleId('');
     return;
   }
@@ -843,12 +890,10 @@ function renderRolePreviewControls(me, guild) {
     setPreviewRoleId('');
   }
 
-  const roles = Array.isArray(guild.roles) ? guild.roles : [];
-  select.innerHTML = [
-    '<option value="">View as: Yourself (Full Access)</option>',
-    ...roles.map((r) => `<option value="${escapeHtml(r.id)}">View as: @${escapeHtml(r.name)}</option>`),
-  ].join('');
-  select.value = activeId;
+  if (label) {
+    label.textContent = me.previewRole ? `@${me.previewRole.name}` : 'View as';
+  }
+  renderRolePreviewList(el('role-preview-search')?.value || '');
 
   if (me.previewRole) {
     banner.hidden = false;
@@ -1839,11 +1884,31 @@ function bindEvents() {
     }
   });
 
-  el('role-preview-select').addEventListener('change', (e) => {
-    setPreviewRoleId(e.target.value);
-    loadAllData();
+  el('role-preview-trigger').addEventListener('click', (e) => {
+    e.stopPropagation();
+    const menu = el('role-preview-menu');
+    const isOpening = menu.hidden;
+    menu.hidden = !isOpening;
+    el('role-preview-trigger').setAttribute('aria-expanded', String(isOpening));
+    if (isOpening) {
+      const search = el('role-preview-search');
+      if (search) {
+        search.value = '';
+        renderRolePreviewList('');
+        search.focus();
+      }
+    }
+  });
+  el('role-preview-search').addEventListener('input', (e) => {
+    renderRolePreviewList(e.target.value);
+  });
+  document.addEventListener('click', (e) => {
+    if (!e.target.closest('#role-preview-control')) {
+      closeRolePreviewMenu();
+    }
   });
   const exitPreview = () => {
+    closeRolePreviewMenu();
     setPreviewRoleId('');
     loadAllData();
   };
