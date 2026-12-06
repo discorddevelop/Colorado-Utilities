@@ -643,6 +643,12 @@ function hydrateSettingsForm() {
   el('log-tkt-tickets').checked = lm.tickets?.logTickets !== false;
   el('log-tkt-rolereq').checked = lm.tickets?.logRoleRequests !== false;
   el('log-tkt-audit').checked = lm.tickets?.useAuditLog !== false;
+  el('log-mod-server').checked = lm.server?.enabled !== false;
+  el('log-srv-threads').checked = lm.server?.logThreads !== false;
+  el('log-srv-channels').checked = lm.server?.logChannels !== false;
+  el('log-srv-roles').checked = lm.server?.logRoles !== false;
+  el('log-srv-bans').checked = lm.server?.logManualBans !== false;
+  el('log-srv-audit').checked = lm.server?.useAuditLog !== false;
   const dmCfg = s.dmNotifications || {};
   el('dm-enabled').checked = dmCfg.enabled !== false;
   el('dm-moderation').checked = dmCfg.moderation !== false;
@@ -1182,6 +1188,14 @@ async function saveSettings() {
             logTickets: el('log-tkt-tickets').checked,
             logRoleRequests: el('log-tkt-rolereq').checked,
             useAuditLog: el('log-tkt-audit').checked,
+          },
+          server: {
+            enabled: el('log-mod-server').checked,
+            logThreads: el('log-srv-threads').checked,
+            logChannels: el('log-srv-channels').checked,
+            logRoles: el('log-srv-roles').checked,
+            logManualBans: el('log-srv-bans').checked,
+            useAuditLog: el('log-srv-audit').checked,
           },
         },
       },
