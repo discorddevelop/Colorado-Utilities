@@ -54,6 +54,7 @@ const MODULE_LABELS = {
   members: 'Members',
   voice: 'Voice',
   tickets: 'Tickets & Roles',
+  server: 'Server & Channels',
   dotCommands: 'Dot Commands',
 };
 
@@ -147,6 +148,22 @@ function resolveLogDecision(channelKey, title, subType, logging) {
       return { allowed: m.voice?.logMoves !== false, module: 'voice' };
     }
     return { allowed: m.voice?.logJoinLeave !== false, module: 'voice' };
+  }
+  if (channelKey === 'serverLogs') {
+    if (m.server?.enabled === false) return { allowed: false, module: 'server' };
+    if (st === 'thread' || t.includes('thread') || t.includes('forum post')) {
+      return { allowed: m.server?.logThreads !== false, module: 'server' };
+    }
+    if (st === 'channel' || t.includes('channel')) {
+      return { allowed: m.server?.logChannels !== false, module: 'server' };
+    }
+    if (st === 'role' || t.includes('role')) {
+      return { allowed: m.server?.logRoles !== false, module: 'server' };
+    }
+    if (st === 'ban' || t.includes('ban')) {
+      return { allowed: m.server?.logManualBans !== false, module: 'server' };
+    }
+    return { allowed: true, module: 'server' };
   }
 
   return { allowed: true, module: 'moderation' };
