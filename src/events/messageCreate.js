@@ -5,7 +5,7 @@ import { runMessageAutomod } from '../utils/automod.js';
 import { handleAfkOnMessage } from '../utils/afkHelper.js';
 import { handleDotCommand } from '../utils/dotCommands.js';
 import { cacheMessage } from '../utils/messageCache.js';
-import { cacheTicketMediaAttachment, mirrorMediaToTicketArchive } from '../utils/ticketHelper.js';
+import { cacheTicketMediaAttachment, isTicketChannel, mirrorMediaToTicketArchive } from '../utils/ticketHelper.js';
 
 export default {
   name: Events.MessageCreate,
@@ -20,7 +20,7 @@ export default {
     const config = getConfig();
     const settings = config.settings || {};
 
-    if (message.channel.name?.startsWith('ticket-')) {
+    if (isTicketChannel(message.channel)) {
       if (message.attachments.size > 0) {
         const attList = Array.from(message.attachments.values()).map((a) => ({ url: a.url, name: a.name }));
         for (const att of attList) {

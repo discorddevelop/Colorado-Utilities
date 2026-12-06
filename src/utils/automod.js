@@ -76,9 +76,9 @@ function isTicketChannel(channel, config) {
   const ticketCategoryId = config?.settings?.tickets?.categoryId;
   if (ticketCategoryId && channel.parentId === ticketCategoryId) return true;
   const topic = String(channel.topic || '').toLowerCase();
-  if (topic.startsWith('ticket:')) return true;
+  if (topic.startsWith('ticket:') || (topic.includes('opener:') && topic.includes('category:'))) return true;
   const name = String(channel.name || '').toLowerCase();
-  if (name.startsWith('ticket-') || name.startsWith('closed-')) return true;
+  if (name.startsWith('ticket-') || name.startsWith('claimed-') || name.startsWith('closed-')) return true;
   return false;
 }
 

@@ -2,6 +2,7 @@ import { PermissionFlagsBits, SlashCommandBuilder } from 'discord.js';
 import {
   closeTicketChannel,
   generateTranscriptAttachment,
+  isTicketChannel,
   openTicketForUser,
   reopenTicketChannel,
 } from '../../utils/ticketHelper.js';
@@ -39,7 +40,7 @@ export const commands = [
       .setDescription('Close the current ticket channel and save its transcript')
       .addStringOption((o) => o.setName('reason').setDescription('Reason for closing').setRequired(false)),
     async execute(interaction) {
-      if (!interaction.channel.name.startsWith('ticket-')) {
+      if (!isTicketChannel(interaction.channel)) {
         return interaction.reply({ content: 'Run this command inside a ticket channel.', ephemeral: true });
       }
       const reason = interaction.options.getString('reason') || 'Closed by staff';
@@ -57,7 +58,7 @@ export const commands = [
       .setName('ticket-reopen')
       .setDescription('Reopen a closed ticket and restore opener access'),
     async execute(interaction) {
-      if (!interaction.channel.name.startsWith('ticket-')) {
+      if (!isTicketChannel(interaction.channel)) {
         return interaction.reply({ content: 'Run this command inside a ticket channel.', ephemeral: true });
       }
       await interaction.deferReply({ ephemeral: true });
@@ -73,7 +74,7 @@ export const commands = [
       .setDescription('Add a member to this ticket channel')
       .addUserOption((o) => o.setName('member').setDescription('Member to add').setRequired(true)),
     async execute(interaction) {
-      if (!interaction.channel.name.startsWith('ticket-')) {
+      if (!isTicketChannel(interaction.channel)) {
         return interaction.reply({ content: 'Run this command inside a ticket channel.', ephemeral: true });
       }
       const user = interaction.options.getUser('member', true);
@@ -93,11 +94,15 @@ export const commands = [
       .setDescription('Remove a member from this ticket channel')
       .addUserOption((o) => o.setName('member').setDescription('Member to remove').setRequired(true)),
     async execute(interaction) {
-      if (!interaction.channel.name.startsWith('ticket-')) {
+      if (!isTicketChannel(interaction.channel)) {
         return interaction.reply({ content: 'Run this command inside a ticket channel.', ephemeral: true });
       }
       const user = interaction.options.getUser('member', true);
-      await interaction.channel.permissionOverwrites.delete(user.id).catch(() => {});
+      await interaction.channel.permissionOverwrites.edit(user.id, {
+        [PermissionFlagsBits.ViewChannel]: false,
+        [PermissionFlagsBits.SendMessages]: false,
+        [PermissionFlagsBits.ReadMessageHistory]: false,
+      });
       return interaction.reply(`Removed <@${user.id}> from this ticket.`);
     },
   },
@@ -108,7 +113,7 @@ export const commands = [
       .setName('ticket-transcript')
       .setDescription('Export a text transcript of this ticket channel'),
     async execute(interaction) {
-      if (!interaction.channel.name.startsWith('ticket-')) {
+      if (!isTicketChannel(interaction.channel)) {
         return interaction.reply({ content: 'Run this command inside a ticket channel.', ephemeral: true });
       }
       await interaction.deferReply();

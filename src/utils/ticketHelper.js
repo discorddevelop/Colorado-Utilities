@@ -326,6 +326,17 @@ export async function buildStaffReportDraftPayload(guild, draft) {
   return { embeds: [embed], components: [memberSelectRow, btnRow] };
 }
 
+export function isTicketChannel(channel) {
+  if (!channel) return false;
+  const topic = String(channel.topic || '');
+  if (topic.includes('opener:') && topic.includes('category:')) return true;
+  const ticketCategoryId = getConfig().settings?.tickets?.categoryId || '';
+  if (ticketCategoryId && channel.parentId === ticketCategoryId) return true;
+  const name = String(channel.name || '').toLowerCase();
+  if (name.startsWith('ticket-') || name.startsWith('claimed-') || name.startsWith('closed-')) return true;
+  return false;
+}
+
 export function isStaffReportCategory(category) {
   return /staff\s*report/i.test(String(category || ''));
 }
