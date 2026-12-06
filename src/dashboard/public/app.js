@@ -642,6 +642,15 @@ const CLEANUP_SUBFILTERS = {
     ['approved', 'Approved'],
     ['denied', 'Denied'],
   ],
+  automod_logs: [
+    ['all', 'All Automod Triggers'],
+    ['word_filter', 'Word Filter'],
+    ['invite', 'Discord Invites'],
+    ['spam', 'Message Spam'],
+    ['duplicate', 'Duplicate Spam'],
+    ['mass_mention', 'Mass Mention'],
+    ['anti_raid', 'Anti-Raid'],
+  ],
   command_logs: [
     ['all', 'All Command Logs'],
     ['ok', 'Succeeded (ok)'],

@@ -332,6 +332,7 @@ export function createDashboardApp(client) {
   });
 
   const TABLE_LABELS = {
+    automod_logs: 'Automod Flagged Messages',
     cached_messages: 'Message Cache (Edit/Delete Logs)',
     command_logs: 'Command Logs',
     ticket_messages: 'Ticket Transcripts (Messages)',
@@ -556,6 +557,20 @@ export function createDashboardApp(client) {
       selectSql: `id::text AS pk, user_id, user_tag, status || ' | ' || command_name AS type_label, COALESCE(error_message, '') AS summary, executed_at AS created_at`,
       subFilterSql(sf) {
         if (sf === 'ok' || sf === 'error') return { clause: `status = $`, param: sf };
+        return null;
+      },
+    },
+    automod_logs: {
+      table: 'automod_logs',
+      pk: 'id',
+      pkType: 'bigint',
+      userCol: 'user_id',
+      orderCol: 'id DESC',
+      selectSql: `id::text AS pk, user_id, user_tag, rule_type || ' (' || action_taken || ')' AS type_label, COALESCE(matched_detail || ' | ', '') || LEFT(message_content, 160) AS summary, created_at`,
+      subFilterSql(sf) {
+        if (!sf || sf === 'all') return null;
+        const rules = new Set(['word_filter', 'invite', 'spam', 'duplicate', 'mass_mention', 'anti_raid']);
+        if (rules.has(sf)) return { clause: `rule_type = $`, param: sf };
         return null;
       },
     },
@@ -920,6 +935,48 @@ export function createDashboardApp(client) {
       commands: getEditableCommandsList(client),
       permissions: config.commandPermissions || {},
     });
+  });
+
+  app.get('/api/admin/automod-logs', requireAdmin, async (req, res) => {
+    const perms = await getEffectivePerms(req);
+    if (!perms.automod?.view) {
+      return res.status(403).json({ error: 'No view permission for Automod.' });
+    }
+    if (!isDatabaseConnected()) return res.json({ logs: [] });
+
+    try {
+      const ruleType = String(req.query.ruleType || 'all').trim();
+      const search = String(req.query.search || '').trim();
+      const limit = Math.min(Math.max(Number(req.query.limit) || 100, 1), 250);
+
+      const where = [];
+      const params = [];
+      const validRules = new Set(['word_filter', 'invite', 'spam', 'duplicate', 'mass_mention', 'anti_raid']);
+      if (validRules.has(ruleType)) {
+        params.push(ruleType);
+        where.push(`rule_type = $${params.length}`);
+      }
+      if (search) {
+        params.push(`%${search}%`);
+        const p = `$${params.length}`;
+        where.push(
+          `(user_tag ILIKE ${p} OR user_id ILIKE ${p} OR COALESCE(channel_name, '') ILIKE ${p} OR trigger_reason ILIKE ${p} OR COALESCE(matched_detail, '') ILIKE ${p} OR message_content ILIKE ${p})`
+        );
+      }
+
+      const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+      const result = await query(
+        `SELECT id, user_id, user_tag, channel_id, channel_name, rule_type, trigger_reason, matched_detail, action_taken, message_content, created_at
+         FROM automod_logs
+         ${whereSql}
+         ORDER BY id DESC
+         LIMIT $${params.length + 1}`,
+        [...params, limit]
+      );
+      res.json({ logs: result.rows });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
   });
 
   app.patch('/api/admin/commands', requireAdmin, async (req, res) => {

@@ -11,14 +11,15 @@ const recentJoins = [];
 
 const INVITE_REGEX = /(?:https?:\/\/)?(?:www\.)?(?:discord(?:\.gg|app\.com\/invite|\.com\/invite)|dsc\.gg|invite\.gg)\s*\/\s*([a-z0-9-]+)/gi;
 
-function hasDisallowedInvite(content, config) {
+function findDisallowedInvite(content, config) {
   const matches = [...String(content || '').matchAll(INVITE_REGEX)];
-  if (!matches.length) return false;
+  if (!matches.length) return null;
   const ownInviteRaw = String(config?.settings?.inviteUrl || '').trim();
   const ownCodeMatch = ownInviteRaw.match(/(?:discord(?:\.gg|app\.com\/invite|\.com\/invite)|dsc\.gg|invite\.gg)\/([a-z0-9-]+)/i);
   const ownCode = ownCodeMatch?.[1]?.toLowerCase() || null;
-  if (!ownCode) return true;
-  return matches.some((m) => (m[1] || '').toLowerCase() !== ownCode);
+  if (!ownCode) return matches[0]?.[0] || matches[0]?.[1] || 'invite';
+  const bad = matches.find((m) => (m[1] || '').toLowerCase() !== ownCode);
+  return bad ? bad[0] || bad[1] : null;
 }
 
 function isTicketChannel(channel, config) {
@@ -63,11 +64,18 @@ export async function runMessageAutomod(message) {
 
   const content = message.content || '';
   let violation = null;
+  let ruleType = null;
+  let matchedDetail = null;
   let forceTimeout = false;
 
   const allowInviteHere = automod.allowInvitesInTickets !== false && isTicketChannel(message.channel, config);
-  if (automod.antiInvite && !allowInviteHere && hasDisallowedInvite(content, config)) {
-    violation = 'Discord invite link';
+  if (automod.antiInvite && !allowInviteHere) {
+    const badInvite = findDisallowedInvite(content, config);
+    if (badInvite) {
+      violation = 'Discord invite link';
+      ruleType = 'invite';
+      matchedDetail = `Matched invite: ${badInvite}`;
+    }
   }
 
   if (!violation && automod.antiMassMention) {
@@ -76,8 +84,11 @@ export async function runMessageAutomod(message) {
       message.mentions.users.size + message.mentions.roles.size,
       rawMentions
     ) + (message.mentions.everyone ? 2 : 0);
-    if (mentionCount >= (Number(automod.maxMentions) || 5)) {
+    const maxAllowed = Number(automod.maxMentions) || 5;
+    if (mentionCount >= maxAllowed) {
       violation = `Mass mention (${mentionCount} mentions)`;
+      ruleType = 'mass_mention';
+      matchedDetail = `${mentionCount} mentions (limit: ${maxAllowed})`;
     }
   }
 
@@ -90,6 +101,8 @@ export async function runMessageAutomod(message) {
     });
     if (matched) {
       violation = 'Filtered language detected';
+      ruleType = 'word_filter';
+      matchedDetail = `Matched word: "${String(matched).trim()}"`;
     }
   }
 
@@ -104,6 +117,8 @@ export async function runMessageAutomod(message) {
     if (sameCount >= 3) {
       duplicateTracker.set(key, []);
       violation = 'Repeated duplicate message spam';
+      ruleType = 'duplicate';
+      matchedDetail = `${sameCount} identical messages within 12s`;
       forceTimeout = true;
     }
   }
@@ -118,6 +133,8 @@ export async function runMessageAutomod(message) {
     if (history.length >= limit) {
       spamTracker.set(message.author.id, []);
       violation = `Message spam (${limit}+ messages in ${automod.spamWindowSec || 5}s)`;
+      ruleType = 'spam';
+      matchedDetail = `${history.length} messages in ${automod.spamWindowSec || 5}s (limit: ${limit})`;
       forceTimeout = true;
     }
   }
@@ -176,12 +193,37 @@ export async function runMessageAutomod(message) {
     });
   }
 
+  const actionTaken = appliedTimeout
+    ? `Deleted + Timeout (${timeoutMins}m)`
+    : action === 'delete_only'
+    ? 'Deleted Only'
+    : 'Deleted + Warned';
+
+  if (isDatabaseConnected()) {
+    await query(
+      `INSERT INTO automod_logs
+         (user_id, user_tag, channel_id, channel_name, rule_type, trigger_reason, matched_detail, action_taken, message_content)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+      [
+        message.author.id,
+        message.author.tag,
+        message.channelId || null,
+        message.channel?.name || null,
+        ruleType || 'other',
+        violation,
+        matchedDetail,
+        actionTaken,
+        content.slice(0, 4000),
+      ]
+    ).catch(() => {});
+  }
+
   await sendAuditLog(message.client, 'automodLogs', {
     title: appliedTimeout ? `Automod Timeout (${timeoutMins}m)` : 'Automod Action',
     fields: [
       { name: 'Member', value: `${message.author.tag} (${message.author.id})`, inline: true },
       { name: 'Channel', value: `<#${message.channelId}>`, inline: true },
-      { name: 'Trigger', value: violation, inline: false },
+      { name: 'Trigger', value: matchedDetail ? `${violation} (${matchedDetail})` : violation, inline: false },
       { name: 'Message', value: content.slice(0, 500) || '(empty)', inline: false },
     ],
     color: appliedTimeout ? 0xb91c1c : 0xd97706,
@@ -206,6 +248,18 @@ export async function runRaidCheck(member) {
   if (recentJoins.length >= threshold) {
     if (member.moderatable) {
       await member.timeout(10 * 60 * 1000, 'Automod: Anti-raid protection').catch(() => {});
+    }
+    if (isDatabaseConnected()) {
+      await query(
+        `INSERT INTO automod_logs
+           (user_id, user_tag, channel_id, channel_name, rule_type, trigger_reason, matched_detail, action_taken, message_content)
+         VALUES ($1, $2, NULL, NULL, 'anti_raid', 'Anti-Raid Protection Triggered', $3, 'Timeout (10m)', '')`,
+        [
+          member.id,
+          member.user.tag,
+          `${recentJoins.length} joins within ${automod.raidWindowSec || 15}s (threshold: ${threshold})`,
+        ]
+      ).catch(() => {});
     }
     await sendAuditLog(member.client, 'automodLogs', {
       title: 'Anti-Raid Protection Triggered',

@@ -249,6 +249,22 @@ UPDATE staff_infractions
 SET case_code = 'INF-' || to_char(created_at AT TIME ZONE 'UTC', 'YYYYMMDD') || '-' || lpad(id::text, 3, '0')
 WHERE case_code IS NULL;
 
+CREATE TABLE IF NOT EXISTS automod_logs (
+  id BIGSERIAL PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  user_tag TEXT NOT NULL,
+  channel_id TEXT,
+  channel_name TEXT,
+  rule_type TEXT NOT NULL,
+  trigger_reason TEXT NOT NULL,
+  matched_detail TEXT,
+  action_taken TEXT NOT NULL,
+  message_content TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_automod_logs_created_at ON automod_logs (created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_automod_logs_user_id ON automod_logs (user_id);
+
 CREATE TABLE IF NOT EXISTS cached_messages (
   message_id TEXT PRIMARY KEY,
   channel_id TEXT NOT NULL,
