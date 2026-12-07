@@ -670,9 +670,11 @@ function hydrateSettingsForm() {
   el('setting-brand-color-picker').value = color;
 
   const chOptions = buildChannelOptions('Not set');
+  const chWithForumsOptions = buildMediaArchiveChannelOptions('Not set');
   document.querySelectorAll('[data-channel-key]').forEach((select) => {
     const key = select.dataset.channelKey;
-    attachSearchSelectToNative(select, chOptions, s.channels?.[key] || '');
+    const opts = key === 'suggestions' ? chWithForumsOptions : chOptions;
+    attachSearchSelectToNative(select, opts, s.channels?.[key] || '');
   });
 
   const roleOptions = buildRoleOptions('Not set');
