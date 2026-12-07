@@ -5,6 +5,7 @@ import { getBrandColorInt, sendAuditLog } from './auditLog.js';
 import { sendMemberDm } from './dmNotice.js';
 import { issueInfraction, updatePostedInfractionMessage } from './infractionHelper.js';
 import { logError, logInfo } from './logger.js';
+import { STAFF_TEAM_ROLE_ID } from './staffHierarchy.js';
 
 let intervalHandle = null;
 let lastBackupDay = null;
@@ -262,6 +263,33 @@ async function processScheduledAnnouncements(client) {
   }
 }
 
+export async function syncStaffActivityRoster(client) {
+  if (!client?.isReady() || !isDatabaseConnected()) return 0;
+  const config = getConfig();
+  const staffRoleId = config.settings?.roles?.staff || STAFF_TEAM_ROLE_ID;
+  const guild = client.guilds.cache.get(getGuildId());
+  if (!guild || !staffRoleId) return 0;
+
+  await guild.members.fetch().catch(() => {});
+  const staffMembers = guild.members.cache.filter((m) => !m.user.bot && m.roles.cache.has(staffRoleId));
+  let enrolled = 0;
+
+  for (const member of staffMembers.values()) {
+    const res = await query(
+      `INSERT INTO staff_activity (user_id, last_active_at)
+       VALUES ($1, NOW())
+       ON CONFLICT (user_id) DO NOTHING`,
+      [member.id]
+    ).catch(() => null);
+    if (res?.rowCount) enrolled += 1;
+  }
+
+  if (enrolled > 0) {
+    logInfo('scheduler:inactivity', `Enrolled ${enrolled} Staff Team member(s) into inactivity tracking.`);
+  }
+  return enrolled;
+}
+
 async function processDailyBackupAndInactivity(client) {
   const config = getConfig();
   const today = new Date().toISOString().slice(0, 10);
@@ -272,21 +300,24 @@ async function processDailyBackupAndInactivity(client) {
   }
 
   const now = Date.now();
-  if (now - lastInactivityCheckAt < 12 * 60 * 60 * 1000) return;
+  if (now - lastInactivityCheckAt < 60 * 60 * 1000) return;
   lastInactivityCheckAt = now;
 
   const staffCfg = config.settings?.staff || {};
   const infCfg = config.settings?.infractions || {};
-  const staffRoleId = config.settings?.roles?.staff || '';
+  const staffRoleId = config.settings?.roles?.staff || STAFF_TEAM_ROLE_ID;
   const guild = client.guilds.cache.get(getGuildId());
   if (!guild) return;
+
+  // Ensure every current Staff Team member is enrolled in staff_activity.
+  await syncStaffActivityRoster(client);
 
   const days = Math.max(1, Number(staffCfg.inactivityDays) || 7);
   const res = await query(
     `SELECT user_id, last_active_at, last_inactivity_warn_at FROM staff_activity
      WHERE last_active_at < NOW() - ($1 || ' days')::interval
        AND (last_inactivity_warn_at IS NULL OR last_inactivity_warn_at < NOW() - ($1 || ' days')::interval)
-     ORDER BY last_active_at ASC LIMIT 25`,
+     ORDER BY last_active_at ASC`,
     [days]
   );
 
@@ -305,7 +336,7 @@ async function processDailyBackupAndInactivity(client) {
     const member = guild.members.cache.get(r.user_id) || (await guild.members.fetch(r.user_id).catch(() => null));
     if (!member || member.user.bot) continue;
 
-    // Only warn current staff members; exempt LOA role, Suspension role, and UI role holders.
+    // Only warn current Staff Team members; exempt LOA role, Suspension role, and UI role holders.
     if (staffRoleId && !member.roles.cache.has(staffRoleId)) continue;
     if (staffCfg.loaRoleId && member.roles.cache.has(staffCfg.loaRoleId)) continue;
     if (infCfg.suspensionRoleId && member.roles.cache.has(infCfg.suspensionRoleId)) continue;
@@ -334,7 +365,8 @@ async function processDailyBackupAndInactivity(client) {
 
   await sendAuditLog(client, 'staffLogs', {
     title: `Staff Inactivity Warnings Issued (${days}+ days)`,
-    description: warnedLines.join('\n'),
+    subType: 'roster',
+    description: warnedLines.join('\n').slice(0, 4000),
     color: 0xd97706,
   });
 }

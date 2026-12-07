@@ -1,7 +1,7 @@
 import { Events } from 'discord.js';
 import { registerGuildCommands } from '../handlers/commandHandler.js';
 import { getGuildId } from '../configStore.js';
-import { startScheduler } from '../utils/scheduler.js';
+import { startScheduler, syncStaffActivityRoster } from '../utils/scheduler.js';
 import { logError, logInfo, logWarn } from '../utils/logger.js';
 
 export default {
@@ -19,6 +19,9 @@ export default {
     }
 
     startScheduler(readyClient);
+    await syncStaffActivityRoster(readyClient).catch((err) =>
+      logError('ready:syncStaffActivityRoster', err)
+    );
 
     try {
       await registerGuildCommands(readyClient);
