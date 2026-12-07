@@ -280,6 +280,7 @@ export function createDefaultConfig() {
         loaRoleId: '',
         loaApproverMinRoleId: '',
         loaApprovalsChannelId: '',
+        retiredRoleId: '',
       },
       backups: {
         autoDaily: true,
@@ -779,6 +780,7 @@ export async function updateSettings(patch, actorLabel = 'admin') {
       loaRoleId: sanitizeId(patch.staff.loaRoleId),
       loaApproverMinRoleId: sanitizeId(patch.staff.loaApproverMinRoleId),
       loaApprovalsChannelId: sanitizeId(patch.staff.loaApprovalsChannelId),
+      retiredRoleId: sanitizeId(patch.staff.retiredRoleId),
     };
   }
 

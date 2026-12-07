@@ -10,6 +10,7 @@ import {
   buildInfractionActionButtons,
   buildInfractionEmbed,
   buildInfractionModal,
+  collectRemovableStaffRoles,
   createInfractionDraft,
   findInfractionByIdentifier,
   formatStageLabel,
@@ -20,6 +21,9 @@ import {
   searchInfractionsForAutocomplete,
 } from '../../utils/infractionHelper.js';
 import {
+  STAFF_RANK_IDS,
+  STAFF_TEAM_ROLE_ID,
+  STAFF_TEAM_ROLE_IDS,
   applyStaffRankChange,
   filterRankAutocompleteChoices,
   findStaffRankByInput,
@@ -336,6 +340,142 @@ export const commands = [
         .setDescription(lines.join('\n'))
         .setThumbnail(user.displayAvatarURL({ size: 128 }))
         .setColor(0xd97706)
+        .setTimestamp();
+
+      return interaction.reply({ content: `<@${user.id}>`, embeds: [embed] });
+    },
+  },
+  {
+    category: 'Staff',
+    defaultAccess: 'admin',
+    data: new SlashCommandBuilder()
+      .setName('retire')
+      .setDescription('Retire a staff member: remove all staff roles and assign the Retired Staff role')
+      .addUserOption((o) => o.setName('member').setDescription('Staff member to retire').setRequired(true))
+      .addStringOption((o) => o.setName('reason').setDescription('Optional note or reason for retirement').setRequired(false)),
+    async execute(interaction) {
+      const user = interaction.options.getUser('member', true);
+      const reason = interaction.options.getString('reason')?.trim() || '';
+      const member = await interaction.guild.members.fetch(user.id).catch(() => null);
+      if (!member) {
+        return interaction.reply({ content: 'Member not found in this server.', ephemeral: true });
+      }
+
+      const config = getConfig();
+      const botHighest = interaction.guild.members.me?.roles?.highest?.position ?? 0;
+      const previousRank = getCurrentStaffRank(member);
+
+      const configuredRetiredId = config.settings?.staff?.retiredRoleId || '';
+      const retiredRole =
+        (configuredRetiredId ? interaction.guild.roles.cache.get(configuredRetiredId) : null) ||
+        interaction.guild.roles.cache.find((r) => /^retired\s*staff$/i.test(r.name.trim())) ||
+        interaction.guild.roles.cache.find((r) => /retired.*staff/i.test(r.name));
+
+      const candidateIds = new Set([
+        ...collectRemovableStaffRoles(interaction.guild, member),
+        ...STAFF_RANK_IDS,
+        ...STAFF_TEAM_ROLE_IDS,
+        STAFF_TEAM_ROLE_ID,
+        '1559369209979478100',
+        '1559369211413794816',
+        config.settings?.roles?.staff,
+        config.settings?.roles?.moderator,
+        config.settings?.staff?.loaRoleId,
+        config.settings?.tickets?.staffRoleId,
+        ...(config.settings?.staff?.hierarchyRoleIds || []),
+      ].filter(Boolean));
+
+      if (retiredRole) candidateIds.delete(retiredRole.id);
+
+      const rolesToRemove = [];
+      const skippedHighRoles = [];
+      for (const rId of candidateIds) {
+        if (!member.roles.cache.has(rId)) continue;
+        const role = interaction.guild.roles.cache.get(rId);
+        if (!role || role.managed) continue;
+        if (role.position >= botHighest) {
+          skippedHighRoles.push(role.name);
+          continue;
+        }
+        rolesToRemove.push(role.id);
+      }
+
+      const auditReason = `Retired by ${interaction.user.tag}${reason ? `: ${reason}` : ''}`;
+      if (rolesToRemove.length) {
+        try {
+          await member.roles.remove(rolesToRemove, auditReason);
+        } catch (err) {
+          return interaction.reply({
+            content: `Failed to remove staff roles: ${err.message}`,
+            ephemeral: true,
+          });
+        }
+      }
+
+      let retiredRoleStatus = '';
+      if (!retiredRole) {
+        retiredRoleStatus = 'Not configured (set Retired Staff Role in the Admin Panel)';
+      } else if (retiredRole.managed || retiredRole.position >= botHighest) {
+        retiredRoleStatus = `Could not assign <@&${retiredRole.id}> (role is managed or above the bot's highest role)`;
+      } else if (member.roles.cache.has(retiredRole.id)) {
+        retiredRoleStatus = `<@&${retiredRole.id}> (already assigned)`;
+      } else {
+        try {
+          await member.roles.add(retiredRole.id, auditReason);
+          retiredRoleStatus = `<@&${retiredRole.id}>`;
+        } catch (err) {
+          retiredRoleStatus = `Failed to assign <@&${retiredRole.id}>: ${err.message}`;
+        }
+      }
+
+      if (isDatabaseConnected()) {
+        await query('DELETE FROM staff_activity WHERE user_id = $1', [user.id]).catch(() => {});
+      }
+
+      const recordDetail = [
+        previousRank ? `Retired from ${previousRank.rank.name}` : 'Retired from staff',
+        `(${rolesToRemove.length} staff role${rolesToRemove.length === 1 ? '' : 's'} removed)`,
+        reason ? `: ${reason}` : '',
+      ].join(' ').replace(/\s+:/, ':');
+
+      await recordStaffAction(user, interaction.user, 'retire', recordDetail);
+
+      await sendAuditLog(interaction.client, 'staffLogs', {
+        title: 'Staff Retirement',
+        subType: 'roster',
+        fields: [
+          { name: 'Member', value: `<@${user.id}> (${user.tag})`, inline: true },
+          ...(previousRank ? [{ name: 'Previous Rank', value: `<@&${previousRank.rank.id}>`, inline: true }] : []),
+          { name: 'Staff Roles Removed', value: String(rolesToRemove.length), inline: true },
+          { name: 'Retired Role', value: retiredRoleStatus, inline: true },
+          { name: 'Processed By', value: interaction.user.tag, inline: true },
+          ...(reason ? [{ name: 'Reason', value: reason, inline: false }] : []),
+        ],
+        color: 0x64748b,
+      });
+
+      const serverName = config.settings?.serverName || interaction.guild.name;
+      const lines = [
+        `**Member:** <@${user.id}>`,
+        ...(previousRank ? [`**Previous Rank:** <@&${previousRank.rank.id}>`] : []),
+        `**Staff Roles Removed:** ${rolesToRemove.length}`,
+        `**Retired Role:** ${retiredRoleStatus}`,
+        ...(reason ? [`**Reason:** ${reason}`] : []),
+        `**Processed By:** <@${interaction.user.id}>`,
+      ];
+      if (skippedHighRoles.length) {
+        lines.push(`**Skipped (above bot role):** ${skippedHighRoles.join(', ')}`);
+      }
+
+      const embed = new EmbedBuilder()
+        .setAuthor({
+          name: `${serverName} | Staff Retirement`,
+          ...(interaction.guild.iconURL() ? { iconURL: interaction.guild.iconURL({ size: 128 }) } : {}),
+        })
+        .setTitle('Staff Retirement')
+        .setDescription(lines.join('\n'))
+        .setThumbnail(user.displayAvatarURL({ size: 128 }))
+        .setColor(0x64748b)
         .setTimestamp();
 
       return interaction.reply({ content: `<@${user.id}>`, embeds: [embed] });
