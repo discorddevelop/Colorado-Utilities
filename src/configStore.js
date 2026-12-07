@@ -99,6 +99,58 @@ export const DEFAULT_WARN_ESCALATION = {
   banAt: 5,
 };
 
+export const DEFAULT_DOT_COMMAND_TEMPLATES = {
+  appealTemplate: [
+    'Please answer the following questions for your appeal:',
+    '',
+    '> Why should this infraction or punishment be appealed?',
+    '',
+    '> How do you take responsibility for your actions, and what will you do differently moving forward?',
+  ].join('\n'),
+  fastpassTemplate: [
+    '**Fastpass Requirements**',
+    'To qualify for a Staff Fastpass, please review and provide the following:',
+    '',
+    '> A link to the server where you hold or held staff experience.',
+    '> Proof of your current or previous staff rank (screenshot of your role/roster).',
+    '> Active, good-standing record with no recent severe disciplinary actions.',
+    '',
+    'Once you have provided the link and proof, a staff member will follow up with the fastpass questions.',
+  ].join('\n'),
+  fastpassAppTemplate: [
+    "Alright besides the link I'd like to ask you a few questions. Please answer these so we can get a understanding about your moderation and staff skills.",
+    '',
+    '> If you see someone repeatedly ping or talk bad about another member, what would you do, what punishments would you give and how would you handle the situation?',
+    '',
+    '> If someone is abusing a glitch in-game how would you handle it, and how would you punish them?',
+    '',
+    '> If your friend is trying to send pornographic media or invites, how would you handle the situation and what punishments would you give?',
+    '',
+    '> If you see an EMGMT member abusing their power, what would you do?',
+  ].join('\n'),
+  transferTemplate: [
+    '**Staff Transfer Requirements**',
+    'To be eligible for a staff transfer from another server, please provide the following:',
+    '',
+    '> The name and invite link of the server you are transferring from.',
+    '> Proof of your current or previous staff rank and activity (screenshots of your role/roster).',
+    '> Good standing in both servers with no unresolved disciplinary issues.',
+    '',
+    'Once verified, a staff member will send you the transfer application questions.',
+  ].join('\n'),
+  transferAppTemplate: [
+    'Please answer the following questions so we can review your staff transfer request:',
+    '',
+    '> Why do you want to transfer to our staff team from your current or previous server?',
+    '',
+    '> What rank did you hold there, how long were you on the staff team, and what were your main responsibilities?',
+    '',
+    '> What makes you a strong fit for our staff team, and how do you handle high-pressure moderation situations?',
+    '',
+    '> Are you still active as staff in that server, or are you leaving it to focus here?',
+  ].join('\n'),
+};
+
 export const PANEL_SECTIONS = [
   { id: 'commands', label: 'Command Permissions' },
   { id: 'dotcommands', label: 'Dot Commands' },
@@ -307,6 +359,11 @@ export function createDefaultConfig() {
         enabled: true,
         topicTemplate: '{rank} has initiated a topic change. Please move on to a new conversation.',
         topicWithSubjectTemplate: '{rank} has initiated a topic change. New topic: {args}',
+        appealTemplate: DEFAULT_DOT_COMMAND_TEMPLATES.appealTemplate,
+        fastpassTemplate: DEFAULT_DOT_COMMAND_TEMPLATES.fastpassTemplate,
+        fastpassAppTemplate: DEFAULT_DOT_COMMAND_TEMPLATES.fastpassAppTemplate,
+        transferTemplate: DEFAULT_DOT_COMMAND_TEMPLATES.transferTemplate,
+        transferAppTemplate: DEFAULT_DOT_COMMAND_TEMPLATES.transferAppTemplate,
         builtinPermissions: {},
         custom: [],
       },
@@ -842,6 +899,21 @@ export async function updateSettings(patch, actorLabel = 'admin') {
       topicWithSubjectTemplate:
         String(patch.dotCommands.topicWithSubjectTemplate || '').trim().slice(0, 500) ||
         '{rank} has initiated a topic change. New topic: {args}',
+      appealTemplate:
+        String(patch.dotCommands.appealTemplate || '').trim().slice(0, 1900) ||
+        DEFAULT_DOT_COMMAND_TEMPLATES.appealTemplate,
+      fastpassTemplate:
+        String(patch.dotCommands.fastpassTemplate || '').trim().slice(0, 1900) ||
+        DEFAULT_DOT_COMMAND_TEMPLATES.fastpassTemplate,
+      fastpassAppTemplate:
+        String(patch.dotCommands.fastpassAppTemplate || '').trim().slice(0, 1900) ||
+        DEFAULT_DOT_COMMAND_TEMPLATES.fastpassAppTemplate,
+      transferTemplate:
+        String(patch.dotCommands.transferTemplate || '').trim().slice(0, 1900) ||
+        DEFAULT_DOT_COMMAND_TEMPLATES.transferTemplate,
+      transferAppTemplate:
+        String(patch.dotCommands.transferAppTemplate || '').trim().slice(0, 1900) ||
+        DEFAULT_DOT_COMMAND_TEMPLATES.transferAppTemplate,
       builtinPermissions,
       custom: custom.slice(0, 50),
     };

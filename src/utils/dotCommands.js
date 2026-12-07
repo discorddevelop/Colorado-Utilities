@@ -1,5 +1,7 @@
 import { PermissionFlagsBits } from 'discord.js';
-import { getConfig } from '../configStore.js';
+import { DEFAULT_DOT_COMMAND_TEMPLATES, getConfig } from '../configStore.js';
+import { isDatabaseConnected, query } from '../db.js';
+import { markRoleChangeLogged } from '../events/guildMemberUpdate.js';
 import { sendAuditLog } from './auditLog.js';
 import { recordCommandLog } from './commandLogger.js';
 import { logWarn } from './logger.js';
@@ -60,6 +62,36 @@ export const BUILTIN_DOT_COMMAND_LIST = [
     name: 'unrole',
     usage: '.unrole <user> <role1, role2>',
     description: 'Removes one or more roles from a member.',
+    defaultAccess: 'Staff / Manage Messages',
+  },
+  {
+    name: 'appeal',
+    usage: '.appeal',
+    description: 'Sends the appeal questions (why it should be appealed and taking responsibility).',
+    defaultAccess: 'Staff / Manage Messages',
+  },
+  {
+    name: 'fastpass',
+    usage: '.fastpass',
+    description: 'Sends the staff fastpass requirements.',
+    defaultAccess: 'Staff / Manage Messages',
+  },
+  {
+    name: 'fastpassapp',
+    usage: '.fastpassapp',
+    description: 'Sends the staff fastpass application questions.',
+    defaultAccess: 'Staff / Manage Messages',
+  },
+  {
+    name: 'transfer',
+    usage: '.transfer',
+    description: 'Sends the staff transfer requirements.',
+    defaultAccess: 'Staff / Manage Messages',
+  },
+  {
+    name: 'transferapp',
+    usage: '.transferapp',
+    description: 'Sends the staff transfer application questions.',
     defaultAccess: 'Staff / Manage Messages',
   },
   {
@@ -402,11 +434,14 @@ export async function handleDotCommand(message) {
         return true;
       }
 
+      targetMember = await guild.members.fetch({ user: targetMember.id, force: true }).catch(() => targetMember);
+
       const botTop = guild.members.me?.roles?.highest?.position ?? 0;
       const actorIsTop = isBotAdmin(member, guild);
       const actorTop = member.roles.highest.position;
 
       const applied = [];
+      const changedRoleNames = [];
       const warnings = [];
 
       for (const token of roleTokens) {
@@ -427,15 +462,39 @@ export async function handleDotCommand(message) {
 
         if (isAdd) {
           if (!targetMember.roles.cache.has(role.id)) {
+            markRoleChangeLogged(targetMember.id, [role.id]);
             await targetMember.roles.add(role.id, `.role by ${message.author.tag}`);
+            changedRoleNames.push(role.name);
           }
           applied.push(role.name);
         } else {
           if (targetMember.roles.cache.has(role.id)) {
+            markRoleChangeLogged(targetMember.id, [role.id]);
             await targetMember.roles.remove(role.id, `.unrole by ${message.author.tag}`);
+            changedRoleNames.push(role.name);
           }
           applied.push(role.name);
         }
+      }
+
+      if (changedRoleNames.length) {
+        const roleListStr = changedRoleNames.join(', ');
+        if (isDatabaseConnected()) {
+          await query(
+            `INSERT INTO member_history (user_id, event_type, details) VALUES ($1, 'roles', $2)`,
+            [targetMember.id, `${isAdd ? '+' : '-'} ${roleListStr}`]
+          ).catch(() => {});
+        }
+        await sendAuditLog(message.client, 'roleLogs', {
+          title: 'Member Roles Updated',
+          subType: 'role',
+          fields: [
+            { name: 'Member', value: `${targetMember.user.tag} (${targetMember.id})`, inline: true },
+            { name: 'Updated By', value: `<@${message.author.id}> (${message.author.tag})`, inline: true },
+            { name: 'Reason', value: `.${cmdName} by ${message.author.tag}`, inline: false },
+            { name: isAdd ? 'Added' : 'Removed', value: roleListStr, inline: false },
+          ],
+        });
       }
 
       const lines = [];
@@ -450,6 +509,36 @@ export async function handleDotCommand(message) {
         lines.push(warnings.join('\n'));
       }
       await message.channel.send({ content: lines.join('\n') || 'No role changes made.', allowedMentions: { parse: [] } });
+    } else if (
+      cmdName === 'appeal' ||
+      cmdName === 'fastpass' ||
+      cmdName === 'fastpassapp' ||
+      cmdName === 'transfer' ||
+      cmdName === 'transferapp'
+    ) {
+      const templateKeyMap = {
+        appeal: 'appealTemplate',
+        fastpass: 'fastpassTemplate',
+        fastpassapp: 'fastpassAppTemplate',
+        transfer: 'transferTemplate',
+        transferapp: 'transferAppTemplate',
+      };
+      const key = templateKeyMap[cmdName];
+      const template = dotCfg[key] || DEFAULT_DOT_COMMAND_TEMPLATES[key] || '';
+      const text = formatPlaceholders(template, {
+        member,
+        guild,
+        channel: message.channel,
+        args,
+        target: message.mentions.users.first() || null,
+      }).slice(0, 2000);
+      if (text.trim()) {
+        const payload = { content: text, allowedMentions: { parse: ['users'] } };
+        if (message.reference?.messageId) {
+          payload.reply = { messageReference: message.reference.messageId, failIfNotExists: false };
+        }
+        await message.channel.send(payload);
+      }
     } else if (cmdName === 'ping') {
       const wsPing = Math.round(message.client.ws.ping);
       await message.channel.send({

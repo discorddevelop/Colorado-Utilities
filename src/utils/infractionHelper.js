@@ -21,6 +21,10 @@ import { hasRoleOrAbove, isBotAdmin } from './permissions.js';
 const pendingDrafts = new Map();
 const DRAFT_TTL_MS = 30 * 60 * 1000;
 
+export const NON_APPEALABLE_STAGES = new Set(['suspension', 'under_investigation']);
+export const APPEAL_COOLDOWN_MS = 12 * 60 * 60 * 1000;
+export const APPEAL_WINDOW_MS = 48 * 60 * 60 * 1000;
+
 export function formatCaseCode(id, date = new Date()) {
   const d = date instanceof Date ? date : new Date(date || Date.now());
   const y = d.getUTCFullYear();
@@ -1123,7 +1127,8 @@ export async function issueInfraction(
   dmFields.push({ name: 'Reason', value: reason, inline: false });
   if (combinedNotes) dmFields.push({ name: 'Notes', value: combinedNotes, inline: false });
 
-  const appealComponents = caseId
+  const canAppealViaBot = Boolean(caseId) && !NON_APPEALABLE_STAGES.has(next.stage);
+  const appealComponents = canAppealViaBot
     ? [
         new ActionRowBuilder().addComponents(
           new ButtonBuilder()

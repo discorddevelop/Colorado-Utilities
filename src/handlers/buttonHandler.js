@@ -25,6 +25,9 @@ import {
   reopenTicketChannel,
 } from '../utils/ticketHelper.js';
 import {
+  APPEAL_COOLDOWN_MS,
+  APPEAL_WINDOW_MS,
+  NON_APPEALABLE_STAGES,
   buildDraftButtons,
   buildHistoryPagePayload,
   buildInfractionEmbed,
@@ -1771,9 +1774,33 @@ function showMathVerificationModal(interaction) {
     if (row.user_id !== interaction.user.id) {
       return interaction.reply({ content: 'Only the infracted member can appeal this infraction.', ephemeral: true });
     }
+    if (NON_APPEALABLE_STAGES.has(row.stage)) {
+      return interaction.reply({ content: 'This infraction cannot be appealed here.', ephemeral: true });
+    }
     const isActive = row.active && (!row.status || row.status === 'active');
     if (!isActive) {
       return interaction.reply({ content: 'This infraction is no longer active and cannot be appealed.', ephemeral: true });
+    }
+
+    const createdMs = new Date(row.created_at).getTime();
+    if (Number.isFinite(createdMs)) {
+      const now = Date.now();
+      const appealableAt = createdMs + APPEAL_COOLDOWN_MS;
+      const permanentAt = appealableAt + APPEAL_WINDOW_MS;
+      if (now < appealableAt) {
+        const ts = Math.floor(appealableAt / 1000);
+        return interaction.reply({
+          content: `Infractions become appealable 12 hours after being issued. You can appeal this infraction <t:${ts}:R> (<t:${ts}:f>).`,
+          ephemeral: true,
+        });
+      }
+      if (now > permanentAt) {
+        return interaction.reply({
+          content:
+            'This infraction is now permanent (the 2-day appeal window has closed) and can no longer be appealed here. If you still want to appeal, please open a ticket.',
+          ephemeral: true,
+        });
+      }
     }
 
     const existing = await query(
@@ -1798,9 +1825,20 @@ function showMathVerificationModal(interaction) {
       .setStyle(TextInputStyle.Paragraph)
       .setPlaceholder('Explain clearly why you believe this infraction should be reviewed or revoked...')
       .setRequired(true)
-      .setMaxLength(1500);
+      .setMaxLength(1000);
 
-    modal.addComponents(new ActionRowBuilder().addComponents(reasonInput));
+    const responsibilityInput = new TextInputBuilder()
+      .setCustomId('infract_appeal_responsibility')
+      .setLabel('How do you take responsibility for actions?')
+      .setStyle(TextInputStyle.Paragraph)
+      .setPlaceholder('Explain how you take responsibility for your actions and what you will do differently...')
+      .setRequired(true)
+      .setMaxLength(1000);
+
+    modal.addComponents(
+      new ActionRowBuilder().addComponents(reasonInput),
+      new ActionRowBuilder().addComponents(responsibilityInput)
+    );
     return interaction.showModal(modal);
   }
 
@@ -1810,15 +1848,40 @@ function showMathVerificationModal(interaction) {
     }
     const caseId = Number(id.split(':')[1]);
     const appealReason = interaction.fields.getTextInputValue('infract_appeal_reason').trim();
+    const responsibility = interaction.fields.getTextInputValue('infract_appeal_responsibility').trim();
 
     const res = await query('SELECT * FROM staff_infractions WHERE id = $1', [caseId]);
     const row = res.rows[0];
     if (!row || row.user_id !== interaction.user.id) {
       return interaction.reply({ content: 'Infraction not found.', ephemeral: true });
     }
+    if (NON_APPEALABLE_STAGES.has(row.stage)) {
+      return interaction.reply({ content: 'This infraction cannot be appealed here.', ephemeral: true });
+    }
     const isActive = row.active && (!row.status || row.status === 'active');
     if (!isActive) {
       return interaction.reply({ content: 'This infraction is no longer active.', ephemeral: true });
+    }
+
+    const createdMs = new Date(row.created_at).getTime();
+    if (Number.isFinite(createdMs)) {
+      const now = Date.now();
+      const appealableAt = createdMs + APPEAL_COOLDOWN_MS;
+      const permanentAt = appealableAt + APPEAL_WINDOW_MS;
+      if (now < appealableAt) {
+        const ts = Math.floor(appealableAt / 1000);
+        return interaction.reply({
+          content: `Infractions become appealable 12 hours after being issued. You can appeal this infraction <t:${ts}:R> (<t:${ts}:f>).`,
+          ephemeral: true,
+        });
+      }
+      if (now > permanentAt) {
+        return interaction.reply({
+          content:
+            'This infraction is now permanent (the 2-day appeal window has closed) and can no longer be appealed here. If you still want to appeal, please open a ticket.',
+          ephemeral: true,
+        });
+      }
     }
 
     const existing = await query(
@@ -1854,11 +1917,12 @@ function showMathVerificationModal(interaction) {
     }
 
     const caseCode = getRowCaseCode(row);
+    const combinedAppealText = `Why it should be appealed:\n${appealReason}\n\nHow they take responsibility:\n${responsibility}`;
     const ins = await query(
       `INSERT INTO infraction_appeals (infraction_id, case_code, user_id, user_tag, appeal_reason, status)
        VALUES ($1, $2, $3, $4, $5, 'pending')
        RETURNING id`,
-      [caseId, caseCode, interaction.user.id, interaction.user.tag, appealReason]
+      [caseId, caseCode, interaction.user.id, interaction.user.tag, combinedAppealText]
     );
     const appealId = ins.rows[0].id;
     const label = formatStageLabel(row.stage, row.stage_number, infCfg, row.duration);
@@ -1876,7 +1940,8 @@ function showMathVerificationModal(interaction) {
         { name: 'Punishment', value: label, inline: true },
         { name: 'Issued By', value: `<@${row.issuer_id}>`, inline: true },
         { name: 'Original Reason', value: (row.reason || 'None').slice(0, 1024), inline: false },
-        { name: 'Appeal Reason', value: appealReason.slice(0, 1024), inline: false }
+        { name: 'Why It Should Be Appealed', value: appealReason.slice(0, 1024), inline: false },
+        { name: 'Taking Responsibility', value: responsibility.slice(0, 1024), inline: false }
       )
       .setTimestamp();
 
