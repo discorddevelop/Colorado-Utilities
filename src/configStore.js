@@ -547,6 +547,7 @@ export async function updateCommandPermissions(patch, blockedNames = new Set()) 
     next[cmdName] = {
       minRoleId: sanitizeId(rule.minRoleId),
       allowEveryone: Boolean(rule.allowEveryone),
+      includeAbove: rule.includeAbove !== false,
     };
   }
 

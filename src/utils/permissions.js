@@ -86,15 +86,16 @@ export async function checkCommandAccess(interaction, command) {
   if (customRule) {
     if (customRule.allowEveryone) return { allowed: true };
     if (customRule.minRoleId) {
-      if (hasRoleOrAbove(member, customRule.minRoleId)) {
+      const includeAbove = customRule.includeAbove !== false;
+      const matched = includeAbove
+        ? hasRoleOrAbove(member, customRule.minRoleId)
+        : Boolean(member?.roles?.cache?.has(customRule.minRoleId));
+      if (matched) {
         return { allowed: true };
       }
-      const minRole = guild?.roles?.cache?.get(customRule.minRoleId);
       return {
         allowed: false,
-        reason: minRole
-          ? `Requires role ${minRole.name} or higher to run /${cmdName}.`
-          : `You do not have permission to run /${cmdName}.`,
+        reason: `You do not have permission to run /${cmdName}.`,
       };
     }
   }
@@ -106,7 +107,7 @@ export async function checkCommandAccess(interaction, command) {
     const staffRoleId = config.settings?.roles?.staff;
     if (staffRoleId && hasRoleOrAbove(member, staffRoleId)) return { allowed: true };
     if (member?.permissions?.has(PermissionFlagsBits.ManageMessages)) return { allowed: true };
-    return { allowed: false, reason: 'This command requires Staff permissions.' };
+    return { allowed: false, reason: 'You do not have permission to run this command.' };
   }
 
   if (defaultAccess === 'mod') {
@@ -119,11 +120,11 @@ export async function checkCommandAccess(interaction, command) {
     ) {
       return { allowed: true };
     }
-    return { allowed: false, reason: 'This command requires Moderator permissions.' };
+    return { allowed: false, reason: 'You do not have permission to run this command.' };
   }
 
   if (defaultAccess === 'admin') {
-    return { allowed: false, reason: 'This command requires Server Owner or Bot Admin permissions.' };
+    return { allowed: false, reason: 'You do not have permission to run this command.' };
   }
 
   return { allowed: true };
