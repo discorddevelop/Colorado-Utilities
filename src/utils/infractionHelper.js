@@ -17,7 +17,7 @@ import { getBrandColorInt, sendAuditLog } from './auditLog.js';
 import { sendMemberDm } from './dmNotice.js';
 import { parseDurationMs } from './duration.js';
 import { hasRoleOrAbove, isBotAdmin } from './permissions.js';
-import { syncMemberStaffNickname } from './staffHierarchy.js';
+import { STAFF_TEAM_ROLE_ID, syncMemberStaffNickname } from './staffHierarchy.js';
 
 const pendingDrafts = new Map();
 const DRAFT_TTL_MS = 30 * 60 * 1000;
@@ -410,19 +410,16 @@ export function collectRemovableStaffRoles(guild, member) {
   const infCfg = config.settings?.infractions || {};
   const botHighestPos = guild.members.me?.roles?.highest?.position ?? 0;
 
-  if (infCfg.removeAboveRoleId && guild.roles.cache.has(infCfg.removeAboveRoleId)) {
-    const thresholdPos = guild.roles.cache.get(infCfg.removeAboveRoleId).position;
+  const thresholdRoleId = infCfg.removeAboveRoleId || config.settings?.roles?.staff || STAFF_TEAM_ROLE_ID;
+  if (thresholdRoleId && guild.roles.cache.has(thresholdRoleId)) {
+    const thresholdPos = guild.roles.cache.get(thresholdRoleId).position;
     return member.roles.cache
       .filter((r) => r.id !== guild.id && !r.managed && r.position >= thresholdPos && r.position < botHighestPos)
       .map((r) => r.id);
   }
 
   const staffSet = new Set(
-    [
-      ...(config.settings?.staff?.hierarchyRoleIds || []),
-      config.settings?.roles?.staff,
-      config.settings?.roles?.moderator,
-    ].filter(Boolean)
+    [config.settings?.roles?.staff, config.settings?.roles?.moderator].filter(Boolean)
   );
   return member.roles.cache
     .filter((r) => staffSet.has(r.id) && !r.managed && r.position < botHighestPos)
