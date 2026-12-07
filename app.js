@@ -772,6 +772,7 @@ function hydrateSettingsForm() {
   attachSearchSelectToNative(el('st-loa-role'), roleOptions, st.loaRoleId || '');
   attachSearchSelectToNative(el('st-loa-approver-role'), buildRoleOptions('Bot Admins only', ' & Above'), st.loaApproverMinRoleId || '');
   attachSearchSelectToNative(el('st-loa-approvals-channel'), chOptions, st.loaApprovalsChannelId || '');
+  attachSearchSelectToNative(el('st-retired-role'), roleOptions, st.retiredRoleId || '');
   state.staffHierarchyIds = new Set(st.hierarchyRoleIds || []);
   renderRoleChecklist('st-roles-list', 'st-role-search', state.staffHierarchyIds);
 
@@ -1319,6 +1320,7 @@ async function saveSettings() {
         loaRoleId: el('st-loa-role').value,
         loaApproverMinRoleId: el('st-loa-approver-role').value,
         loaApprovalsChannelId: el('st-loa-approvals-channel').value,
+        retiredRoleId: el('st-retired-role').value,
         hierarchyRoleIds: Array.from(state.staffHierarchyIds),
       },
       media: {
