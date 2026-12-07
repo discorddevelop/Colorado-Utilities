@@ -378,17 +378,24 @@ function renderCommandPermissions() {
     return;
   }
 
+  const allRoles = Array.isArray(state.guild.roles) ? state.guild.roles : [];
+  const teamDividers = allRoles.filter((r) => /^--.+--$/.test(String(r.name || '').trim()));
+  const otherRoles = allRoles.filter((r) => !/^--.+--$/.test(String(r.name || '').trim()));
+  const orderedRoles = [...teamDividers, ...otherRoles];
+  const isReadOnly = Boolean(state.sectionPermissions?.commands?.view && !state.sectionPermissions?.commands?.edit);
+
   tbody.innerHTML = '';
   for (const cmd of filtered) {
     const rule = state.permissions[cmd.name] || {};
     const currentVal = rule.allowEveryone ? '__everyone__' : rule.minRoleId || '';
+    const includeAbove = rule.includeAbove !== false;
 
     const options = [
       { value: '', label: `Default (${cmd.defaultAccess})` },
       { value: '__everyone__', label: 'Everyone' },
-      ...(state.guild.roles || []).map((r) => ({
+      ...orderedRoles.map((r) => ({
         value: r.id,
-        label: `@${r.name} & Above`,
+        label: `@${r.name}`,
         color: r.color,
         showId: true,
       })),
@@ -402,20 +409,55 @@ function renderCommandPermissions() {
       <td class="perm-cell"></td>
     `;
 
+    const wrap = document.createElement('div');
+    wrap.className = 'perm-cell-wrap';
+
+    const aboveLabel = document.createElement('label');
+    aboveLabel.className = `perm-above-toggle${!currentVal || currentVal === '__everyone__' ? ' is-disabled' : ''}`;
+    aboveLabel.title = 'Checked: this role and every role above it. Unchecked: only this exact role.';
+    const aboveCb = document.createElement('input');
+    aboveCb.type = 'checkbox';
+    aboveCb.checked = includeAbove;
+    aboveCb.disabled = isReadOnly || !currentVal || currentVal === '__everyone__';
+    aboveCb.addEventListener('change', () => {
+      const existing = state.permissions[cmd.name] || { minRoleId: '', allowEveryone: false };
+      state.permissions[cmd.name] = { ...existing, includeAbove: aboveCb.checked };
+    });
+    const aboveText = document.createElement('span');
+    aboveText.textContent = '& Above';
+    aboveLabel.appendChild(aboveCb);
+    aboveLabel.appendChild(aboveText);
+
     const combo = createSearchSelect({
       options,
       value: currentVal,
       onChange(val) {
         if (val === '__everyone__') {
-          state.permissions[cmd.name] = { minRoleId: '', allowEveryone: true };
+          state.permissions[cmd.name] = { minRoleId: '', allowEveryone: true, includeAbove: true };
+          aboveCb.disabled = true;
+          aboveLabel.classList.add('is-disabled');
         } else if (val) {
-          state.permissions[cmd.name] = { minRoleId: val, allowEveryone: false };
+          const prev = state.permissions[cmd.name];
+          const nextAbove = prev && typeof prev.includeAbove === 'boolean' ? prev.includeAbove : true;
+          state.permissions[cmd.name] = { minRoleId: val, allowEveryone: false, includeAbove: nextAbove };
+          aboveCb.checked = nextAbove;
+          aboveCb.disabled = isReadOnly;
+          aboveLabel.classList.remove('is-disabled');
         } else {
-          state.permissions[cmd.name] = { minRoleId: '', allowEveryone: false };
+          state.permissions[cmd.name] = { minRoleId: '', allowEveryone: false, includeAbove: true };
+          aboveCb.disabled = true;
+          aboveLabel.classList.add('is-disabled');
         }
       },
     });
-    tr.querySelector('.perm-cell').appendChild(combo.element);
+    if (isReadOnly) {
+      const trigger = combo.element.querySelector('.ss-trigger');
+      if (trigger) trigger.disabled = true;
+    }
+
+    wrap.appendChild(combo.element);
+    wrap.appendChild(aboveLabel);
+    tr.querySelector('.perm-cell').appendChild(wrap);
     tbody.appendChild(tr);
   }
 }

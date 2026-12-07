@@ -1022,6 +1022,33 @@ button:disabled {
   border-bottom-color: #b91c1c;
 }
 
+.perm-cell-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.perm-cell-wrap .ss-wrap {
+  flex: 1;
+  min-width: 190px;
+}
+
+.perm-above-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12.5px;
+  color: var(--text);
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+}
+
+.perm-above-toggle.is-disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
 .preview-denied-card {
   max-width: 560px;
   margin: 24px auto;
