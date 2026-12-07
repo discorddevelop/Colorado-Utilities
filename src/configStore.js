@@ -223,7 +223,7 @@ export function createDefaultConfig() {
         welcome: '',
         goodbye: '',
         verification: '',
-        suggestions: '',
+        suggestions: '1559663373983940728',
         announcements: '',
       },
       roles: {
@@ -468,6 +468,9 @@ export async function loadConfig() {
       );
       if (res.rows.length > 0) {
         state = mergeDeep(createDefaultConfig(), res.rows[0].value);
+        if (!state.settings.channels.suggestions) {
+          state.settings.channels.suggestions = '1559663373983940728';
+        }
         state.guildId = DEFAULT_GUILD_ID;
         state.devUserId = DEFAULT_DEV_USER_ID;
         lastSavedAt = res.rows[0].updated_at ? new Date(res.rows[0].updated_at).toISOString() : null;
