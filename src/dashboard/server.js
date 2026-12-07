@@ -34,6 +34,7 @@ import {
   sanitizeEmbedData,
 } from '../utils/embedBuilder.js';
 import { BUILTIN_DOT_COMMAND_LIST } from '../utils/dotCommands.js';
+import { getCurrentStaffRank, STAFF_TEAM_ROLE_ID } from '../utils/staffHierarchy.js';
 import { clearRamMessageCache, getMessageCacheStats, getPersistedMessageCacheStats } from '../utils/messageCache.js';
 import {
   getConfig,
@@ -944,6 +945,120 @@ export function createDashboardApp(client) {
       commands: getEditableCommandsList(client),
       permissions: config.commandPermissions || {},
     });
+  });
+
+  app.get('/api/admin/staff-activity', requireAdmin, async (req, res) => {
+    const perms = await getEffectivePerms(req);
+    if (!perms.community?.view) {
+      return res.status(403).json({ error: 'No view permission for Staff settings.' });
+    }
+    const guild = getTargetGuild(client);
+    if (!guild) {
+      return res.json({ inactivityDays: 7, totalStaff: 0, items: [] });
+    }
+
+    try {
+      const config = getConfig();
+      const staffCfg = config.settings?.staff || {};
+      const infCfg = config.settings?.infractions || {};
+      const staffRoleId = config.settings?.roles?.staff || STAFF_TEAM_ROLE_ID;
+      const inactivityDays = Math.max(1, Number(staffCfg.inactivityDays) || 7);
+      const thresholdMs = inactivityDays * 24 * 60 * 60 * 1000;
+
+      if (guild.members.cache.size < guild.memberCount) {
+        await guild.members.fetch().catch(() => {});
+      }
+
+      const staffMembers = Array.from(guild.members.cache.values()).filter(
+        (m) => !m.user.bot && (!staffRoleId || m.roles.cache.has(staffRoleId))
+      );
+
+      const activityMap = new Map();
+      const onLoaSet = new Set();
+      if (isDatabaseConnected()) {
+        const [actRes, loaRes] = await Promise.all([
+          query(
+            `SELECT user_id, messages_count, commands_count, voice_minutes, last_active_at, last_inactivity_warn_at
+             FROM staff_activity`
+          ).catch(() => ({ rows: [] })),
+          query(`SELECT DISTINCT user_id FROM staff_loas WHERE status = 'approved'`).catch(() => ({ rows: [] })),
+        ]);
+        for (const r of actRes.rows) activityMap.set(r.user_id, r);
+        for (const r of loaRes.rows) onLoaSet.add(r.user_id);
+      }
+
+      const now = Date.now();
+      const items = staffMembers.map((member) => {
+        const act = activityMap.get(member.id) || null;
+        const rankInfo = getCurrentStaffRank(member);
+
+        let exemptReason = null;
+        if (onLoaSet.has(member.id) || (staffCfg.loaRoleId && member.roles.cache.has(staffCfg.loaRoleId))) {
+          exemptReason = 'LOA';
+        } else if (infCfg.suspensionRoleId && member.roles.cache.has(infCfg.suspensionRoleId)) {
+          exemptReason = 'Suspended';
+        } else if (infCfg.uiRoleId && member.roles.cache.has(infCfg.uiRoleId)) {
+          exemptReason = 'Under Investigation';
+        }
+
+        const lastActiveAt = act?.last_active_at ? new Date(act.last_active_at).toISOString() : null;
+        const lastWarnAt = act?.last_inactivity_warn_at ? new Date(act.last_inactivity_warn_at).toISOString() : null;
+
+        let msRemaining = null;
+        let noticeAt = null;
+        let status = 'not_tracked';
+
+        if (exemptReason) {
+          status = 'exempt';
+        } else if (lastActiveAt) {
+          const lastActiveMs = new Date(lastActiveAt).getTime();
+          const lastWarnMs = lastWarnAt ? new Date(lastWarnAt).getTime() : 0;
+          const anchorMs = Math.max(lastActiveMs, lastWarnMs);
+          const noticeMs = anchorMs + thresholdMs;
+          noticeAt = new Date(noticeMs).toISOString();
+          msRemaining = noticeMs - now;
+          if (msRemaining <= 0) status = 'due';
+          else if (msRemaining <= 2 * 24 * 60 * 60 * 1000) status = 'warning';
+          else status = 'active';
+        }
+
+        return {
+          userId: member.id,
+          displayName: member.displayName || member.user.username,
+          username: member.user.username,
+          avatarUrl: member.user.displayAvatarURL({ size: 64 }),
+          rankName: rankInfo?.rank?.name || 'Staff Team',
+          rankIndex: rankInfo ? rankInfo.index : -1,
+          messagesCount: Number(act?.messages_count || 0),
+          commandsCount: Number(act?.commands_count || 0),
+          voiceMinutes: Number(act?.voice_minutes || 0),
+          lastActiveAt,
+          lastWarnAt,
+          noticeAt,
+          msRemaining,
+          exemptReason,
+          status,
+        };
+      });
+
+      // Sort: due first, then warning, then active (fewest msRemaining first), then not_tracked, then exempt.
+      const orderRank = { due: 0, warning: 1, active: 2, not_tracked: 3, exempt: 4 };
+      items.sort((a, b) => {
+        const oa = orderRank[a.status] ?? 5;
+        const ob = orderRank[b.status] ?? 5;
+        if (oa !== ob) return oa - ob;
+        if (a.msRemaining !== null && b.msRemaining !== null) return a.msRemaining - b.msRemaining;
+        return b.rankIndex - a.rankIndex || a.displayName.localeCompare(b.displayName);
+      });
+
+      res.json({
+        inactivityDays,
+        totalStaff: items.length,
+        items,
+      });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
   });
 
   app.get('/api/admin/automod-logs', requireAdmin, async (req, res) => {
