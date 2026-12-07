@@ -30,6 +30,7 @@ const state = {
   activePanelKey: 'verification',
   discordAutomodRules: [],
   liveDiscordAutomodRules: [],
+  staffActivity: { inactivityDays: 7, totalStaff: 0, items: [] },
 };
 
 const el = (id) => document.getElementById(id);
@@ -1413,6 +1414,9 @@ async function saveSettings() {
       body: JSON.stringify({ settings: payload }),
     });
     showBanner('Settings saved to PostgreSQL and applied live.', 'ok');
+    if (el('tab-community') && !el('tab-community').hidden) {
+      loadStaffActivity();
+    }
   } catch (err) {
     showBanner(`Save failed: ${err.message}`, 'error');
   } finally {
@@ -1579,6 +1583,116 @@ function switchTab(name) {
   if (name === 'automod') {
     loadLiveDiscordAutomodRules();
     loadAutomodLogs();
+  }
+  if (name === 'community') {
+    loadStaffActivity();
+  }
+}
+
+function formatRelativeAgo(isoStr) {
+  if (!isoStr) return 'Not tracked yet';
+  const diffMs = Math.max(0, Date.now() - new Date(isoStr).getTime());
+  const mins = Math.floor(diffMs / 60000);
+  if (mins < 1) return 'Just now';
+  if (mins < 60) return `${mins}m ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}h ago`;
+  const days = Math.floor(hrs / 24);
+  const remHrs = hrs % 24;
+  return remHrs > 0 ? `${days}d ${remHrs}h ago` : `${days}d ago`;
+}
+
+function formatTimeRemaining(ms) {
+  if (ms === null || ms === undefined) return 'Starts on next check';
+  if (ms <= 0) return 'Due on next check';
+  const totalHours = Math.ceil(ms / 3600000);
+  const days = Math.floor(totalHours / 24);
+  const hours = totalHours % 24;
+  if (days > 0 && hours > 0) return `${days}d ${hours}h left`;
+  if (days > 0) return `${days}d left`;
+  return `${Math.max(1, hours)}h left`;
+}
+
+function renderStaffActivityTable() {
+  const tbody = el('st-activity-tbody');
+  const summary = el('st-activity-summary');
+  if (!tbody) return;
+
+  const { inactivityDays, totalStaff, items } = state.staffActivity || { inactivityDays: 7, totalStaff: 0, items: [] };
+  const q = (el('st-activity-search')?.value || '').trim().toLowerCase();
+  const filtered = q
+    ? items.filter(
+        (m) =>
+          (m.displayName || '').toLowerCase().includes(q) ||
+          (m.username || '').toLowerCase().includes(q) ||
+          (m.rankName || '').toLowerCase().includes(q) ||
+          (m.userId || '').includes(q)
+      )
+    : items;
+
+  if (summary) {
+    const dueCount = items.filter((m) => m.status === 'due').length;
+    const exemptCount = items.filter((m) => m.status === 'exempt').length;
+    summary.textContent = `${totalStaff} Staff Team member${totalStaff === 1 ? '' : 's'} | Threshold: ${inactivityDays} day${inactivityDays === 1 ? '' : 's'} | Due: ${dueCount} | Exempt: ${exemptCount}`;
+  }
+
+  tbody.innerHTML = '';
+  if (!filtered.length) {
+    tbody.innerHTML = `<tr><td colspan="5" class="empty-state">${totalStaff ? 'No staff members match your filter.' : 'No members with the Staff Team role found.'}</td></tr>`;
+    return;
+  }
+
+  for (const item of filtered) {
+    const tr = document.createElement('tr');
+
+    let badgeClass = 'is-ok';
+    let badgeText = formatTimeRemaining(item.msRemaining);
+    if (item.status === 'exempt') {
+      badgeClass = 'is-muted';
+      badgeText = `Exempt (${item.exemptReason})`;
+    } else if (item.status === 'not_tracked') {
+      badgeClass = 'is-muted';
+      badgeText = `${inactivityDays}d (not enrolled yet)`;
+    } else if (item.status === 'due') {
+      badgeClass = 'is-due';
+      badgeText = 'Due on next check';
+    } else if (item.status === 'warning') {
+      badgeClass = 'is-warn';
+    }
+
+    const lastActiveTitle = item.lastActiveAt ? new Date(item.lastActiveAt).toLocaleString() : 'No tracked activity yet';
+    const noticeTitle = item.noticeAt ? `Notice eligible at ${new Date(item.noticeAt).toLocaleString()}` : '';
+
+    tr.innerHTML = `
+      <td>
+        <div class="staff-member-cell">
+          <img class="staff-member-avatar" src="${escapeHtml(item.avatarUrl)}" alt="">
+          <div>
+            <div class="staff-member-name">${escapeHtml(item.displayName)}</div>
+            <div class="staff-member-handle">@${escapeHtml(item.username)}</div>
+          </div>
+        </div>
+      </td>
+      <td>${escapeHtml(item.rankName)}</td>
+      <td class="mono">${item.messagesCount} msgs &middot; ${item.commandsCount} cmds &middot; ${item.voiceMinutes}m VC</td>
+      <td title="${escapeHtml(lastActiveTitle)}">${escapeHtml(formatRelativeAgo(item.lastActiveAt))}</td>
+      <td title="${escapeHtml(noticeTitle)}"><span class="activity-badge ${badgeClass}">${escapeHtml(badgeText)}</span></td>
+    `;
+    tbody.appendChild(tr);
+  }
+}
+
+async function loadStaffActivity() {
+  const tbody = el('st-activity-tbody');
+  const summary = el('st-activity-summary');
+  if (!tbody) return;
+  try {
+    const data = await apiFetch('/api/admin/staff-activity');
+    state.staffActivity = data || { inactivityDays: 7, totalStaff: 0, items: [] };
+    renderStaffActivityTable();
+  } catch (err) {
+    if (summary) summary.textContent = err.message || 'Failed to load staff activity.';
+    tbody.innerHTML = `<tr><td colspan="5" class="empty-state">${escapeHtml(err.message || 'Failed to load staff activity.')}</td></tr>`;
   }
 }
 
@@ -2197,6 +2311,9 @@ function bindEvents() {
     clearTimeout(amSearchTimer);
     amSearchTimer = setTimeout(loadAutomodLogs, 250);
   });
+
+  el('st-activity-refresh-btn')?.addEventListener('click', loadStaffActivity);
+  el('st-activity-search')?.addEventListener('input', renderStaffActivityTable);
 
   el('reload-data-btn').addEventListener('click', loadAllData);
   el('save-settings-btn').addEventListener('click', saveSettings);

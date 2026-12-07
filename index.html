@@ -841,6 +841,36 @@
             </div>
             <label class="checkbox-row" style="margin-top:14px"><input type="checkbox" id="bk-auto-daily"><span>Automatic Daily PostgreSQL Database Backups (keeps latest 14 snapshots)</span></label>
           </section>
+
+          <section class="section-block">
+            <div class="staff-activity-header">
+              <div>
+                <h2>Staff Activity &amp; Inactivity Monitor</h2>
+                <p class="subtitle">Shows every member with the Staff Team role, their tracked activity, and time remaining until an inactivity warning is issued.</p>
+              </div>
+              <div class="staff-activity-controls">
+                <input type="search" id="st-activity-search" class="input-control" placeholder="Filter by name or rank...">
+                <button type="button" id="st-activity-refresh-btn" class="btn-secondary">Refresh</button>
+              </div>
+            </div>
+            <p id="st-activity-summary" class="subtitle" style="margin-bottom:10px">Loading staff activity...</p>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Staff Member</th>
+                    <th>Rank</th>
+                    <th>Tracked Activity</th>
+                    <th>Last Active</th>
+                    <th>Inactivity Notice</th>
+                  </tr>
+                </thead>
+                <tbody id="st-activity-tbody">
+                  <tr><td colspan="5" class="empty-state">Loading staff activity...</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
         </div>
       </section>
     </main>
