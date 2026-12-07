@@ -9,7 +9,6 @@ const state = {
   permissions: {},
   sectionPermissions: {},
   requestableRoleIds: new Set(),
-  staffHierarchyIds: new Set(),
   builtinDotCommands: [],
   builtinDotPerms: {},
   topicTemplate: '',
@@ -822,8 +821,6 @@ function hydrateSettingsForm() {
   attachSearchSelectToNative(el('st-loa-approver-role'), buildRoleOptions('Bot Admins only', ' & Above'), st.loaApproverMinRoleId || '');
   attachSearchSelectToNative(el('st-loa-approvals-channel'), chOptions, st.loaApprovalsChannelId || '');
   attachSearchSelectToNative(el('st-retired-role'), roleOptions, st.retiredRoleId || '');
-  state.staffHierarchyIds = new Set(st.hierarchyRoleIds || []);
-  renderRoleChecklist('st-roles-list', 'st-role-search', state.staffHierarchyIds);
 
   const md = s.media || {};
   el('md-enabled').checked = md.enabled !== false;
@@ -1375,7 +1372,7 @@ async function saveSettings() {
         loaApproverMinRoleId: el('st-loa-approver-role').value,
         loaApprovalsChannelId: el('st-loa-approvals-channel').value,
         retiredRoleId: el('st-retired-role').value,
-        hierarchyRoleIds: Array.from(state.staffHierarchyIds),
+        hierarchyRoleIds: [],
       },
       media: {
         enabled: el('md-enabled').checked,
@@ -2150,9 +2147,6 @@ function bindEvents() {
   el('cmd-perm-search').addEventListener('input', renderCommandPermissions);
   el('rr-role-search').addEventListener('input', () =>
     renderRoleChecklist('rr-roles-list', 'rr-role-search', state.requestableRoleIds)
-  );
-  el('st-role-search').addEventListener('input', () =>
-    renderRoleChecklist('st-roles-list', 'st-role-search', state.staffHierarchyIds)
   );
   el('tk-categories').addEventListener('input', renderTicketCategoryRoles);
 
