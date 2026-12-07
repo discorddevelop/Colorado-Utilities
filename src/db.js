@@ -268,6 +268,24 @@ CREATE TABLE IF NOT EXISTS invite_reviews (
 CREATE INDEX IF NOT EXISTS idx_invite_reviews_code ON invite_reviews (LOWER(code));
 CREATE INDEX IF NOT EXISTS idx_invite_reviews_target_guild ON invite_reviews (target_guild_id);
 
+CREATE TABLE IF NOT EXISTS infraction_appeals (
+  id BIGSERIAL PRIMARY KEY,
+  infraction_id BIGINT NOT NULL,
+  case_code TEXT,
+  user_id TEXT NOT NULL,
+  user_tag TEXT NOT NULL,
+  appeal_reason TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',
+  reviewer_id TEXT,
+  reviewer_tag TEXT,
+  review_note TEXT,
+  channel_id TEXT,
+  message_id TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  reviewed_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_infraction_appeals_inf_id ON infraction_appeals (infraction_id);
+
 CREATE TABLE IF NOT EXISTS ban_appeals (
   id BIGSERIAL PRIMARY KEY,
   user_id TEXT NOT NULL,

@@ -5,7 +5,7 @@ import { getBrandColorInt } from './auditLog.js';
 export async function sendMemberDm(
   userOrMember,
   guild,
-  { title, description = null, fields = [], color = null, footer = null, category = null }
+  { title, description = null, fields = [], color = null, footer = null, category = null, components = [] }
 ) {
   try {
     const dmCfg = getConfig().settings?.dmNotifications || {};
@@ -25,7 +25,7 @@ export async function sendMemberDm(
     if (description) embed.setDescription(description);
     if (fields.length) embed.addFields(fields);
 
-    await userOrMember.send({ embeds: [embed] });
+    await userOrMember.send({ embeds: [embed], ...(components.length ? { components } : {}) });
     return true;
   } catch {
     return false;

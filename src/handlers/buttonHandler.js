@@ -9,7 +9,7 @@ import {
   TextInputBuilder,
   TextInputStyle,
 } from 'discord.js';
-import { getConfig } from '../configStore.js';
+import { getConfig, getGuildId } from '../configStore.js';
 import { isDatabaseConnected, query } from '../db.js';
 import { getBrandColorInt, sendAuditLog } from '../utils/auditLog.js';
 import { sendMemberDm } from '../utils/dmNotice.js';
@@ -1752,6 +1752,274 @@ function showMathVerificationModal(interaction) {
           value: `${row.full_url}${row.target_guild_name ? ` (${row.target_guild_name})` : ''}`,
           inline: false,
         },
+      ],
+    });
+    return;
+  }
+
+  // Staff Infraction Appeal button (clicked in the member's DM) -> modal.
+  if (id.startsWith('infract_appeal:')) {
+    if (!isDatabaseConnected()) {
+      return interaction.reply({ content: 'Database is currently unavailable.', ephemeral: true });
+    }
+    const caseId = Number(id.split(':')[1]);
+    const res = await query('SELECT * FROM staff_infractions WHERE id = $1', [caseId]);
+    const row = res.rows[0];
+    if (!row) {
+      return interaction.reply({ content: 'This infraction record could not be found.', ephemeral: true });
+    }
+    if (row.user_id !== interaction.user.id) {
+      return interaction.reply({ content: 'Only the infracted member can appeal this infraction.', ephemeral: true });
+    }
+    const isActive = row.active && (!row.status || row.status === 'active');
+    if (!isActive) {
+      return interaction.reply({ content: 'This infraction is no longer active and cannot be appealed.', ephemeral: true });
+    }
+
+    const existing = await query(
+      `SELECT id, status FROM infraction_appeals WHERE infraction_id = $1 AND status = 'pending' LIMIT 1`,
+      [caseId]
+    );
+    if (existing.rows.length) {
+      return interaction.reply({
+        content: `You already have a pending appeal (#${existing.rows[0].id}) for this infraction.`,
+        ephemeral: true,
+      });
+    }
+
+    const caseCode = getRowCaseCode(row);
+    const modal = new ModalBuilder()
+      .setCustomId(`infract_appeal_modal:${caseId}`)
+      .setTitle(`Appeal ${caseCode}`.slice(0, 45));
+
+    const reasonInput = new TextInputBuilder()
+      .setCustomId('infract_appeal_reason')
+      .setLabel('Why should this infraction be appealed?')
+      .setStyle(TextInputStyle.Paragraph)
+      .setPlaceholder('Explain clearly why you believe this infraction should be reviewed or revoked...')
+      .setRequired(true)
+      .setMaxLength(1500);
+
+    modal.addComponents(new ActionRowBuilder().addComponents(reasonInput));
+    return interaction.showModal(modal);
+  }
+
+  if (id.startsWith('infract_appeal_modal:') && interaction.isModalSubmit()) {
+    if (!isDatabaseConnected()) {
+      return interaction.reply({ content: 'Database is currently unavailable.', ephemeral: true });
+    }
+    const caseId = Number(id.split(':')[1]);
+    const appealReason = interaction.fields.getTextInputValue('infract_appeal_reason').trim();
+
+    const res = await query('SELECT * FROM staff_infractions WHERE id = $1', [caseId]);
+    const row = res.rows[0];
+    if (!row || row.user_id !== interaction.user.id) {
+      return interaction.reply({ content: 'Infraction not found.', ephemeral: true });
+    }
+    const isActive = row.active && (!row.status || row.status === 'active');
+    if (!isActive) {
+      return interaction.reply({ content: 'This infraction is no longer active.', ephemeral: true });
+    }
+
+    const existing = await query(
+      `SELECT id FROM infraction_appeals WHERE infraction_id = $1 AND status = 'pending' LIMIT 1`,
+      [caseId]
+    );
+    if (existing.rows.length) {
+      return interaction.reply({
+        content: `You already have a pending appeal (#${existing.rows[0].id}) for this infraction.`,
+        ephemeral: true,
+      });
+    }
+
+    const guild = interaction.guild || interaction.client.guilds.cache.get(getGuildId());
+    if (!guild) {
+      return interaction.reply({ content: 'Server is currently unavailable. Please try again shortly.', ephemeral: true });
+    }
+
+    const config = getConfig();
+    const infCfg = config.settings?.infractions || {};
+    const targetChId =
+      infCfg.approvalsChannelId ||
+      config.settings?.channels?.banAppeals ||
+      config.settings?.channels?.staffLogs ||
+      '';
+    if (!targetChId) {
+      return interaction.reply({ content: 'Approvals channel is not configured yet.', ephemeral: true });
+    }
+
+    const ch = guild.channels.cache.get(targetChId) || (await guild.channels.fetch(targetChId).catch(() => null));
+    if (!ch || !ch.isTextBased()) {
+      return interaction.reply({ content: 'Configured approvals channel could not be found.', ephemeral: true });
+    }
+
+    const caseCode = getRowCaseCode(row);
+    const ins = await query(
+      `INSERT INTO infraction_appeals (infraction_id, case_code, user_id, user_tag, appeal_reason, status)
+       VALUES ($1, $2, $3, $4, $5, 'pending')
+       RETURNING id`,
+      [caseId, caseCode, interaction.user.id, interaction.user.tag, appealReason]
+    );
+    const appealId = ins.rows[0].id;
+    const label = formatStageLabel(row.stage, row.stage_number, infCfg, row.duration);
+
+    const embed = new EmbedBuilder()
+      .setAuthor({
+        name: `${config.settings?.serverName || guild.name} | Infraction Appeal`,
+        ...(guild.iconURL() ? { iconURL: guild.iconURL({ size: 128 }) } : {}),
+      })
+      .setTitle(`Infraction Appeal #${appealId} | ${caseCode}`)
+      .setColor(0x00a1d8)
+      .setThumbnail(interaction.user.displayAvatarURL({ size: 128 }))
+      .addFields(
+        { name: 'Staff Member', value: `<@${row.user_id}> (${row.user_tag})`, inline: true },
+        { name: 'Punishment', value: label, inline: true },
+        { name: 'Issued By', value: `<@${row.issuer_id}>`, inline: true },
+        { name: 'Original Reason', value: (row.reason || 'None').slice(0, 1024), inline: false },
+        { name: 'Appeal Reason', value: appealReason.slice(0, 1024), inline: false }
+      )
+      .setTimestamp();
+
+    const actionRow = new ActionRowBuilder().addComponents(
+      new ButtonBuilder()
+        .setCustomId(`infract_appeal_approve:${appealId}`)
+        .setLabel('Approve & Revoke')
+        .setStyle(ButtonStyle.Success),
+      new ButtonBuilder()
+        .setCustomId(`infract_appeal_deny:${appealId}`)
+        .setLabel('Deny Appeal')
+        .setStyle(ButtonStyle.Danger)
+    );
+
+    const ping = infCfg.approverMinRoleId ? `<@&${infCfg.approverMinRoleId}> ` : '';
+    const sent = await ch.send({
+      content: `${ping}New infraction appeal for **${caseCode}**`,
+      embeds: [embed],
+      components: [actionRow],
+    });
+
+    await query('UPDATE infraction_appeals SET channel_id = $1, message_id = $2 WHERE id = $3', [
+      ch.id,
+      sent.id,
+      appealId,
+    ]).catch(() => {});
+
+    return interaction.reply({
+      content: `Your appeal (**#${appealId}**) for **${caseCode}** has been submitted for review.`,
+      ephemeral: true,
+    });
+  }
+
+  // Review Infraction Appeal buttons in Approvals Needed channel.
+  if (id.startsWith('infract_appeal_approve:') || id.startsWith('infract_appeal_deny:')) {
+    if (!canApproveInfraction(interaction.member, interaction.guild)) {
+      return interaction.reply({ content: 'You do not have permission to review infraction appeals.', ephemeral: true });
+    }
+    if (!isDatabaseConnected()) {
+      return interaction.reply({ content: 'Database is unavailable.', ephemeral: true });
+    }
+
+    const appealId = Number(id.split(':')[1]);
+    const res = await query('SELECT * FROM infraction_appeals WHERE id = $1', [appealId]);
+    const appeal = res.rows[0];
+    if (!appeal) return interaction.reply({ content: `Appeal #${appealId} not found.`, ephemeral: true });
+    if (appeal.status !== 'pending') {
+      return interaction.reply({ content: `Appeal #${appealId} is already \`${appeal.status}\`.`, ephemeral: true });
+    }
+
+    if (id.startsWith('infract_appeal_approve:')) {
+      await interaction.deferUpdate();
+      await query(
+        `UPDATE infraction_appeals SET status = 'approved', reviewer_id = $1, reviewer_tag = $2, reviewed_at = NOW() WHERE id = $3`,
+        [interaction.user.id, interaction.user.tag, appealId]
+      );
+
+      let revokeNote = '';
+      try {
+        const rev = await revokeInfractionById(
+          interaction.guild,
+          appeal.infraction_id,
+          interaction.user,
+          `Appeal #${appealId} approved`
+        );
+        if (rev.restoredCount) revokeNote = ` (${rev.restoredCount} role(s) restored)`;
+      } catch (err) {
+        revokeNote = ` (${err.message})`;
+      }
+
+      const updatedEmbed = EmbedBuilder.from(interaction.message.embeds[0])
+        .setColor(0x10b981)
+        .addFields({
+          name: 'Approved & Revoked',
+          value: `By ${interaction.user.tag}${revokeNote}`,
+          inline: false,
+        });
+
+      return interaction.editReply({ embeds: [updatedEmbed], components: [] });
+    }
+
+    const modal = new ModalBuilder()
+      .setCustomId(`infract_appeal_deny_modal:${appealId}`)
+      .setTitle(`Deny Appeal #${appealId}`);
+    const reasonInput = new TextInputBuilder()
+      .setCustomId('infract_appeal_deny_reason')
+      .setLabel('Reason for Denial (optional)')
+      .setStyle(TextInputStyle.Paragraph)
+      .setPlaceholder('Optional note sent to the staff member...')
+      .setRequired(false)
+      .setMaxLength(500);
+    modal.addComponents(new ActionRowBuilder().addComponents(reasonInput));
+    return interaction.showModal(modal);
+  }
+
+  if (id.startsWith('infract_appeal_deny_modal:') && interaction.isModalSubmit()) {
+    if (!canApproveInfraction(interaction.member, interaction.guild)) {
+      return interaction.reply({ content: 'You do not have permission to review infraction appeals.', ephemeral: true });
+    }
+    const appealId = Number(id.split(':')[1]);
+    const denyReason = interaction.fields.getTextInputValue('infract_appeal_deny_reason').trim() || 'No reason provided.';
+
+    const res = await query(
+      `UPDATE infraction_appeals
+       SET status = 'denied', reviewer_id = $1, reviewer_tag = $2, review_note = $3, reviewed_at = NOW()
+       WHERE id = $4 AND status = 'pending'
+       RETURNING *`,
+      [interaction.user.id, interaction.user.tag, denyReason, appealId]
+    );
+    const appeal = res.rows[0];
+    if (!appeal) return interaction.reply({ content: `Appeal #${appealId} is no longer pending.`, ephemeral: true });
+
+    const applicant = await interaction.client.users.fetch(appeal.user_id).catch(() => null);
+    if (applicant) {
+      await sendMemberDm(applicant, interaction.guild, {
+        title: `Infraction Appeal Denied | ${appeal.case_code || `#${appeal.infraction_id}`}`,
+        description: `Your appeal (#${appealId}) for ${appeal.case_code || `Case #${appeal.infraction_id}`} was denied.`,
+        fields: [{ name: 'Reason', value: denyReason, inline: false }],
+        color: 0xb91c1c,
+        category: 'infractions',
+      });
+    }
+
+    const updatedEmbed = interaction.message?.embeds?.[0]
+      ? EmbedBuilder.from(interaction.message.embeds[0])
+          .setColor(0xb91c1c)
+          .addFields({ name: 'Denied', value: `By ${interaction.user.tag}: ${denyReason}`, inline: false })
+      : null;
+
+    if (interaction.isFromMessage() && updatedEmbed) {
+      await interaction.update({ embeds: [updatedEmbed], components: [] });
+    } else {
+      await interaction.reply({ content: `Denied Infraction Appeal #${appealId}.`, ephemeral: true });
+    }
+
+    await sendAuditLog(interaction.client, 'staffLogs', {
+      title: `Infraction Appeal #${appealId} Denied | ${appeal.case_code || `#${appeal.infraction_id}`}`,
+      subType: 'infraction',
+      color: 0xb91c1c,
+      fields: [
+        { name: 'Staff Member', value: `${appeal.user_tag} (${appeal.user_id})`, inline: true },
+        { name: 'Denied By', value: interaction.user.tag, inline: true },
+        { name: 'Reason', value: denyReason, inline: false },
       ],
     });
     return;

@@ -1123,6 +1123,17 @@ export async function issueInfraction(
   dmFields.push({ name: 'Reason', value: reason, inline: false });
   if (combinedNotes) dmFields.push({ name: 'Notes', value: combinedNotes, inline: false });
 
+  const appealComponents = caseId
+    ? [
+        new ActionRowBuilder().addComponents(
+          new ButtonBuilder()
+            .setCustomId(`infract_appeal:${caseId}`)
+            .setLabel('Appeal Infraction')
+            .setStyle(ButtonStyle.Primary)
+        ),
+      ]
+    : [];
+
   await sendMemberDm(targetUser, guild, {
     title: `Staff Infraction | ${label}`,
     description: uiResult
@@ -1135,6 +1146,7 @@ export async function issueInfraction(
     fields: dmFields,
     color: next.color,
     category: 'infractions',
+    components: appealComponents,
   });
 
   await sendAuditLog(guild.client, 'staffLogs', {
