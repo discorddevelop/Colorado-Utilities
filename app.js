@@ -14,6 +14,13 @@ const state = {
   builtinDotPerms: {},
   topicTemplate: '',
   topicWithSubjectTemplate: '',
+  dotTemplates: {
+    appealTemplate: '',
+    fastpassTemplate: '',
+    fastpassAppTemplate: '',
+    transferTemplate: '',
+    transferAppTemplate: '',
+  },
   customDotCommands: [],
   savedEmbeds: [],
   editingEmbedId: null,
@@ -561,6 +568,38 @@ function renderDotCommands(focusLastCustom = false) {
       row.appendChild(tplWrap);
     }
 
+    const templateMeta = {
+      appeal: { key: 'appealTemplate', label: '.appeal Message Template', rows: 5 },
+      fastpass: { key: 'fastpassTemplate', label: '.fastpass Requirements Template', rows: 6 },
+      fastpassapp: { key: 'fastpassAppTemplate', label: '.fastpassapp Questions Template', rows: 8 },
+      transfer: { key: 'transferTemplate', label: '.transfer Requirements Template', rows: 6 },
+      transferapp: { key: 'transferAppTemplate', label: '.transferapp Questions Template', rows: 8 },
+    }[cmd.name];
+
+    if (templateMeta) {
+      const tplWrap = document.createElement('div');
+      tplWrap.className = 'dot-topic-templates';
+      tplWrap.style.gridTemplateColumns = '1fr';
+
+      const g = document.createElement('div');
+      g.className = 'field-group';
+      const lbl = document.createElement('label');
+      lbl.setAttribute('for', `dot-tpl-${cmd.name}`);
+      lbl.textContent = templateMeta.label;
+      const ta = document.createElement('textarea');
+      ta.id = `dot-tpl-${cmd.name}`;
+      ta.className = 'input-control';
+      ta.rows = templateMeta.rows;
+      ta.value = state.dotTemplates[templateMeta.key] || '';
+      ta.addEventListener('input', (e) => {
+        state.dotTemplates[templateMeta.key] = e.target.value;
+      });
+      g.appendChild(lbl);
+      g.appendChild(ta);
+      tplWrap.appendChild(g);
+      row.appendChild(tplWrap);
+    }
+
     container.appendChild(row);
   });
 
@@ -648,6 +687,13 @@ function hydrateSettingsForm() {
     dot.topicTemplate || '{rank} has initiated a topic change. Please move on to a new conversation.';
   state.topicWithSubjectTemplate =
     dot.topicWithSubjectTemplate || '{rank} has initiated a topic change. New topic: {args}';
+  state.dotTemplates = {
+    appealTemplate: dot.appealTemplate || '',
+    fastpassTemplate: dot.fastpassTemplate || '',
+    fastpassAppTemplate: dot.fastpassAppTemplate || '',
+    transferTemplate: dot.transferTemplate || '',
+    transferAppTemplate: dot.transferAppTemplate || '',
+  };
   state.builtinDotPerms = { ...(dot.builtinPermissions || {}) };
   state.customDotCommands = Array.isArray(dot.custom) ? dot.custom.map((c) => ({ ...c })) : [];
   renderDotCommands();
@@ -1258,6 +1304,11 @@ async function saveSettings() {
         enabled: el('dot-enabled').checked,
         topicTemplate: state.topicTemplate.trim(),
         topicWithSubjectTemplate: state.topicWithSubjectTemplate.trim(),
+        appealTemplate: (state.dotTemplates.appealTemplate || '').trim(),
+        fastpassTemplate: (state.dotTemplates.fastpassTemplate || '').trim(),
+        fastpassAppTemplate: (state.dotTemplates.fastpassAppTemplate || '').trim(),
+        transferTemplate: (state.dotTemplates.transferTemplate || '').trim(),
+        transferAppTemplate: (state.dotTemplates.transferAppTemplate || '').trim(),
         builtinPermissions: state.builtinDotPerms,
         custom: state.customDotCommands,
       },
