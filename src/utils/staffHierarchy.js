@@ -6,8 +6,8 @@ export const STAFF_RANKS = [
   { id: '1559369206250864661', name: 'Trial Moderator', prefix: 'TM', teamId: '1559369207685324941', teamName: 'Moderation Team' },
   { id: '1559369205135183902', name: 'Moderator', prefix: 'M', teamId: '1559369207685324941', teamName: 'Moderation Team' },
   { id: '1559369203478167672', name: 'Senior Moderator', prefix: 'SM', teamId: '1559369207685324941', teamName: 'Moderation Team' },
-  { id: '1559369202522005635', name: 'Assistant Head of Moderation', prefix: 'AHOM', teamId: '1559369207685324941', teamName: 'Moderation Team' },
-  { id: '1559369201595060354', name: 'Head of Moderation', prefix: 'HOM', teamId: '1559369207685324941', teamName: 'Moderation Team' },
+  { id: '1559369202522005635', name: 'Assistant Head of Moderation', prefix: 'AHOMOD', teamId: '1559369207685324941', teamName: 'Moderation Team' },
+  { id: '1559369201595060354', name: 'Head of Moderation', prefix: 'HOMOD', teamId: '1559369207685324941', teamName: 'Moderation Team' },
 
   // Administration Team
   { id: '1559369199434858496', name: 'Trial Administrator', prefix: 'TA', teamId: '1559369200340828244', teamName: 'Administration Team' },
@@ -20,7 +20,7 @@ export const STAFF_RANKS = [
   { id: '1559369192052891769', name: 'Trial Management', prefix: 'TMGMT', teamId: '1559369193022033940', teamName: 'Management Team' },
   { id: '1559369190362718208', name: 'Management', prefix: 'MGMT', teamId: '1559369193022033940', teamName: 'Management Team' },
   { id: '1559369188085211168', name: 'Senior Management', prefix: 'SMGMT', teamId: '1559369193022033940', teamName: 'Management Team' },
-  { id: '1559369187208601640', name: 'Head of Management', prefix: 'HOMGMT', teamId: '1559369193022033940', teamName: 'Management Team' },
+  { id: '1559369187208601640', name: 'Head of Management', prefix: 'HOM', teamId: '1559369193022033940', teamName: 'Management Team' },
   { id: '1559369186206154782', name: 'Head of Staff', prefix: 'HOS', teamId: '1559369193022033940', teamName: 'Management Team' },
 
   // Executive Team
@@ -47,9 +47,11 @@ export const KNOWN_STAFF_PREFIXES = new Set([
   'TMOD',
   'MOD',
   'SMOD',
+  'AHOM',
   'TADMIN',
   'ADMIN',
   'SADMIN',
+  'HOMGMT',
   'HMGMT',
   'TEXEC',
   'EXEC',
@@ -93,7 +95,7 @@ export async function syncMemberStaffNickname(guild, member, targetRank, auditRe
   const nextNick = buildStaffNickname(currentName, targetPrefix);
   const currentNick = member.nickname || '';
 
-  if (targetPrefix && currentNick === nextNick) {
+  if (targetPrefix && currentName.trim() === nextNick) {
     return { changed: false, skipped: false, before: currentName, after: nextNick };
   }
   if (!targetPrefix && (!currentNick || currentNick === nextNick)) {

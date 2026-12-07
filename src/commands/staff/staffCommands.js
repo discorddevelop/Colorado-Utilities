@@ -513,13 +513,15 @@ export const commands = [
 
         const currentName = member.nickname || member.user.globalName || member.user.username;
         const nextNick = buildStaffNickname(currentName, current.rank.prefix);
-        if ((member.nickname || '') === nextNick) {
+        if (currentName.trim() === nextNick) {
           alreadyCorrect += 1;
           continue;
         }
 
         if (member.id === interaction.guild.ownerId || !member.manageable) {
-          skipped.push(`<@${member.id}> (${current.rank.prefix} | ${member.id === interaction.guild.ownerId ? 'Server owner' : 'Role above bot'})`);
+          skipped.push(
+            `<@${member.id}>: \`${nextNick}\` (${member.id === interaction.guild.ownerId ? 'Server owner' : 'Role above bot'})`
+          );
           continue;
         }
 
