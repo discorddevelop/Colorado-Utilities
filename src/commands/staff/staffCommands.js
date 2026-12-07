@@ -21,6 +21,7 @@ import {
   searchInfractionsForAutocomplete,
 } from '../../utils/infractionHelper.js';
 import {
+  STAFF_RANKS,
   STAFF_RANK_IDS,
   STAFF_TEAM_ROLE_ID,
   STAFF_TEAM_ROLE_IDS,
@@ -52,30 +53,31 @@ export const commands = [
       .setDescription('List current server staff members'),
     async execute(interaction) {
       const config = getConfig();
-      const staffRoleId = config.settings?.roles?.staff;
-      const hierarchy = config.settings?.staff?.hierarchyRoleIds || [];
-      const roleIds = hierarchy.length ? hierarchy : staffRoleId ? [staffRoleId] : [];
-
-      if (!roleIds.length) {
-        return interaction.reply({
-          content: 'No staff role is configured yet. Set it in the Admin Panel.',
-          ephemeral: true,
-        });
-      }
+      const staffRoleId = config.settings?.roles?.staff || STAFF_TEAM_ROLE_ID;
 
       await interaction.deferReply();
       await interaction.guild.members.fetch().catch(() => {});
+
       const sections = [];
-      for (const rId of roleIds) {
-        const role = interaction.guild.roles.cache.get(rId);
-        if (!role) continue;
-        const members = role.members.map((m) => `<@${m.id}>`).slice(0, 25);
-        sections.push(`**${role.name}** (${role.members.size})\n${members.join(', ') || 'None'}`);
+      for (const rank of [...STAFF_RANKS].reverse()) {
+        const role = interaction.guild.roles.cache.get(rank.id);
+        if (!role || role.members.size === 0) continue;
+        const members = role.members.filter((m) => !m.user.bot).map((m) => `<@${m.id}>`).slice(0, 25);
+        if (!members.length) continue;
+        sections.push(`**${role.name}** (${members.length})\n${members.join(', ')}`);
+      }
+
+      if (!sections.length && staffRoleId) {
+        const role = interaction.guild.roles.cache.get(staffRoleId);
+        if (role) {
+          const members = role.members.filter((m) => !m.user.bot).map((m) => `<@${m.id}>`).slice(0, 25);
+          sections.push(`**${role.name}** (${members.length})\n${members.join(', ') || 'None'}`);
+        }
       }
 
       const embed = new EmbedBuilder()
         .setTitle(`${config.settings?.serverName || interaction.guild.name} Staff Roster`)
-        .setDescription(sections.join('\n\n') || 'No staff members found.')
+        .setDescription(sections.join('\n\n').slice(0, 4000) || 'No staff members found.')
         .setColor(getBrandColorInt());
       return interaction.editReply({ embeds: [embed] });
     },
