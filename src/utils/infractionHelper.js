@@ -17,6 +17,7 @@ import { getBrandColorInt, sendAuditLog } from './auditLog.js';
 import { sendMemberDm } from './dmNotice.js';
 import { parseDurationMs } from './duration.js';
 import { hasRoleOrAbove, isBotAdmin } from './permissions.js';
+import { syncMemberStaffNickname } from './staffHierarchy.js';
 
 const pendingDrafts = new Map();
 const DRAFT_TTL_MS = 30 * 60 * 1000;
@@ -1075,6 +1076,10 @@ export async function issueInfraction(
 
       if (next.stage === 'termination' && infCfg.terminationRoleId && guild.roles.cache.has(infCfg.terminationRoleId)) {
         await member.roles.add(infCfg.terminationRoleId, `Termination by ${issuerUser.tag}`).catch(() => {});
+      }
+
+      if (next.stage === 'termination' || next.stage === 'staff_blacklist') {
+        await syncMemberStaffNickname(guild, member, null, `${label} by ${issuerUser.tag}`).catch(() => {});
       }
 
       if (next.stage === 'staff_blacklist') {

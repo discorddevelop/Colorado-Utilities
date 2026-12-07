@@ -25,11 +25,13 @@ import {
   STAFF_TEAM_ROLE_ID,
   STAFF_TEAM_ROLE_IDS,
   applyStaffRankChange,
+  buildStaffNickname,
   filterRankAutocompleteChoices,
   findStaffRankByInput,
   getCurrentStaffRank,
   getRanksAbove,
   getRanksBelow,
+  syncMemberStaffNickname,
 } from '../../utils/staffHierarchy.js';
 
 async function recordStaffAction(targetUser, actorUser, type, details) {
@@ -432,6 +434,8 @@ export const commands = [
         await query('DELETE FROM staff_activity WHERE user_id = $1', [user.id]).catch(() => {});
       }
 
+      await syncMemberStaffNickname(interaction.guild, member, null, auditReason).catch(() => {});
+
       const recordDetail = [
         previousRank ? `Retired from ${previousRank.rank.name}` : 'Retired from staff',
         `(${rolesToRemove.length} staff role${rolesToRemove.length === 1 ? '' : 's'} removed)`,
@@ -479,6 +483,94 @@ export const commands = [
         .setTimestamp();
 
       return interaction.reply({ content: `<@${user.id}>`, embeds: [embed] });
+    },
+  },
+  {
+    category: 'Staff',
+    defaultAccess: 'admin',
+    data: new SlashCommandBuilder()
+      .setName('nicknames')
+      .setDescription('Check all staff nicknames and update their rank prefixes to match their current rank')
+      .addBooleanOption((o) =>
+        o
+          .setName('dry_run')
+          .setDescription('Preview nickname changes without applying them')
+          .setRequired(false)
+      ),
+    async execute(interaction) {
+      const dryRun = interaction.options.getBoolean('dry_run') || false;
+      await interaction.deferReply({ ephemeral: true });
+      await interaction.guild.members.fetch().catch(() => {});
+
+      const updated = [];
+      const skipped = [];
+      let alreadyCorrect = 0;
+
+      for (const member of interaction.guild.members.cache.values()) {
+        if (member.user.bot) continue;
+        const current = getCurrentStaffRank(member);
+        if (!current) continue;
+
+        const currentName = member.nickname || member.user.globalName || member.user.username;
+        const nextNick = buildStaffNickname(currentName, current.rank.prefix);
+        if ((member.nickname || '') === nextNick) {
+          alreadyCorrect += 1;
+          continue;
+        }
+
+        if (member.id === interaction.guild.ownerId || !member.manageable) {
+          skipped.push(`<@${member.id}> (${current.rank.prefix} | ${member.id === interaction.guild.ownerId ? 'Server owner' : 'Role above bot'})`);
+          continue;
+        }
+
+        if (dryRun) {
+          updated.push(`<@${member.id}>: \`${currentName}\` -> \`${nextNick}\``);
+          continue;
+        }
+
+        try {
+          await member.setNickname(nextNick, `/nicknames sync by ${interaction.user.tag}`);
+          updated.push(`<@${member.id}>: \`${currentName}\` -> \`${nextNick}\``);
+        } catch (err) {
+          skipped.push(`<@${member.id}> (${err?.message || 'Permission error'})`);
+        }
+      }
+
+      if (!dryRun && updated.length) {
+        await sendAuditLog(interaction.client, 'staffLogs', {
+          title: 'Staff Nicknames Synced',
+          subType: 'roster',
+          fields: [
+            { name: 'Triggered By', value: interaction.user.tag, inline: true },
+            { name: 'Updated', value: String(updated.length), inline: true },
+            { name: 'Already Correct', value: String(alreadyCorrect), inline: true },
+            { name: 'Skipped', value: String(skipped.length), inline: true },
+          ],
+          color: getBrandColorInt(),
+        });
+      }
+
+      const sections = [
+        `**${dryRun ? 'Would Update' : 'Updated'}:** ${updated.length} | **Already Correct:** ${alreadyCorrect} | **Skipped:** ${skipped.length}`,
+      ];
+      if (updated.length) {
+        const preview = updated.slice(0, 20).join('\n');
+        const extra = updated.length > 20 ? `\n...and ${updated.length - 20} more.` : '';
+        sections.push(`\n**${dryRun ? 'Planned Changes' : 'Changes Applied'}**\n${preview}${extra}`);
+      }
+      if (skipped.length) {
+        const skipPreview = skipped.slice(0, 10).join('\n');
+        const extra = skipped.length > 10 ? `\n...and ${skipped.length - 10} more.` : '';
+        sections.push(`\n**Skipped**\n${skipPreview}${extra}`);
+      }
+
+      const embed = new EmbedBuilder()
+        .setTitle(dryRun ? 'Staff Nickname Sync (Preview)' : 'Staff Nickname Sync Complete')
+        .setDescription(sections.join('\n').slice(0, 4000))
+        .setColor(getBrandColorInt())
+        .setTimestamp();
+
+      return interaction.editReply({ embeds: [embed] });
     },
   },
   {
