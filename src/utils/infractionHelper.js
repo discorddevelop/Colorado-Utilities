@@ -228,6 +228,147 @@ export function getInfractionDraft(id) {
   return draft;
 }
 
+export function getDraftTargets(draft) {
+  if (Array.isArray(draft?.targets) && draft.targets.length) {
+    return draft.targets;
+  }
+  if (draft?.targetId) {
+    return [
+      {
+        id: draft.targetId,
+        tag: draft.targetTag || draft.targetId,
+        avatarUrl: draft.targetAvatarUrl || null,
+      },
+    ];
+  }
+  return [];
+}
+
+const WARN_STOP_WORDS = new Set([
+  'the', 'and', 'for', 'with', 'that', 'this', 'from', 'have', 'has', 'had', 'was', 'were', 'are', 'been',
+  'being', 'not', 'you', 'your', 'they', 'them', 'their', 'his', 'her', 'she', 'him', 'its', 'our', 'who',
+  'what', 'when', 'where', 'why', 'how', 'all', 'any', 'can', 'did', 'does', 'done', 'got', 'get', 'getting',
+  'just', 'very', 'too', 'also', 'into', 'onto', 'over', 'under', 'about', 'after', 'before', 'again',
+  'staff', 'member', 'user', 'warn', 'warning', 'rule', 'rules', 'please', 'stop', 'dont', 'didnt',
+]);
+
+function extractWarnKeywords(text) {
+  return String(text || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .map((w) => w.trim())
+    .filter((w) => w.length >= 3 && !WARN_STOP_WORDS.has(w));
+}
+
+function wordsRoughlyMatch(a, b) {
+  if (a === b) return true;
+  const minLen = Math.min(a.length, b.length);
+  if (minLen >= 4 && (a.startsWith(b.slice(0, 4)) || b.startsWith(a.slice(0, 4)))) {
+    // Check shared prefix of at least 4 chars (e.g. inactive/inactivity, disrespect/disrespectful, ping/pinging).
+    let shared = 0;
+    while (shared < minLen && a[shared] === b[shared]) shared += 1;
+    if (shared >= 4 && shared / minLen >= 0.65) return true;
+  }
+  if (minLen >= 5 && (a.includes(b) || b.includes(a))) return true;
+  return false;
+}
+
+export async function findSimilarStaffWarning(userId, newReason) {
+  if (!isDatabaseConnected() || !userId || !newReason) return null;
+  const newWords = extractWarnKeywords(newReason);
+  if (!newWords.length) return null;
+
+  const [infRes, modRes] = await Promise.all([
+    query(
+      `SELECT id, case_code, reason, created_at
+       FROM staff_infractions
+       WHERE user_id = $1 AND stage = 'warn' AND active = TRUE AND (status IS NULL OR status = 'active')
+       ORDER BY id DESC LIMIT 15`,
+      [userId]
+    ).catch(() => ({ rows: [] })),
+    query(
+      `SELECT id, reason, created_at
+       FROM mod_cases
+       WHERE user_id = $1 AND action = 'warn'
+       ORDER BY id DESC LIMIT 15`,
+      [userId]
+    ).catch(() => ({ rows: [] })),
+  ]);
+
+  const candidates = [
+    ...infRes.rows.map((r) => ({
+      source: 'infraction',
+      label: r.case_code || `INF-${r.id}`,
+      reason: r.reason || '',
+      createdAt: r.created_at,
+    })),
+    ...modRes.rows.map((r) => ({
+      source: 'warn',
+      label: `Case #${r.id}`,
+      reason: r.reason || '',
+      createdAt: r.created_at,
+    })),
+  ].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+
+  for (const prev of candidates) {
+    const prevWords = extractWarnKeywords(prev.reason);
+    if (!prevWords.length) continue;
+    const matchedWords = newWords.filter((nw) => prevWords.some((pw) => wordsRoughlyMatch(nw, pw)));
+    if (matchedWords.length >= 1) {
+      return { ...prev, matchedWords };
+    }
+  }
+  return null;
+}
+
+export function isStaffMemberForWarn(member, guild) {
+  if (!member) return false;
+  const staffRoleId = getConfig().settings?.roles?.staff || STAFF_TEAM_ROLE_ID;
+  if (staffRoleId && hasRoleOrAbove(member, staffRoleId)) return true;
+  return false;
+}
+
+export async function buildDraftPreviewPayload(guild, member, draft) {
+  const infCfg = getConfig().settings?.infractions || {};
+  const targets = getDraftTargets(draft);
+  const primary = targets[0] || { id: draft.targetId, tag: draft.targetTag, avatarUrl: draft.targetAvatarUrl };
+  const counts = targets.length === 1 ? await getActiveInfractionCounts(primary.id) : null;
+  const next = determineNextStage(counts || { warnings: 0, strikes: 0 }, infCfg, draft.stageOverride);
+  const label = formatStageLabel(next.stage, next.stageNumber, infCfg, draft.duration);
+  const exempt = isProofExempt(member, guild);
+  const hasProof = Boolean(draft.proofUrl || draft.proofNote || (Array.isArray(draft.proofFiles) && draft.proofFiles.length));
+  const proofStatusText = hasProof
+    ? null
+    : exempt
+    ? 'Optional'
+    : 'Required before submitting (use Add Proof Link or Upload Proof File)';
+
+  const embed = buildInfractionEmbed(guild, {
+    targetId: primary.id,
+    targetTag: primary.tag,
+    targetAvatarUrl: primary.avatarUrl,
+    targets,
+    issuerId: draft.issuerId,
+    issuerTag: draft.issuerTag,
+    label,
+    color: next.color,
+    status: 'draft',
+    reason: draft.reason,
+    duration: draft.duration || null,
+    notes: draft.notes || null,
+    proofUrl: draft.proofUrl || null,
+    proofFiles: draft.proofFiles || [],
+    proofNote: draft.proofNote || null,
+    counts,
+    isDraft: true,
+    proofStatusText,
+  });
+
+  const components = buildDraftButtons(draft, member, guild);
+  return { embeds: [embed], components };
+}
+
 export function deleteInfractionDraft(id) {
   pendingDrafts.delete(id);
 }
@@ -617,6 +758,7 @@ export function buildInfractionEmbed(
     targetId,
     targetTag,
     targetAvatarUrl = null,
+    targets = null,
     issuerId,
     issuerTag,
     approvedBy = null,
@@ -668,7 +810,11 @@ export function buildInfractionEmbed(
 
   const lines = [];
   if (caseDisplay) lines.push(`**Case ID:** \`${caseDisplay}\``);
-  lines.push(`**Staff Member:** <@${targetId}>`);
+  if (Array.isArray(targets) && targets.length > 1) {
+    lines.push(`**Staff Members (${targets.length}):** ${targets.map((t) => `<@${t.id}>`).join(', ')}`);
+  } else {
+    lines.push(`**Staff Member:** <@${targetId}>`);
+  }
   lines.push(`**Punishment:** ${label}`);
   if (duration) lines.push(`**Duration:** ${duration}`);
   lines.push(`**Reason:** ${reason || 'No reason provided.'}`);

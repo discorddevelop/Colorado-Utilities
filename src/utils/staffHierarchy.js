@@ -35,6 +35,7 @@ export const STAFF_RANKS = [
   { id: '1559369182045544468', name: 'Director', prefix: 'D', teamId: '1559369185308704898', teamName: 'Directive Team' },
 
   // Ownership Team
+  { id: '1579962657371455702', name: 'Assistant Owner', prefix: 'AO', teamId: '1559369179570901012', teamName: 'Ownership Team' },
   { id: '1559369178606080153', name: 'Co-Owner', prefix: 'CO', teamId: '1559369179570901012', teamName: 'Ownership Team' },
   { id: '1559369177024962653', name: 'Owner', prefix: 'O', teamId: '1559369179570901012', teamName: 'Ownership Team' },
 ];

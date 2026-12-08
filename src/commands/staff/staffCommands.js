@@ -17,9 +17,14 @@ import {
   getActiveInfractionCounts,
   getRowCaseCode,
   getStageColor,
+  removeStaffRoles,
   revokeInfractionById,
   searchInfractionsForAutocomplete,
 } from '../../utils/infractionHelper.js';
+import {
+  buildActivityCheckComponents,
+  buildActivityCheckEmbed,
+} from '../../utils/activityCheckHelper.js';
 import {
   STAFF_RANKS,
   STAFF_RANK_IDS,
@@ -325,14 +330,16 @@ export const commands = [
         color: 0xd97706,
       });
 
-      const serverName = getConfig().settings?.serverName || interaction.guild.name;
+      const config = getConfig();
+      const serverName = config.settings?.serverName || interaction.guild.name;
       const lines = [
-        `**Member:** <@${user.id}>`,
+        `**Staff Member:** <@${user.id}>`,
+        `**Punishment:** Demotion`,
         `**Previous Rank:** <@&${current.rank.id}>`,
         `**New Rank:** <@&${target.rank.id}>`,
         `**Team:** ${target.rank.teamName}`,
         `**Reason:** ${reason}`,
-        `**Demoted By:** <@${interaction.user.id}>`,
+        `**Issued By:** <@${interaction.user.id}>`,
       ];
 
       const embed = new EmbedBuilder()
@@ -344,7 +351,35 @@ export const commands = [
         .setDescription(lines.join('\n'))
         .setThumbnail(user.displayAvatarURL({ size: 128 }))
         .setColor(0xd97706)
+        .setFooter({ text: 'Status: Active' })
         .setTimestamp();
+
+      await sendMemberDm(user, interaction.guild, {
+        title: 'Staff Demotion',
+        description: `You have been demoted from **${current.rank.name}** to **${target.rank.name}**.`,
+        fields: [
+          { name: 'Previous Rank', value: current.rank.name, inline: true },
+          { name: 'New Rank', value: target.rank.name, inline: true },
+          { name: 'Issued By', value: interaction.user.tag, inline: true },
+          { name: 'Reason', value: reason, inline: false },
+        ],
+        color: 0xd97706,
+        category: 'infractions',
+      });
+
+      const infChId = config.settings?.infractions?.channelId || '';
+      if (infChId) {
+        const infCh =
+          interaction.guild.channels.cache.get(infChId) ||
+          (await interaction.guild.channels.fetch(infChId).catch(() => null));
+        if (infCh && infCh.isTextBased()) {
+          await infCh.send({ content: `<@${user.id}>`, embeds: [embed] });
+          return interaction.reply({
+            content: `Demoted **${user.tag}** from **${current.rank.name}** to **${target.rank.name}** and posted in <#${infCh.id}>.`,
+            ephemeral: true,
+          });
+        }
+      }
 
       return interaction.reply({ content: `<@${user.id}>`, embeds: [embed] });
     },
@@ -623,8 +658,12 @@ export const commands = [
     defaultAccess: 'admin',
     data: new SlashCommandBuilder()
       .setName('infract')
-      .setDescription('Open the staff infraction form for a member')
-      .addUserOption((o) => o.setName('member').setDescription('Staff member to infract').setRequired(true)),
+      .setDescription('Open the staff infraction form for one or more staff members')
+      .addUserOption((o) => o.setName('member').setDescription('Staff member to infract').setRequired(true))
+      .addUserOption((o) => o.setName('member2').setDescription('Optional 2nd staff member').setRequired(false))
+      .addUserOption((o) => o.setName('member3').setDescription('Optional 3rd staff member').setRequired(false))
+      .addUserOption((o) => o.setName('member4').setDescription('Optional 4th staff member').setRequired(false))
+      .addUserOption((o) => o.setName('member5').setDescription('Optional 5th staff member').setRequired(false)),
     async execute(interaction) {
       if (!isDatabaseConnected()) return interaction.reply({ content: 'Database unavailable.', ephemeral: true });
       const infCfg = getConfig().settings?.infractions || {};
@@ -632,16 +671,36 @@ export const commands = [
         return interaction.reply({ content: 'Staff infractions are currently disabled.', ephemeral: true });
       }
 
-      const user = interaction.options.getUser('member', true);
+      const rawUsers = [
+        interaction.options.getUser('member', true),
+        interaction.options.getUser('member2', false),
+        interaction.options.getUser('member3', false),
+        interaction.options.getUser('member4', false),
+        interaction.options.getUser('member5', false),
+      ].filter(Boolean);
 
+      const seenIds = new Set();
+      const targets = [];
+      for (const u of rawUsers) {
+        if (seenIds.has(u.id)) continue;
+        seenIds.add(u.id);
+        targets.push({
+          id: u.id,
+          tag: u.tag,
+          avatarUrl: u.displayAvatarURL({ size: 128 }),
+        });
+      }
+
+      const primary = targets[0];
       const draft = createInfractionDraft({
         guildId: interaction.guildId,
         channelId: interaction.channelId,
         issuerId: interaction.user.id,
         issuerTag: interaction.user.tag,
-        targetId: user.id,
-        targetTag: user.tag,
-        targetAvatarUrl: user.displayAvatarURL({ size: 128 }),
+        targetId: primary.id,
+        targetTag: primary.tag,
+        targetAvatarUrl: primary.avatarUrl,
+        targets,
         stageOverride: 'auto',
         reason: '',
         duration: '',
@@ -651,12 +710,100 @@ export const commands = [
         proofNote: '',
       });
 
+      const modalTitle =
+        targets.length > 1
+          ? `Infract ${targets.length} Staff Members`
+          : `Infract ${rawUsers[0].username}`.slice(0, 45);
+
       const modal = buildInfractionModal({
         customId: `infract_draft_modal:${draft.id}`,
-        title: `Infract ${user.username}`.slice(0, 45),
+        title: modalTitle,
       });
 
       return interaction.showModal(modal);
+    },
+  },
+  {
+    category: 'Staff',
+    defaultAccess: 'admin',
+    data: new SlashCommandBuilder()
+      .setName('activity-check')
+      .setDescription('Start a timed activity check for a role with inactive viewer and mass-infract controls')
+      .addRoleOption((o) => o.setName('role').setDescription('Role to run the activity check on').setRequired(true))
+      .addStringOption((o) =>
+        o.setName('duration').setDescription('Duration (default: 24h, e.g. 12h, 24h, 2d)').setRequired(false)
+      )
+      .addStringOption((o) => o.setName('note').setDescription('Optional note or instructions').setRequired(false)),
+    async execute(interaction) {
+      if (!isDatabaseConnected()) return interaction.reply({ content: 'Database unavailable.', ephemeral: true });
+
+      const role = interaction.options.getRole('role', true);
+      const durationRaw = interaction.options.getString('duration')?.trim() || '24h';
+      const note = interaction.options.getString('note')?.trim() || '';
+      const durationMs = parseDurationMs(durationRaw);
+      if (!durationMs || durationMs < 60_000 || durationMs > 14 * 24 * 60 * 60 * 1000) {
+        return interaction.reply({
+          content: 'Invalid duration. Use a value between `1m` and `14d` (default `24h`).',
+          ephemeral: true,
+        });
+      }
+
+      await interaction.deferReply({ ephemeral: true });
+      await interaction.guild.members.fetch().catch(() => {});
+
+      const targetMembers = interaction.guild.members.cache.filter(
+        (m) => !m.user.bot && m.roles.cache.has(role.id)
+      );
+      if (!targetMembers.size) {
+        return interaction.editReply({ content: `No non-bot members currently hold <@&${role.id}>.` });
+      }
+
+      const targetIds = Array.from(targetMembers.keys());
+      const endsAt = new Date(Date.now() + durationMs);
+
+      const ins = await query(
+        `INSERT INTO activity_checks
+           (guild_id, channel_id, role_id, role_name, created_by, created_by_tag, note, target_member_ids, voted_member_ids, ends_at, status)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, '[]'::jsonb, $9, 'active')
+         RETURNING *`,
+        [
+          interaction.guildId,
+          interaction.channelId,
+          role.id,
+          role.name,
+          interaction.user.id,
+          interaction.user.tag,
+          note || null,
+          JSON.stringify(targetIds),
+          endsAt,
+        ]
+      );
+      const row = ins.rows[0];
+
+      const sent = await interaction.channel.send({
+        content: `<@&${role.id}>`,
+        embeds: [buildActivityCheckEmbed(interaction.guild, row)],
+        components: buildActivityCheckComponents(row),
+        allowedMentions: { roles: [role.id] },
+      });
+
+      await query('UPDATE activity_checks SET message_id = $1 WHERE id = $2', [sent.id, row.id]).catch(() => {});
+
+      await sendAuditLog(interaction.client, 'staffLogs', {
+        title: `Activity Check #${row.id} Started`,
+        subType: 'roster',
+        fields: [
+          { name: 'Role', value: `<@&${role.id}> (${targetIds.length} members)`, inline: true },
+          { name: 'Duration', value: formatDuration(durationMs), inline: true },
+          { name: 'Started By', value: interaction.user.tag, inline: true },
+          ...(note ? [{ name: 'Note', value: note, inline: false }] : []),
+        ],
+        color: getBrandColorInt(),
+      });
+
+      return interaction.editReply({
+        content: `Started **Activity Check #${row.id}** for <@&${role.id}> (**${targetIds.length}** members, ends <t:${Math.floor(endsAt.getTime() / 1000)}:R>).`,
+      });
     },
   },
   {
@@ -813,31 +960,29 @@ export const commands = [
       const member = await interaction.guild.members.fetch(user.id).catch(() => null);
       if (!member) return interaction.reply({ content: 'Member not found.', ephemeral: true });
 
-      const config = getConfig();
-      const toRemove = new Set([
-        ...(config.settings?.staff?.hierarchyRoleIds || []),
-        config.settings?.roles?.staff,
-        config.settings?.roles?.moderator,
-      ].filter(Boolean));
-
-      for (const rId of toRemove) {
-        if (member.roles.cache.has(rId)) {
-          await member.roles.remove(rId, `Staff removal: ${reason}`).catch(() => {});
-        }
+      const removed = await removeStaffRoles(interaction.guild, member, `Staff removal by ${interaction.user.tag}: ${reason}`);
+      await syncMemberStaffNickname(interaction.guild, member, null, `Staff removal by ${interaction.user.tag}`).catch(() => {});
+      if (isDatabaseConnected()) {
+        await query('DELETE FROM staff_activity WHERE user_id = $1', [user.id]).catch(() => {});
       }
 
       await recordStaffAction(user, interaction.user, 'remove', reason);
       await sendAuditLog(interaction.client, 'staffLogs', {
         title: 'Staff Removed',
+        subType: 'roster',
         fields: [
           { name: 'Member', value: `${user.tag} (${user.id})`, inline: true },
+          { name: 'Roles Removed', value: String(removed.length), inline: true },
           { name: 'By', value: interaction.user.tag, inline: true },
           { name: 'Reason', value: reason, inline: false },
         ],
         color: 0xb91c1c,
       });
 
-      return interaction.reply(`Removed staff roles from **${user.tag}**.`);
+      return interaction.reply({
+        content: `Removed **${removed.length}** staff role(s) from **${user.tag}**.`,
+        ephemeral: true,
+      });
     },
   },
   {

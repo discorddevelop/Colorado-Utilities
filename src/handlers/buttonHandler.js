@@ -29,6 +29,7 @@ import {
   APPEAL_WINDOW_MS,
   NON_APPEALABLE_STAGES,
   buildDraftButtons,
+  buildDraftPreviewPayload,
   buildHistoryPagePayload,
   buildInfractionEmbed,
   buildInfractionModal,
@@ -38,6 +39,7 @@ import {
   determineNextStage,
   formatStageLabel,
   getActiveInfractionCounts,
+  getDraftTargets,
   getInfractionDraft,
   getRowCaseCode,
   isProofExempt,
@@ -48,6 +50,15 @@ import {
   submitInfractionForApproval,
   updatePostedInfractionMessage,
 } from '../utils/infractionHelper.js';
+import {
+  ACTIVITY_CHECK_STAGES,
+  buildActivityCheckComponents,
+  buildActivityCheckEmbed,
+  buildInactiveReviewPayload,
+  finalizeActivityCheck,
+  getEligibleInactiveIds,
+  getInactiveMemberIds,
+} from '../utils/activityCheckHelper.js';
 import { addInviteToDiscordAutomod } from '../utils/automod.js';
 import { markSuppressedDelete } from '../utils/dotCommands.js';
 
@@ -86,45 +97,205 @@ async function completeVerification(interaction) {
   return interaction.reply({ content: 'You are now verified and have access to the server.', ephemeral: true });
 }
 
-async function buildDraftPreviewPayload(guild, member, draft) {
-  const infCfg = getConfig().settings?.infractions || {};
-  const counts = await getActiveInfractionCounts(draft.targetId);
-  const next = determineNextStage(counts, infCfg, draft.stageOverride);
-  const label = formatStageLabel(next.stage, next.stageNumber, infCfg, draft.duration);
-  const exempt = isProofExempt(member, guild);
-  const hasProof = Boolean(draft.proofUrl || draft.proofNote || (Array.isArray(draft.proofFiles) && draft.proofFiles.length));
-  const proofStatusText = hasProof
-    ? null
-    : exempt
-    ? 'Optional'
-    : 'Required before submitting (use Add Proof Link or Upload Proof File)';
-
-  const embed = buildInfractionEmbed(guild, {
-    targetId: draft.targetId,
-    targetTag: draft.targetTag,
-    targetAvatarUrl: draft.targetAvatarUrl,
-    issuerId: draft.issuerId,
-    issuerTag: draft.issuerTag,
-    label,
-    color: next.color,
-    status: 'draft',
-    reason: draft.reason,
-    duration: draft.duration || null,
-    notes: draft.notes || null,
-    proofUrl: draft.proofUrl || null,
-    proofFiles: draft.proofFiles || [],
-    proofNote: draft.proofNote || null,
-    counts,
-    isDraft: true,
-    proofStatusText,
-  });
-
-  const components = buildDraftButtons(draft, member, guild);
-  return { embeds: [embed], components };
-}
-
 export async function handleComponentInteraction(interaction) {
   const id = interaction.customId || '';
+
+  // --- Activity Check buttons, select menus, and mass-infract modal ---
+  if (id.startsWith('ac_vote:')) {
+    if (!isDatabaseConnected()) return interaction.reply({ content: 'Database unavailable.', ephemeral: true });
+    const checkId = Number(id.split(':')[1]);
+    const res = await query('SELECT * FROM activity_checks WHERE id = $1', [checkId]);
+    const row = res.rows[0];
+    if (!row) return interaction.reply({ content: 'Activity check not found.', ephemeral: true });
+    if (row.status !== 'active' || new Date(row.ends_at).getTime() <= Date.now()) {
+      await finalizeActivityCheck(interaction.client, row);
+      return interaction.reply({ content: 'This activity check has already ended.', ephemeral: true });
+    }
+
+    const targets = Array.isArray(row.target_member_ids) ? row.target_member_ids : [];
+    const voted = Array.isArray(row.voted_member_ids) ? row.voted_member_ids : [];
+    const hasRoleNow = interaction.member?.roles?.cache?.has(row.role_id);
+    if (!targets.includes(interaction.user.id) && !hasRoleNow) {
+      return interaction.reply({
+        content: `This activity check is only for members with <@&${row.role_id}>.`,
+        ephemeral: true,
+      });
+    }
+    if (voted.includes(interaction.user.id)) {
+      return interaction.reply({ content: 'You are already marked as active for this check.', ephemeral: true });
+    }
+
+    const nextTargets = targets.includes(interaction.user.id) ? targets : [...targets, interaction.user.id];
+    const nextVoted = [...voted, interaction.user.id];
+    const upd = await query(
+      `UPDATE activity_checks SET target_member_ids = $1::jsonb, voted_member_ids = $2::jsonb WHERE id = $3 RETURNING *`,
+      [JSON.stringify(nextTargets), JSON.stringify(nextVoted), checkId]
+    );
+    const updatedRow = upd.rows[0] || { ...row, target_member_ids: nextTargets, voted_member_ids: nextVoted };
+
+    await interaction.message
+      .edit({
+        embeds: [buildActivityCheckEmbed(interaction.guild, updatedRow)],
+        components: buildActivityCheckComponents(updatedRow),
+      })
+      .catch(() => {});
+
+    return interaction.reply({ content: `You have been marked as active for **Activity Check #${checkId}**.`, ephemeral: true });
+  }
+
+  if (id.startsWith('ac_inactive:')) {
+    if (!isDatabaseConnected()) return interaction.reply({ content: 'Database unavailable.', ephemeral: true });
+    const checkId = Number(id.split(':')[1]);
+    const res = await query('SELECT * FROM activity_checks WHERE id = $1', [checkId]);
+    const row = res.rows[0];
+    if (!row) return interaction.reply({ content: 'Activity check not found.', ephemeral: true });
+
+    const inactiveIds = getInactiveMemberIds(row);
+    const shown = inactiveIds.slice(0, 50).map((uid) => `<@${uid}>`);
+    const extra = inactiveIds.length > 50 ? `\n...and ${inactiveIds.length - 50} more.` : '';
+    const embed = new EmbedBuilder()
+      .setTitle(`Activity Check #${checkId} | Inactive Members (${inactiveIds.length})`)
+      .setDescription(shown.length ? `${shown.join(', ')}${extra}` : 'Everyone has responded!')
+      .setColor(inactiveIds.length ? 0xd97706 : 0x10b981)
+      .setTimestamp();
+    return interaction.reply({ embeds: [embed], ephemeral: true });
+  }
+
+  if (id.startsWith('ac_end:')) {
+    if (!canManageInfraction(interaction.member, interaction.guild) && !isBotAdmin(interaction.member, interaction.guild)) {
+      return interaction.reply({ content: 'You do not have permission to end this activity check.', ephemeral: true });
+    }
+    if (!isDatabaseConnected()) return interaction.reply({ content: 'Database unavailable.', ephemeral: true });
+    const checkId = Number(id.split(':')[1]);
+    const res = await query('SELECT * FROM activity_checks WHERE id = $1', [checkId]);
+    const row = res.rows[0];
+    if (!row) return interaction.reply({ content: 'Activity check not found.', ephemeral: true });
+    await finalizeActivityCheck(interaction.client, row);
+    return interaction.reply({
+      content: `Ended **Activity Check #${checkId}**. Click **View Inactive & Infract** on the embed to review and infract inactive members.`,
+      ephemeral: true,
+    });
+  }
+
+  if (id.startsWith('ac_review:')) {
+    if (!canManageInfraction(interaction.member, interaction.guild) && !isBotAdmin(interaction.member, interaction.guild)) {
+      return interaction.reply({ content: 'You do not have permission to review or infract from this activity check.', ephemeral: true });
+    }
+    if (!isDatabaseConnected()) return interaction.reply({ content: 'Database unavailable.', ephemeral: true });
+    const checkId = Number(id.split(':')[1]);
+    const res = await query('SELECT * FROM activity_checks WHERE id = $1', [checkId]);
+    const row = res.rows[0];
+    if (!row) return interaction.reply({ content: 'Activity check not found.', ephemeral: true });
+    const payload = await buildInactiveReviewPayload(interaction.guild, row, 'warn', true);
+    return interaction.reply({ ...payload, ephemeral: true });
+  }
+
+  if (id.startsWith('ac_review_stage:') && interaction.isStringSelectMenu()) {
+    const [, checkIdStr, loaFlag] = id.split(':');
+    const checkId = Number(checkIdStr);
+    const stage = interaction.values?.[0] || 'warn';
+    const res = await query('SELECT * FROM activity_checks WHERE id = $1', [checkId]);
+    const row = res.rows[0];
+    if (!row) return interaction.reply({ content: 'Activity check not found.', ephemeral: true });
+    const payload = await buildInactiveReviewPayload(interaction.guild, row, stage, loaFlag !== '0');
+    return interaction.update(payload);
+  }
+
+  if (id.startsWith('ac_review_loa:')) {
+    const [, checkIdStr, stage, newLoaFlag] = id.split(':');
+    const checkId = Number(checkIdStr);
+    const res = await query('SELECT * FROM activity_checks WHERE id = $1', [checkId]);
+    const row = res.rows[0];
+    if (!row) return interaction.reply({ content: 'Activity check not found.', ephemeral: true });
+    const payload = await buildInactiveReviewPayload(interaction.guild, row, stage || 'warn', newLoaFlag !== '0');
+    return interaction.update(payload);
+  }
+
+  if (id.startsWith('ac_review_submit:')) {
+    if (!canManageInfraction(interaction.member, interaction.guild) && !isBotAdmin(interaction.member, interaction.guild)) {
+      return interaction.reply({ content: 'You do not have permission to issue infractions.', ephemeral: true });
+    }
+    const [, checkIdStr, stage, loaFlag] = id.split(':');
+    const checkId = Number(checkIdStr);
+    const res = await query('SELECT * FROM activity_checks WHERE id = $1', [checkId]);
+    const row = res.rows[0];
+    if (!row) return interaction.reply({ content: 'Activity check not found.', ephemeral: true });
+
+    const stageMeta = ACTIVITY_CHECK_STAGES.find((s) => s.value === stage) || ACTIVITY_CHECK_STAGES[0];
+    const modal = new ModalBuilder()
+      .setCustomId(`ac_infract_modal:${checkId}:${stageMeta.value}:${loaFlag}`)
+      .setTitle(`Mass ${stageMeta.label} (#${checkId})`.slice(0, 45));
+
+    const reasonInput = new TextInputBuilder()
+      .setCustomId('ac_infract_reason')
+      .setLabel('Infraction Reason')
+      .setStyle(TextInputStyle.Paragraph)
+      .setValue(`Failed Activity Check #${checkId} (${row.role_name})`)
+      .setRequired(true)
+      .setMaxLength(1000);
+
+    const notesInput = new TextInputBuilder()
+      .setCustomId('ac_infract_notes')
+      .setLabel('Optional Notes')
+      .setStyle(TextInputStyle.Short)
+      .setPlaceholder('Optional additional notes...')
+      .setRequired(false)
+      .setMaxLength(400);
+
+    modal.addComponents(
+      new ActionRowBuilder().addComponents(reasonInput),
+      new ActionRowBuilder().addComponents(notesInput)
+    );
+    return interaction.showModal(modal);
+  }
+
+  if (id.startsWith('ac_infract_modal:') && interaction.isModalSubmit()) {
+    if (!canManageInfraction(interaction.member, interaction.guild) && !isBotAdmin(interaction.member, interaction.guild)) {
+      return interaction.reply({ content: 'You do not have permission to issue infractions.', ephemeral: true });
+    }
+    const [, checkIdStr, stage, loaFlag] = id.split(':');
+    const checkId = Number(checkIdStr);
+    const reason = interaction.fields.getTextInputValue('ac_infract_reason').trim();
+    const notes = interaction.fields.getTextInputValue('ac_infract_notes').trim() || null;
+
+    await interaction.deferReply({ ephemeral: true });
+
+    const res = await query('SELECT * FROM activity_checks WHERE id = $1', [checkId]);
+    const row = res.rows[0];
+    if (!row) return interaction.editReply({ content: 'Activity check not found.' });
+
+    const { eligibleIds } = await getEligibleInactiveIds(interaction.guild, row, loaFlag !== '0');
+    if (!eligibleIds.length) {
+      return interaction.editReply({ content: 'No inactive members to infract.' });
+    }
+
+    const issuedLines = [];
+    const failedLines = [];
+    for (const uid of eligibleIds) {
+      try {
+        const targetUser = await interaction.client.users.fetch(uid);
+        const issued = await issueInfraction(interaction.guild, {
+          targetUser,
+          issuerUser: interaction.user,
+          stageOverride: stage || 'warn',
+          reason,
+          notes,
+        });
+        issuedLines.push(`**${issued.caseCode}** (${issued.label}) -> <@${uid}>`);
+      } catch (err) {
+        failedLines.push(`<@${uid}>: ${err.message}`);
+      }
+    }
+
+    const summary = [
+      `Mass-infracted **${issuedLines.length}** inactive member(s) from **Activity Check #${checkId}**:`,
+      ...issuedLines.slice(0, 25),
+      ...(issuedLines.length > 25 ? [`...and ${issuedLines.length - 25} more.`] : []),
+      ...(failedLines.length ? ['', `**Failed (${failedLines.length}):**`, ...failedLines.slice(0, 10)] : []),
+    ].join('\n');
+
+    return interaction.editReply({ content: summary.slice(0, 2000) });
+  }
 
   // /history pagination buttons (Newer / Older).
   if (id.startsWith('history_page:')) {
@@ -520,40 +691,55 @@ export async function handleComponentInteraction(interaction) {
 
     const infCfg = getConfig().settings?.infractions || {};
     const needsApproval = Boolean(infCfg.approvalsChannelId && !canApproveInfraction(interaction.member, interaction.guild));
+    const targets = getDraftTargets(draft);
 
     try {
       if (needsApproval) {
-        const submitted = await submitInfractionForApproval(interaction.guild, draft, interaction.user);
+        const submittedLines = [];
+        for (const t of targets) {
+          const singleDraft = { ...draft, targetId: t.id, targetTag: t.tag, targetAvatarUrl: t.avatarUrl };
+          const submitted = await submitInfractionForApproval(interaction.guild, singleDraft, interaction.user);
+          submittedLines.push(`**${submitted.caseCode}** (${submitted.label}) -> <@${t.id}>`);
+        }
         deleteInfractionDraft(draftId);
         return interaction.editReply({
-          content: `Submitted **${submitted.caseCode} (${submitted.label})** for approval.`,
+          content:
+            submittedLines.length === 1
+              ? `Submitted ${submittedLines[0]} for approval.`
+              : `Submitted **${submittedLines.length}** infractions for approval:\n${submittedLines.join('\n')}`,
           embeds: [],
           components: [],
         });
       }
 
-      const targetUser = await interaction.client.users.fetch(draft.targetId);
-      const issued = await issueInfraction(interaction.guild, {
-        targetUser,
-        issuerUser: interaction.user,
-        stageOverride: draft.stageOverride,
-        reason: draft.reason,
-        duration: draft.duration || null,
-        notes: draft.notes || null,
-        proofUrl: draft.proofUrl || null,
-        proofFiles: draft.proofFiles || [],
-        proofNote: draft.proofNote || null,
-      });
+      const issuedLines = [];
+      for (const t of targets) {
+        const targetUser = await interaction.client.users.fetch(t.id);
+        const issued = await issueInfraction(interaction.guild, {
+          targetUser,
+          issuerUser: interaction.user,
+          stageOverride: draft.stageOverride,
+          reason: draft.reason,
+          duration: draft.duration || null,
+          notes: draft.notes || null,
+          proofUrl: draft.proofUrl || null,
+          proofFiles: draft.proofFiles || [],
+          proofNote: draft.proofNote || null,
+        });
+        const extra = issued.uiResult
+          ? ` (suspended ${issued.removedCount} role(s), opened <#${issued.uiResult.uiChannel.id}>)`
+          : issued.removedCount
+          ? ` (removed ${issued.removedCount} staff role(s))`
+          : '';
+        issuedLines.push(`**${issued.caseCode}** (${issued.label}) -> **${targetUser.tag}**${extra}`);
+      }
       deleteInfractionDraft(draftId);
 
-      const extra = issued.uiResult
-        ? ` Temporarily suspended ${issued.removedCount} role(s) and opened <#${issued.uiResult.uiChannel.id}>.`
-        : issued.removedCount
-        ? ` Removed ${issued.removedCount} staff role(s).`
-        : '';
-
       return interaction.editReply({
-        content: `Issued **${issued.caseCode} (${issued.label})** to **${targetUser.tag}**.${extra}`,
+        content:
+          issuedLines.length === 1
+            ? `Issued ${issuedLines[0]}.`
+            : `Issued **${issuedLines.length}** infractions:\n${issuedLines.join('\n').slice(0, 1800)}`,
         embeds: [],
         components: [],
       });

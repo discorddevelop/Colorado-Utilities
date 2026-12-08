@@ -284,6 +284,23 @@ CREATE TABLE IF NOT EXISTS infraction_appeals (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   reviewed_at TIMESTAMPTZ
 );
+
+CREATE TABLE IF NOT EXISTS activity_checks (
+  id BIGSERIAL PRIMARY KEY,
+  guild_id TEXT NOT NULL,
+  channel_id TEXT NOT NULL,
+  message_id TEXT,
+  role_id TEXT NOT NULL,
+  role_name TEXT NOT NULL,
+  created_by TEXT NOT NULL,
+  created_by_tag TEXT NOT NULL,
+  note TEXT,
+  target_member_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
+  voted_member_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
+  ends_at TIMESTAMPTZ NOT NULL,
+  status TEXT NOT NULL DEFAULT 'active',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
 CREATE INDEX IF NOT EXISTS idx_infraction_appeals_inf_id ON infraction_appeals (infraction_id);
 
 CREATE TABLE IF NOT EXISTS ban_appeals (

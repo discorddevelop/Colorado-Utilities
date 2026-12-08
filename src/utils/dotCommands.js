@@ -4,6 +4,13 @@ import { isDatabaseConnected, query } from '../db.js';
 import { markRoleChangeLogged } from '../events/guildMemberUpdate.js';
 import { sendAuditLog } from './auditLog.js';
 import { recordCommandLog } from './commandLogger.js';
+import { sendMemberDm } from './dmNotice.js';
+import {
+  buildDraftPreviewPayload,
+  createInfractionDraft,
+  findSimilarStaffWarning,
+  isStaffMemberForWarn,
+} from './infractionHelper.js';
 import { logWarn } from './logger.js';
 import { hasRoleOrAbove, isBotAdmin } from './permissions.js';
 
@@ -62,6 +69,12 @@ export const BUILTIN_DOT_COMMAND_LIST = [
     name: 'unrole',
     usage: '.unrole <user> <role1, role2>',
     description: 'Removes one or more roles from a member.',
+    defaultAccess: 'Staff / Manage Messages',
+  },
+  {
+    name: 'warn',
+    usage: '.warn <user> <reason>',
+    description: 'Warns a member (auto-escalates repeat staff warnings to a Strike infraction draft).',
     defaultAccess: 'Staff / Manage Messages',
   },
   {
@@ -538,6 +551,124 @@ export async function handleDotCommand(message) {
           payload.reply = { messageReference: message.reference.messageId, failIfNotExists: false };
         }
         await message.channel.send(payload);
+      }
+    } else if (cmdName === 'warn') {
+      let targetMember = null;
+      let reason = '';
+
+      if (message.reference?.messageId && args) {
+        const refMsg = await message.channel.messages.fetch(message.reference.messageId).catch(() => null);
+        if (refMsg?.member) {
+          targetMember = refMsg.member;
+          reason = args;
+        }
+      }
+
+      if (!targetMember) {
+        const spaceIdx = args.indexOf(' ');
+        if (spaceIdx === -1) {
+          await message.channel.send('Usage: `.warn <user> <reason>`');
+          await deletePromise;
+          await logDotCommand(message, cmdName, args, 'error', Date.now() - startedAt, 'Missing arguments');
+          return true;
+        }
+        const userToken = args.slice(0, spaceIdx).trim();
+        reason = args.slice(spaceIdx + 1).trim();
+        const resolvedMember = await resolveMemberFromQuery(guild, userToken);
+        if (resolvedMember.error) {
+          await message.channel.send(resolvedMember.error);
+          await deletePromise;
+          await logDotCommand(message, cmdName, args, 'error', Date.now() - startedAt, resolvedMember.error);
+          return true;
+        }
+        targetMember = resolvedMember.member;
+      }
+
+      if (!reason) {
+        await message.channel.send('Usage: `.warn <user> <reason>`');
+        await deletePromise;
+        await logDotCommand(message, cmdName, args, 'error', Date.now() - startedAt, 'Missing reason');
+        return true;
+      }
+
+      if (targetMember.id === message.author.id || targetMember.user.bot) {
+        await message.channel.send('Cannot warn yourself or a bot.');
+      } else if (
+        !isBotAdmin(member, guild) &&
+        targetMember.roles.highest.position >= member.roles.highest.position
+      ) {
+        await message.channel.send('You cannot warn a member with an equal or higher role.');
+      } else {
+        const matched = isStaffMemberForWarn(targetMember, guild)
+          ? await findSimilarStaffWarning(targetMember.id, reason)
+          : null;
+
+        if (matched) {
+          const draft = createInfractionDraft({
+            guildId: guild.id,
+            channelId: message.channelId,
+            issuerId: message.author.id,
+            issuerTag: message.author.tag,
+            targetId: targetMember.id,
+            targetTag: targetMember.user.tag,
+            targetAvatarUrl: targetMember.user.displayAvatarURL({ size: 128 }),
+            targets: [
+              {
+                id: targetMember.id,
+                tag: targetMember.user.tag,
+                avatarUrl: targetMember.user.displayAvatarURL({ size: 128 }),
+              },
+            ],
+            stageOverride: 'strike',
+            reason,
+            duration: '',
+            notes: `Auto-escalated from repeat warning (matched ${matched.label}: "${matched.reason.slice(0, 120)}")`,
+            proofUrl: null,
+            proofFiles: [],
+            proofNote: '',
+          });
+          const payload = await buildDraftPreviewPayload(guild, member, draft);
+          await message.channel.send({
+            content: `<@${message.author.id}> Repeat staff warning detected for **${targetMember.user.tag}** (matches ${matched.label}). Escalated to a **Strike** infraction draft:`,
+            ...payload,
+          });
+        } else {
+          let caseId = 0;
+          if (isDatabaseConnected()) {
+            const ins = await query(
+              `INSERT INTO mod_cases (user_id, user_tag, mod_id, mod_tag, action, reason, active)
+               VALUES ($1, $2, $3, $4, 'warn', $5, TRUE) RETURNING id`,
+              [targetMember.id, targetMember.user.tag, message.author.id, message.author.tag, reason]
+            );
+            caseId = ins.rows[0]?.id || 0;
+          }
+
+          await sendMemberDm(targetMember.user, guild, {
+            title: 'Warning Issued',
+            description: 'You have received a warning. Please review the server rules to avoid further action.',
+            fields: [
+              { name: 'Case ID', value: `#${caseId}`, inline: true },
+              { name: 'Reason', value: reason, inline: false },
+            ],
+            color: 0xd97706,
+            category: 'moderation',
+          });
+
+          await sendAuditLog(message.client, 'modLogs', {
+            title: `Case #${caseId} | Warning`,
+            fields: [
+              { name: 'Member', value: `${targetMember.user.tag} (${targetMember.id})`, inline: true },
+              { name: 'Moderator', value: message.author.tag, inline: true },
+              { name: 'Reason', value: reason, inline: false },
+            ],
+            color: 0xd97706,
+          });
+
+          await message.channel.send({
+            content: `Warned **${targetMember.user.tag}** (Case #${caseId}). Reason: ${reason}`,
+            allowedMentions: { parse: [] },
+          });
+        }
       }
     } else if (cmdName === 'ping') {
       const wsPing = Math.round(message.client.ws.ping);

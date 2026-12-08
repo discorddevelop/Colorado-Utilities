@@ -12,6 +12,12 @@ import { isDatabaseConnected, query } from '../../db.js';
 import { getBrandColorInt, sendAuditLog } from '../../utils/auditLog.js';
 import { sendMemberDm } from '../../utils/dmNotice.js';
 import { formatDuration, parseDurationMs } from '../../utils/duration.js';
+import {
+  buildDraftPreviewPayload,
+  createInfractionDraft,
+  findSimilarStaffWarning,
+  isStaffMemberForWarn,
+} from '../../utils/infractionHelper.js';
 
 async function createModCase({ user, moderator, action, reason, durationMs = null }) {
   if (!isDatabaseConnected()) return { id: 0 };
@@ -61,6 +67,35 @@ export const commands = [
       const member = await interaction.guild.members.fetch(user.id).catch(() => null);
       const check = canModerateTarget(interaction, member);
       if (!check.ok) return interaction.reply({ content: check.reason, ephemeral: true });
+
+      if (member && isStaffMemberForWarn(member, interaction.guild)) {
+        const matched = await findSimilarStaffWarning(user.id, reason);
+        if (matched) {
+          const draft = createInfractionDraft({
+            guildId: interaction.guildId,
+            channelId: interaction.channelId,
+            issuerId: interaction.user.id,
+            issuerTag: interaction.user.tag,
+            targetId: user.id,
+            targetTag: user.tag,
+            targetAvatarUrl: user.displayAvatarURL({ size: 128 }),
+            targets: [{ id: user.id, tag: user.tag, avatarUrl: user.displayAvatarURL({ size: 128 }) }],
+            stageOverride: 'strike',
+            reason,
+            duration: '',
+            notes: `Auto-escalated from repeat warning (matched ${matched.label}: "${matched.reason.slice(0, 120)}")`,
+            proofUrl: null,
+            proofFiles: [],
+            proofNote: '',
+          });
+          const payload = await buildDraftPreviewPayload(interaction.guild, interaction.member, draft);
+          return interaction.reply({
+            content: `Repeat staff warning detected (matches ${matched.label}). Escalated to a **Strike** infraction draft:`,
+            ...payload,
+            ephemeral: true,
+          });
+        }
+      }
 
       const modCase = await createModCase({ user, moderator: interaction.user, action: 'warn', reason });
       await sendMemberDm(user, interaction.guild, {

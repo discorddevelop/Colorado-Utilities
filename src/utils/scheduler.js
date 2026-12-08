@@ -4,6 +4,7 @@ import { isDatabaseConnected, query } from '../db.js';
 import { getBrandColorInt, sendAuditLog } from './auditLog.js';
 import { sendMemberDm } from './dmNotice.js';
 import { issueInfraction, updatePostedInfractionMessage } from './infractionHelper.js';
+import { finalizeActivityCheck } from './activityCheckHelper.js';
 import { logError, logInfo } from './logger.js';
 import { STAFF_TEAM_ROLE_ID } from './staffHierarchy.js';
 
@@ -371,6 +372,15 @@ async function processDailyBackupAndInactivity(client) {
   });
 }
 
+async function processActivityChecks(client) {
+  const res = await query(
+    `SELECT * FROM activity_checks WHERE status = 'active' AND ends_at <= NOW() LIMIT 10`
+  ).catch(() => ({ rows: [] }));
+  for (const row of res.rows) {
+    await finalizeActivityCheck(client, row).catch((err) => logError('scheduler:activityCheck', err));
+  }
+}
+
 export function startScheduler(client) {
   if (intervalHandle) return;
   logInfo('scheduler', 'Started 5-second background scheduler.');
@@ -381,6 +391,7 @@ export function startScheduler(client) {
       await processExpiredPunishments(client);
       await processExpiredSuspensions(client);
       await processExpiredLoas(client);
+      await processActivityChecks(client);
       await processGiveaways(client);
       await processPolls(client);
       await processReminders(client);
