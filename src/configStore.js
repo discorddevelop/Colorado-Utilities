@@ -333,6 +333,7 @@ export function createDefaultConfig() {
         loaRoleId: '',
         loaApproverMinRoleId: '',
         loaApprovalsChannelId: '',
+        activityCheckChannelId: '',
         activityCheckApproverMinRoleId: '',
         retiredRoleId: '1579418468636430377',
       },
@@ -857,6 +858,7 @@ export async function updateSettings(patch, actorLabel = 'admin') {
       loaRoleId: sanitizeId(patch.staff.loaRoleId),
       loaApproverMinRoleId: sanitizeId(patch.staff.loaApproverMinRoleId),
       loaApprovalsChannelId: sanitizeId(patch.staff.loaApprovalsChannelId),
+      activityCheckChannelId: sanitizeId(patch.staff.activityCheckChannelId),
       activityCheckApproverMinRoleId: sanitizeId(patch.staff.activityCheckApproverMinRoleId),
       retiredRoleId: sanitizeId(patch.staff.retiredRoleId),
     };

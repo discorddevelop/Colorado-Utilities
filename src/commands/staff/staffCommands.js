@@ -741,6 +741,17 @@ export const commands = [
       const targetIds = Array.from(targetMembers.keys());
       const endsAt = new Date(Date.now() + durationMs);
 
+      const configuredAcChId = getConfig().settings?.staff?.activityCheckChannelId || '';
+      const targetCh = configuredAcChId
+        ? interaction.guild.channels.cache.get(configuredAcChId) ||
+          (await interaction.guild.channels.fetch(configuredAcChId).catch(() => null)) ||
+          interaction.channel
+        : interaction.channel;
+
+      if (!targetCh?.isTextBased()) {
+        return interaction.editReply({ content: 'Configured Activity Checks channel is not a text channel.' });
+      }
+
       const ins = await query(
         `INSERT INTO activity_checks
            (guild_id, channel_id, role_id, role_name, created_by, created_by_tag, note, target_member_ids, voted_member_ids, ends_at, status)
@@ -748,7 +759,7 @@ export const commands = [
          RETURNING *`,
         [
           interaction.guildId,
-          interaction.channelId,
+          targetCh.id,
           role.id,
           role.name,
           interaction.user.id,
@@ -760,7 +771,7 @@ export const commands = [
       );
       const row = ins.rows[0];
 
-      const sent = await interaction.channel.send({
+      const sent = await targetCh.send({
         content: `<@&${role.id}>`,
         embeds: [buildActivityCheckEmbed(interaction.guild, row)],
         components: buildActivityCheckComponents(row),
@@ -774,6 +785,7 @@ export const commands = [
         subType: 'roster',
         fields: [
           { name: 'Role', value: `<@&${role.id}> (${targetIds.length} members)`, inline: true },
+          { name: 'Channel', value: `<#${targetCh.id}>`, inline: true },
           { name: 'Duration', value: formatDuration(durationMs), inline: true },
           { name: 'Started By', value: interaction.user.tag, inline: true },
           ...(note ? [{ name: 'Note', value: note, inline: false }] : []),
@@ -782,7 +794,7 @@ export const commands = [
       });
 
       return interaction.editReply({
-        content: `Started **Activity Check #${row.id}** for <@&${role.id}> (**${targetIds.length}** members, ends <t:${Math.floor(endsAt.getTime() / 1000)}:R>).`,
+        content: `Started **Activity Check #${row.id}** for <@&${role.id}> (**${targetIds.length}** members, ends <t:${Math.floor(endsAt.getTime() / 1000)}:R>) in <#${targetCh.id}>.`,
       });
     },
   },
