@@ -210,6 +210,7 @@ export function createDefaultConfig() {
         modLogs: '',
         memberLogs: '',
         messageLogs: '',
+        mediaLogs: '',
         dotCommandLogs: '',
         roleLogs: '',
         voiceLogs: '',
@@ -332,6 +333,7 @@ export function createDefaultConfig() {
         loaRoleId: '',
         loaApproverMinRoleId: '',
         loaApprovalsChannelId: '',
+        activityCheckApproverMinRoleId: '',
         retiredRoleId: '1579418468636430377',
       },
       backups: {
@@ -855,6 +857,7 @@ export async function updateSettings(patch, actorLabel = 'admin') {
       loaRoleId: sanitizeId(patch.staff.loaRoleId),
       loaApproverMinRoleId: sanitizeId(patch.staff.loaApproverMinRoleId),
       loaApprovalsChannelId: sanitizeId(patch.staff.loaApprovalsChannelId),
+      activityCheckApproverMinRoleId: sanitizeId(patch.staff.activityCheckApproverMinRoleId),
       retiredRoleId: sanitizeId(patch.staff.retiredRoleId),
     };
   }

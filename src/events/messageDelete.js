@@ -1,8 +1,14 @@
-import { AuditLogEvent, Events } from 'discord.js';
+import { AttachmentBuilder, AuditLogEvent, Events } from 'discord.js';
+import { getConfig } from '../configStore.js';
 import { isDatabaseConnected, query } from '../db.js';
 import { fetchRecentAuditExecutor, isIgnoredLogSourceChannel, sendAuditLog, shouldUseAuditLog } from '../utils/auditLog.js';
 import { isDotCommandContent, isSuppressedDelete } from '../utils/dotCommands.js';
-import { deleteCachedMessage, getCachedMessage } from '../utils/messageCache.js';
+import {
+  consumeCachedMediaFiles,
+  deleteCachedMessage,
+  getCachedMessage,
+  isMediaAttachment,
+} from '../utils/messageCache.js';
 
 export default {
   name: Events.MessageDelete,
@@ -61,6 +67,63 @@ export default {
           value: `<@${audit.executor.id}> (${audit.executor.tag})`,
           inline: true,
         });
+      }
+    }
+
+    const liveAtts = message.attachments?.size
+      ? Array.from(message.attachments.values()).map((a) => ({
+          name: a.name || 'media',
+          url: a.url,
+          proxyURL: a.proxyURL || a.url,
+          contentType: a.contentType || '',
+          size: a.size || 0,
+        }))
+      : [];
+    const allAtts = liveAtts.length ? liveAtts : cached?.attachments || [];
+    const mediaAtts = allAtts.filter(isMediaAttachment);
+
+    if (mediaAtts.length) {
+      const recovered = await consumeCachedMediaFiles(message.id, mediaAtts);
+      const attachments = [];
+      let previewImageName = null;
+
+      recovered.forEach((f, idx) => {
+        const cleanName = String(f.name || `deleted_${idx + 1}`).replace(/[^a-zA-Z0-9._-]/g, '_');
+        const safeName = `${idx + 1}_${cleanName}`;
+        attachments.push(new AttachmentBuilder(f.buffer, { name: safeName }));
+        if (!previewImageName && String(f.contentType || '').toLowerCase().startsWith('image/')) {
+          previewImageName = safeName;
+        }
+      });
+
+      const mediaFields = fields.slice();
+      if (content && content.trim()) {
+        mediaFields.push({ name: 'Caption / Text', value: content.slice(0, 1000), inline: false });
+      }
+      mediaFields.push({
+        name: `Deleted Media (${mediaAtts.length})`,
+        value: mediaAtts
+          .map((a) => a.name || 'media')
+          .slice(0, 10)
+          .join(', ')
+          .slice(0, 1000),
+        inline: false,
+      });
+
+      await sendAuditLog(message.client, 'mediaLogs', {
+        title: 'Media Deleted',
+        subType: 'delete',
+        sourceChannelId: message.channelId,
+        fields: mediaFields,
+        color: 0xb91c1c,
+        files: attachments,
+        imageUrl: previewImageName ? `attachment://${previewImageName}` : null,
+      });
+
+      // If a dedicated Media Logs channel is set and the message had no text, skip duplicating it in Message Logs.
+      const hasDedicatedMediaLogs = Boolean(getConfig().settings?.channels?.mediaLogs);
+      if (hasDedicatedMediaLogs && (!content || !content.trim())) {
+        return;
       }
     }
 

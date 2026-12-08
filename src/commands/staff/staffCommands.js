@@ -8,6 +8,7 @@ import { hasRoleOrAbove, isBotAdmin } from '../../utils/permissions.js';
 import {
   buildHistoryPagePayload,
   buildInfractionActionButtons,
+  buildInfractionCreateModal,
   buildInfractionEmbed,
   buildInfractionModal,
   collectRemovableStaffRoles,
@@ -658,12 +659,10 @@ export const commands = [
     defaultAccess: 'admin',
     data: new SlashCommandBuilder()
       .setName('infract')
-      .setDescription('Open the staff infraction form for one or more staff members')
-      .addUserOption((o) => o.setName('member').setDescription('Staff member to infract').setRequired(true))
-      .addUserOption((o) => o.setName('member2').setDescription('Optional 2nd staff member').setRequired(false))
-      .addUserOption((o) => o.setName('member3').setDescription('Optional 3rd staff member').setRequired(false))
-      .addUserOption((o) => o.setName('member4').setDescription('Optional 4th staff member').setRequired(false))
-      .addUserOption((o) => o.setName('member5').setDescription('Optional 5th staff member').setRequired(false)),
+      .setDescription('Open the staff infraction popup (select members, punishment, reason, and proof)')
+      .addUserOption((o) =>
+        o.setName('member').setDescription('Optional staff member to pre-select').setRequired(false)
+      ),
     async execute(interaction) {
       if (!isDatabaseConnected()) return interaction.reply({ content: 'Database unavailable.', ephemeral: true });
       const infCfg = getConfig().settings?.infractions || {};
@@ -671,35 +670,19 @@ export const commands = [
         return interaction.reply({ content: 'Staff infractions are currently disabled.', ephemeral: true });
       }
 
-      const rawUsers = [
-        interaction.options.getUser('member', true),
-        interaction.options.getUser('member2', false),
-        interaction.options.getUser('member3', false),
-        interaction.options.getUser('member4', false),
-        interaction.options.getUser('member5', false),
-      ].filter(Boolean);
+      const preUser = interaction.options.getUser('member', false);
+      const targets = preUser
+        ? [{ id: preUser.id, tag: preUser.tag, avatarUrl: preUser.displayAvatarURL({ size: 128 }) }]
+        : [];
 
-      const seenIds = new Set();
-      const targets = [];
-      for (const u of rawUsers) {
-        if (seenIds.has(u.id)) continue;
-        seenIds.add(u.id);
-        targets.push({
-          id: u.id,
-          tag: u.tag,
-          avatarUrl: u.displayAvatarURL({ size: 128 }),
-        });
-      }
-
-      const primary = targets[0];
       const draft = createInfractionDraft({
         guildId: interaction.guildId,
         channelId: interaction.channelId,
         issuerId: interaction.user.id,
         issuerTag: interaction.user.tag,
-        targetId: primary.id,
-        targetTag: primary.tag,
-        targetAvatarUrl: primary.avatarUrl,
+        targetId: preUser?.id || null,
+        targetTag: preUser?.tag || '',
+        targetAvatarUrl: preUser ? preUser.displayAvatarURL({ size: 128 }) : null,
         targets,
         stageOverride: 'auto',
         reason: '',
@@ -710,14 +693,11 @@ export const commands = [
         proofNote: '',
       });
 
-      const modalTitle =
-        targets.length > 1
-          ? `Infract ${targets.length} Staff Members`
-          : `Infract ${rawUsers[0].username}`.slice(0, 45);
-
-      const modal = buildInfractionModal({
+      const modal = buildInfractionCreateModal({
         customId: `infract_draft_modal:${draft.id}`,
-        title: modalTitle,
+        title: 'Issue Staff Infraction',
+        defaultUserIds: preUser ? [preUser.id] : [],
+        stageOverride: 'auto',
       });
 
       return interaction.showModal(modal);

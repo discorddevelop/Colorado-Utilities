@@ -5,11 +5,14 @@ import {
   ButtonStyle,
   ChannelType,
   EmbedBuilder,
+  FileUploadBuilder,
+  LabelBuilder,
   ModalBuilder,
   PermissionFlagsBits,
   StringSelectMenuBuilder,
   TextInputBuilder,
   TextInputStyle,
+  UserSelectMenuBuilder,
 } from 'discord.js';
 import { getConfig } from '../configStore.js';
 import { isDatabaseConnected, query } from '../db.js';
@@ -448,6 +451,87 @@ export function canManageInfraction(member, guild, issuerId = null) {
 export function isImageUrl(url) {
   if (!url || typeof url !== 'string') return false;
   return /^https?:\/\/.+/i.test(url.trim());
+}
+
+export function buildInfractionCreateModal({
+  customId,
+  title = 'Issue Staff Infraction',
+  defaultUserIds = [],
+  stageOverride = 'auto',
+  reason = '',
+  notes = '',
+  proofUrl = '',
+}) {
+  const modal = new ModalBuilder().setCustomId(customId).setTitle(title.slice(0, 45));
+
+  const userSelect = new UserSelectMenuBuilder()
+    .setCustomId('inf_targets')
+    .setPlaceholder('Select one or more staff members...')
+    .setMinValues(1)
+    .setMaxValues(10);
+  if (Array.isArray(defaultUserIds) && defaultUserIds.length) {
+    userSelect.setDefaultUsers(defaultUserIds.slice(0, 10));
+  }
+
+  const stageOptions = [
+    { label: 'Auto (Follow Infraction Ladder)', value: 'auto' },
+    { label: 'Warning', value: 'warn' },
+    { label: 'Strike', value: 'strike' },
+    { label: 'Demotion', value: 'demotion' },
+    { label: 'Suspension', value: 'suspension' },
+    { label: 'Under Investigation (UI)', value: 'under_investigation' },
+    { label: 'Termination', value: 'termination' },
+    { label: 'Staff Blacklist', value: 'staff_blacklist' },
+  ];
+  const selectedStage = stageOptions.some((o) => o.value === stageOverride) ? stageOverride : 'auto';
+  const stageSelect = new StringSelectMenuBuilder()
+    .setCustomId('inf_stage')
+    .setPlaceholder('Select punishment...')
+    .addOptions(stageOptions.map((o) => ({ ...o, default: o.value === selectedStage })));
+
+  const reasonInput = new TextInputBuilder()
+    .setCustomId('inf_reason')
+    .setStyle(TextInputStyle.Paragraph)
+    .setPlaceholder('Describe the reason for this infraction...')
+    .setRequired(true)
+    .setMaxLength(1000);
+  if (reason) reasonInput.setValue(reason.slice(0, 1000));
+
+  const combinedNotes = [proofUrl, notes].filter(Boolean).join('\n').trim();
+  const notesInput = new TextInputBuilder()
+    .setCustomId('inf_notes')
+    .setStyle(TextInputStyle.Paragraph)
+    .setPlaceholder('Paste proof links (https://...), suspension duration (e.g. 3d), or notes...')
+    .setRequired(false)
+    .setMaxLength(1000);
+  if (combinedNotes) notesInput.setValue(combinedNotes.slice(0, 1000));
+
+  const fileUpload = new FileUploadBuilder()
+    .setCustomId('inf_files')
+    .setMaxValues(5)
+    .setRequired(false);
+
+  modal.addLabelComponents(
+    new LabelBuilder()
+      .setLabel('Staff Member(s)')
+      .setDescription('Select one or more staff members to infract')
+      .setUserSelectMenuComponent(userSelect),
+    new LabelBuilder()
+      .setLabel('Punishment')
+      .setStringSelectMenuComponent(stageSelect),
+    new LabelBuilder()
+      .setLabel('Reason')
+      .setTextInputComponent(reasonInput),
+    new LabelBuilder()
+      .setLabel('Proof Links / Duration / Notes (optional)')
+      .setTextInputComponent(notesInput),
+    new LabelBuilder()
+      .setLabel('Proof Files (optional)')
+      .setDescription('Upload screenshots or videos directly here')
+      .setFileUploadComponent(fileUpload)
+  );
+
+  return modal;
 }
 
 export function buildInfractionModal({
@@ -928,15 +1012,7 @@ export function buildDraftButtons(draft, member, guild) {
     new ActionRowBuilder().addComponents(
       new ButtonBuilder()
         .setCustomId(`infract_draft_edit:${draft.id}`)
-        .setLabel('Edit Details')
-        .setStyle(ButtonStyle.Secondary),
-      new ButtonBuilder()
-        .setCustomId(`infract_draft_proof:${draft.id}`)
-        .setLabel(hasProof ? 'Edit Proof Link' : 'Add Proof Link')
-        .setStyle(ButtonStyle.Primary),
-      new ButtonBuilder()
-        .setCustomId(`infract_draft_upload:${draft.id}`)
-        .setLabel('Upload Proof File')
+        .setLabel(hasProof ? 'Edit Details / Proof' : 'Edit Details & Add Proof')
         .setStyle(ButtonStyle.Secondary),
       new ButtonBuilder()
         .setCustomId(`infract_draft_submit:${draft.id}`)

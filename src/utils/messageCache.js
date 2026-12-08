@@ -4,9 +4,104 @@ import { isIgnoredLogSourceChannel } from './auditLog.js';
 
 export const MAX_CACHED_MESSAGES = 10000;
 const RAM_CACHE_LIMIT = 5000;
+const MAX_MEDIA_FILE_BYTES = 7 * 1024 * 1024;
+const MAX_MEDIA_CACHE_BYTES = 25 * 1024 * 1024;
+const MEDIA_EXT_RE = /\.(png|jpe?g|gif|webp|bmp|mp4|mov|webm|mkv|m4v)(\?|$)/i;
+
 const cache = new Map();
+const mediaCache = new Map(); // messageId -> { files: [{ name, contentType, buffer }], totalBytes, cachedAt }
+let mediaCacheTotalBytes = 0;
 let indexingInProgress = false;
 let writesSincePrune = 0;
+
+export function isMediaAttachment(att) {
+  if (!att) return false;
+  const ct = String(att.contentType || '').toLowerCase();
+  if (ct.startsWith('image/') || ct.startsWith('video/')) return true;
+  return MEDIA_EXT_RE.test(String(att.name || att.url || ''));
+}
+
+function evictMediaCacheIfNeeded() {
+  const cutoff = Date.now() - 15 * 60 * 1000;
+  for (const [key, item] of mediaCache.entries()) {
+    if (item.cachedAt < cutoff || mediaCacheTotalBytes > MAX_MEDIA_CACHE_BYTES) {
+      mediaCache.delete(key);
+      mediaCacheTotalBytes = Math.max(0, mediaCacheTotalBytes - item.totalBytes);
+    } else {
+      break;
+    }
+  }
+}
+
+async function prefetchMediaBuffers(messageId, attachments) {
+  const mediaAtts = attachments.filter((a) => isMediaAttachment(a) && (!a.size || a.size <= MAX_MEDIA_FILE_BYTES)).slice(0, 5);
+  if (!mediaAtts.length) return;
+
+  const files = [];
+  let totalBytes = 0;
+  for (const att of mediaAtts) {
+    try {
+      const res = await fetch(att.url || att.proxyURL, { signal: AbortSignal.timeout(8000) });
+      if (!res.ok) continue;
+      const arr = await res.arrayBuffer();
+      if (!arr.byteLength || arr.byteLength > MAX_MEDIA_FILE_BYTES) continue;
+      const buffer = Buffer.from(arr);
+      files.push({
+        name: att.name || 'media',
+        contentType: att.contentType || res.headers.get('content-type') || '',
+        buffer,
+      });
+      totalBytes += buffer.length;
+    } catch {
+      // Non-fatal
+    }
+  }
+
+  if (!files.length) return;
+  const existing = mediaCache.get(messageId);
+  if (existing) {
+    mediaCacheTotalBytes = Math.max(0, mediaCacheTotalBytes - existing.totalBytes);
+    mediaCache.delete(messageId);
+  }
+  mediaCache.set(messageId, { files, totalBytes, cachedAt: Date.now() });
+  mediaCacheTotalBytes += totalBytes;
+  evictMediaCacheIfNeeded();
+}
+
+export async function consumeCachedMediaFiles(messageId, fallbackAttachments = []) {
+  const cached = mediaCache.get(messageId);
+  if (cached) {
+    mediaCache.delete(messageId);
+    mediaCacheTotalBytes = Math.max(0, mediaCacheTotalBytes - cached.totalBytes);
+    return cached.files;
+  }
+
+  const mediaAtts = (Array.isArray(fallbackAttachments) ? fallbackAttachments : [])
+    .filter((a) => isMediaAttachment(a) && (!a.size || a.size <= MAX_MEDIA_FILE_BYTES))
+    .slice(0, 5);
+  if (!mediaAtts.length) return [];
+
+  const files = [];
+  for (const att of mediaAtts) {
+    for (const srcUrl of [att.proxyURL, att.url].filter(Boolean)) {
+      try {
+        const res = await fetch(srcUrl, { signal: AbortSignal.timeout(6000) });
+        if (!res.ok) continue;
+        const arr = await res.arrayBuffer();
+        if (!arr.byteLength || arr.byteLength > MAX_MEDIA_FILE_BYTES) continue;
+        files.push({
+          name: att.name || 'media',
+          contentType: att.contentType || res.headers.get('content-type') || '',
+          buffer: Buffer.from(arr),
+        });
+        break;
+      } catch {
+        // Try next URL
+      }
+    }
+  }
+  return files;
+}
 
 function putInRam(messageId, entry) {
   if (cache.has(messageId)) {
@@ -36,13 +131,29 @@ export function cacheMessage(message) {
   if (!message?.id || !message.guild || message.author?.bot) return;
   if (typeof message.content !== 'string') return;
 
+  const attachments = message.attachments?.size
+    ? Array.from(message.attachments.values()).map((a) => ({
+        id: a.id,
+        name: a.name || 'file',
+        url: a.url,
+        proxyURL: a.proxyURL || a.url,
+        contentType: a.contentType || '',
+        size: a.size || 0,
+      }))
+    : [];
+
   const entry = {
     content: message.content,
     authorId: message.author?.id || null,
     authorTag: message.author?.tag || null,
     channelId: message.channelId || null,
+    attachments,
   };
   putInRam(message.id, entry);
+
+  if (attachments.some(isMediaAttachment)) {
+    prefetchMediaBuffers(message.id, attachments).catch(() => {});
+  }
 
   if (isDatabaseConnected()) {
     writesSincePrune += 1;

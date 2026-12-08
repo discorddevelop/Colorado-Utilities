@@ -2,22 +2,60 @@ import {
   ActionRowBuilder,
   ButtonBuilder,
   ButtonStyle,
+  ContainerBuilder,
   EmbedBuilder,
+  MessageFlags,
+  SectionBuilder,
+  SeparatorBuilder,
   StringSelectMenuBuilder,
+  TextDisplayBuilder,
 } from 'discord.js';
 import { getConfig } from '../configStore.js';
 import { isDatabaseConnected, query } from '../db.js';
 import { getBrandColorInt } from './auditLog.js';
+import { canManageInfraction } from './infractionHelper.js';
+import { hasRoleOrAbove, isBotAdmin } from './permissions.js';
+
+const DEFAULT_LOA_ROLE_ID = '1559369211413794816';
 
 export const ACTIVITY_CHECK_STAGES = [
-  { value: 'warn', label: 'Warning' },
-  { value: 'strike', label: 'Strike' },
-  { value: 'demotion', label: 'Demotion' },
-  { value: 'suspension', label: 'Suspension' },
-  { value: 'under_investigation', label: 'Under Investigation (UI)' },
-  { value: 'termination', label: 'Termination' },
-  { value: 'auto', label: 'Auto (Follow Infraction Ladder)' },
+  { value: 'termination', label: 'Termination', style: ButtonStyle.Danger },
+  { value: 'none', label: 'None', style: ButtonStyle.Secondary },
+  { value: 'strike', label: 'Strike', style: ButtonStyle.Primary },
+  { value: 'demotion', label: 'Demotion', style: ButtonStyle.Primary },
+  { value: 'suspension', label: 'Suspension', style: ButtonStyle.Danger },
 ];
+
+const STAGE_ORDER = ACTIVITY_CHECK_STAGES.map((s) => s.value);
+const STAGE_MAP = new Map(ACTIVITY_CHECK_STAGES.map((s) => [s.value, s]));
+
+const reviewSessions = new Map(); // `${checkId}:${reviewerId}` -> { checkId, reviewerId, assignments: Map, loaExcludedIds: [], page: 0, expiresAt }
+const REVIEW_TTL_MS = 30 * 60 * 1000;
+const PAGE_SIZE = 8;
+
+export function canManageActivityCheck(member, guild) {
+  if (!member || !guild) return false;
+  if (isBotAdmin(member, guild)) return true;
+  const minRoleId = getConfig().settings?.staff?.activityCheckApproverMinRoleId || '';
+  if (minRoleId) {
+    return hasRoleOrAbove(member, minRoleId);
+  }
+  return canManageInfraction(member, guild);
+}
+
+export async function isMemberOnLoa(guild, userId, member = null) {
+  const loaRoleId = getConfig().settings?.staff?.loaRoleId || DEFAULT_LOA_ROLE_ID;
+  const m = member || guild?.members?.cache?.get(userId) || null;
+  if (loaRoleId && m?.roles?.cache?.has(loaRoleId)) return true;
+  if (isDatabaseConnected()) {
+    const res = await query(
+      `SELECT 1 FROM staff_loas WHERE user_id = $1 AND status = 'approved' LIMIT 1`,
+      [userId]
+    ).catch(() => ({ rows: [] }));
+    if (res.rows.length) return true;
+  }
+  return false;
+}
 
 export function getInactiveMemberIds(row) {
   const targets = Array.isArray(row?.target_member_ids) ? row.target_member_ids : [];
@@ -91,14 +129,11 @@ export function buildActivityCheckComponents(row) {
   ];
 }
 
-export async function getEligibleInactiveIds(guild, row, excludeLoa = true) {
+export async function getEligibleInactiveIds(guild, row) {
   const allInactive = getInactiveMemberIds(row);
-  if (!excludeLoa || !allInactive.length) {
-    return { eligibleIds: allInactive, loaExcludedIds: [] };
-  }
+  if (!allInactive.length) return { eligibleIds: [], loaExcludedIds: [] };
 
-  const config = getConfig();
-  const loaRoleId = config.settings?.staff?.loaRoleId || '';
+  const loaRoleId = getConfig().settings?.staff?.loaRoleId || DEFAULT_LOA_ROLE_ID;
   const loaSet = new Set();
 
   if (isDatabaseConnected()) {
@@ -122,57 +157,153 @@ export async function getEligibleInactiveIds(guild, row, excludeLoa = true) {
   return { eligibleIds, loaExcludedIds };
 }
 
-export async function buildInactiveReviewPayload(guild, row, selectedStage = 'warn', excludeLoa = true) {
-  const { eligibleIds, loaExcludedIds } = await getEligibleInactiveIds(guild, row, excludeLoa);
-  const stageMeta = ACTIVITY_CHECK_STAGES.find((s) => s.value === selectedStage) || ACTIVITY_CHECK_STAGES[0];
-
-  const shown = eligibleIds.slice(0, 40).map((id) => `<@${id}>`);
-  const extra = eligibleIds.length > 40 ? `\n...and ${eligibleIds.length - 40} more.` : '';
-
-  const lines = [
-    `**Role:** <@&${row.role_id}>`,
-    `**Selected Infraction:** ${stageMeta.label}`,
-    `**Inactive Members To Infract (${eligibleIds.length}):**`,
-    shown.length ? `${shown.join(', ')}${extra}` : 'None (all members responded or are excluded).',
-  ];
-  if (excludeLoa && loaExcludedIds.length) {
-    lines.push('', `**Excluded on LOA (${loaExcludedIds.length}):** ${loaExcludedIds.slice(0, 20).map((id) => `<@${id}>`).join(', ')}`);
+export async function getOrCreateReviewSession(guild, row, reviewerId, reset = false) {
+  const key = `${row.id}:${reviewerId}`;
+  const existing = reviewSessions.get(key);
+  if (!reset && existing && existing.expiresAt > Date.now()) {
+    existing.expiresAt = Date.now() + REVIEW_TTL_MS;
+    return existing;
   }
 
-  const embed = new EmbedBuilder()
-    .setTitle(`Activity Check #${row.id} | Inactive Members`)
-    .setDescription(lines.join('\n').slice(0, 4000))
-    .setColor(eligibleIds.length ? 0xb91c1c : 0x10b981)
-    .setFooter({ text: 'Choose the infraction type below, then click Mass Infract to apply it to all listed members.' })
-    .setTimestamp();
+  const { eligibleIds, loaExcludedIds } = await getEligibleInactiveIds(guild, row);
+  const assignments = new Map();
+  for (const uid of eligibleIds) {
+    assignments.set(uid, 'termination');
+  }
 
-  const loaFlag = excludeLoa ? '1' : '0';
-  const stageMenu = new StringSelectMenuBuilder()
-    .setCustomId(`ac_review_stage:${row.id}:${loaFlag}`)
-    .setPlaceholder('Select infraction type...')
-    .addOptions(
-      ACTIVITY_CHECK_STAGES.map((s) => ({
-        label: s.label,
-        value: s.value,
-        default: s.value === stageMeta.value,
-      }))
-    );
+  const session = {
+    checkId: row.id,
+    roleId: row.role_id,
+    roleName: row.role_name,
+    reviewerId,
+    assignments,
+    loaExcludedIds,
+    page: 0,
+    expiresAt: Date.now() + REVIEW_TTL_MS,
+  };
+  reviewSessions.set(key, session);
+  return session;
+}
 
-  const btnRow = new ActionRowBuilder().addComponents(
-    new ButtonBuilder()
-      .setCustomId(`ac_review_submit:${row.id}:${stageMeta.value}:${loaFlag}`)
-      .setLabel(`Mass Infract (${eligibleIds.length})`)
-      .setStyle(ButtonStyle.Danger)
-      .setDisabled(eligibleIds.length === 0),
-    new ButtonBuilder()
-      .setCustomId(`ac_review_loa:${row.id}:${stageMeta.value}:${excludeLoa ? '0' : '1'}`)
-      .setLabel(`Exclude LOA: ${excludeLoa ? 'ON' : 'OFF'}`)
-      .setStyle(ButtonStyle.Secondary)
+export function getReviewSession(checkId, reviewerId) {
+  const key = `${checkId}:${reviewerId}`;
+  const session = reviewSessions.get(key);
+  if (!session) return null;
+  if (session.expiresAt <= Date.now()) {
+    reviewSessions.delete(key);
+    return null;
+  }
+  session.expiresAt = Date.now() + REVIEW_TTL_MS;
+  return session;
+}
+
+export function deleteReviewSession(checkId, reviewerId) {
+  reviewSessions.delete(`${checkId}:${reviewerId}`);
+}
+
+export function cycleMemberReviewStage(session, userId) {
+  const current = session.assignments.get(userId) || 'termination';
+  const idx = STAGE_ORDER.indexOf(current);
+  const next = STAGE_ORDER[(idx + 1) % STAGE_ORDER.length];
+  session.assignments.set(userId, next);
+  return next;
+}
+
+export function setAllReviewStage(session, stage) {
+  const valid = STAGE_MAP.has(stage) ? stage : 'termination';
+  for (const uid of session.assignments.keys()) {
+    session.assignments.set(uid, valid);
+  }
+}
+
+export function buildReviewV2Payload(session) {
+  const entries = Array.from(session.assignments.entries());
+  const totalPages = Math.max(1, Math.ceil(entries.length / PAGE_SIZE));
+  const safePage = Math.min(Math.max(0, session.page || 0), totalPages - 1);
+  session.page = safePage;
+
+  const counts = {};
+  let toInfractCount = 0;
+  for (const [, stage] of entries) {
+    counts[stage] = (counts[stage] || 0) + 1;
+    if (stage !== 'none') toInfractCount += 1;
+  }
+
+  const summaryParts = ACTIVITY_CHECK_STAGES.filter((s) => counts[s.value]).map(
+    (s) => `${s.label}: **${counts[s.value]}**`
   );
 
+  const headerLines = [
+    `### Activity Check #${session.checkId} | Review Inactive (${entries.length})`,
+    `**Role:** <@&${session.roleId}> | ${summaryParts.join(' | ') || 'No inactive members'}`,
+  ];
+  if (session.loaExcludedIds.length) {
+    headerLines.push(`**Exempt on LOA (${session.loaExcludedIds.length}):** ${session.loaExcludedIds.slice(0, 15).map((id) => `<@${id}>`).join(', ')}`);
+  }
+  headerLines.push('Click the button next to any member to cycle their infraction (`Termination -> None -> Strike -> Demotion -> Suspension`), or set everyone at once below.');
+
+  const container = new ContainerBuilder()
+    .setAccentColor(toInfractCount ? 0xb91c1c : 0x10b981)
+    .addTextDisplayComponents(new TextDisplayBuilder().setContent(headerLines.join('\n')));
+
+  if (entries.length) {
+    const bulkSelect = new StringSelectMenuBuilder()
+      .setCustomId(`ac_rev_all:${session.checkId}`)
+      .setPlaceholder('Set everyone to...')
+      .addOptions(
+        ACTIVITY_CHECK_STAGES.map((s) => ({
+          label: `Set Everyone: ${s.label}`,
+          value: s.value,
+        }))
+      );
+    container.addActionRowComponents(new ActionRowBuilder().addComponents(bulkSelect));
+    container.addSeparatorComponents(new SeparatorBuilder());
+
+    const slice = entries.slice(safePage * PAGE_SIZE, safePage * PAGE_SIZE + PAGE_SIZE);
+    for (const [uid, stage] of slice) {
+      const meta = STAGE_MAP.get(stage) || ACTIVITY_CHECK_STAGES[0];
+      const section = new SectionBuilder()
+        .addTextDisplayComponents(new TextDisplayBuilder().setContent(`<@${uid}>`))
+        .setButtonAccessory(
+          new ButtonBuilder()
+            .setCustomId(`ac_rev_cycle:${session.checkId}:${uid}:${safePage}`)
+            .setLabel(meta.label)
+            .setStyle(meta.style)
+        );
+      container.addSectionComponents(section);
+    }
+
+    container.addSeparatorComponents(new SeparatorBuilder());
+  }
+
+  const footerBtns = [
+    new ButtonBuilder()
+      .setCustomId(`ac_rev_submit:${session.checkId}`)
+      .setLabel(`Submit Infractions (${toInfractCount})`)
+      .setStyle(ButtonStyle.Danger)
+      .setDisabled(toInfractCount === 0),
+  ];
+
+  if (totalPages > 1) {
+    footerBtns.push(
+      new ButtonBuilder()
+        .setCustomId(`ac_rev_page:${session.checkId}:${safePage - 1}`)
+        .setLabel('Prev')
+        .setStyle(ButtonStyle.Secondary)
+        .setDisabled(safePage <= 0),
+      new ButtonBuilder()
+        .setCustomId(`ac_rev_page:${session.checkId}:${safePage + 1}`)
+        .setLabel(`Next (${safePage + 1}/${totalPages})`)
+        .setStyle(ButtonStyle.Secondary)
+        .setDisabled(safePage >= totalPages - 1)
+    );
+  }
+
+  container.addActionRowComponents(new ActionRowBuilder().addComponents(...footerBtns));
+
   return {
-    embeds: [embed],
-    components: [new ActionRowBuilder().addComponents(stageMenu), btnRow],
+    components: [container],
+    flags: MessageFlags.IsComponentsV2 | MessageFlags.Ephemeral,
   };
 }
 

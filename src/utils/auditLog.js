@@ -116,8 +116,11 @@ function resolveLogDecision(channelKey, title, subType, logging) {
     const allowed = m.tickets?.enabled !== false && m.tickets?.logRoleRequests !== false;
     return { allowed, module: 'tickets' };
   }
-  if (channelKey === 'messageLogs') {
+  if (channelKey === 'messageLogs' || channelKey === 'mediaLogs') {
     if (m.messages?.enabled === false) return { allowed: false, module: 'messages' };
+    if (channelKey === 'mediaLogs') {
+      return { allowed: m.messages?.logDeletes !== false, module: 'messages' };
+    }
     if (st === 'edit' || t.includes('edited')) {
       return { allowed: m.messages?.logEdits !== false, module: 'messages' };
     }
@@ -176,6 +179,7 @@ export function isIgnoredLogSourceChannel(channelId) {
   const ch = config.settings?.channels || {};
   const masterId = logging.channelId || ch.logs;
   if (masterId && channelId === masterId) return true;
+  if (ch.mediaLogs && channelId === ch.mediaLogs) return true;
   if (Array.isArray(logging.ignoredChannelIds) && logging.ignoredChannelIds.includes(channelId)) return true;
   return false;
 }
@@ -183,7 +187,7 @@ export function isIgnoredLogSourceChannel(channelId) {
 export async function sendAuditLog(
   client,
   channelKey,
-  { title, description, fields = [], color = null, footer = null, subType = null, sourceChannelId = null }
+  { title, description, fields = [], color = null, footer = null, subType = null, sourceChannelId = null, files = [], imageUrl = null }
 ) {
   try {
     const config = getConfig();
@@ -196,7 +200,10 @@ export async function sendAuditLog(
     if (!decision.allowed) return;
 
     const channels = config.settings?.channels || {};
-    const channelId = logging.channelId || channels.logs || channels[channelKey];
+    const channelId =
+      channelKey === 'mediaLogs'
+        ? channels.mediaLogs || logging.channelId || channels.logs
+        : logging.channelId || channels.logs || channels[channelKey];
     if (!channelId) return;
 
     const guild = client.guilds.cache.get(getGuildId());
@@ -214,8 +221,14 @@ export async function sendAuditLog(
 
     if (description) embed.setDescription(description);
     if (fields.length) embed.addFields(fields);
+    if (imageUrl) embed.setImage(imageUrl);
 
-    await channel.send({ embeds: [embed] });
+    const payload = { embeds: [embed] };
+    if (Array.isArray(files) && files.length) {
+      payload.files = files;
+    }
+
+    await channel.send(payload);
   } catch {
     // Non-fatal: audit log failures should never interrupt primary actions.
   }
