@@ -821,6 +821,11 @@ function hydrateSettingsForm() {
   attachSearchSelectToNative(el('st-loa-approver-role'), buildRoleOptions('Bot Admins only', ' & Above'), st.loaApproverMinRoleId || '');
   attachSearchSelectToNative(el('st-loa-approvals-channel'), chOptions, st.loaApprovalsChannelId || '');
   attachSearchSelectToNative(el('st-retired-role'), roleOptions, st.retiredRoleId || '');
+  attachSearchSelectToNative(
+    el('st-ac-approver-role'),
+    buildRoleOptions('Default (Infraction Managers)', ' & Above'),
+    st.activityCheckApproverMinRoleId || ''
+  );
 
   const md = s.media || {};
   el('md-enabled').checked = md.enabled !== false;
@@ -1371,6 +1376,7 @@ async function saveSettings() {
         loaRoleId: el('st-loa-role').value,
         loaApproverMinRoleId: el('st-loa-approver-role').value,
         loaApprovalsChannelId: el('st-loa-approvals-channel').value,
+        activityCheckApproverMinRoleId: el('st-ac-approver-role').value,
         retiredRoleId: el('st-retired-role').value,
         hierarchyRoleIds: [],
       },

@@ -402,6 +402,11 @@
                 <select id="log-channel" class="input-control"></select>
                 <p class="subtitle">All enabled audit logs are sent here. Edits and deletions inside this channel are automatically ignored.</p>
               </div>
+              <div class="field-group">
+                <label for="log-media-channel">Deleted Media Logs Channel (optional)</label>
+                <select id="log-media-channel" class="input-control" data-channel-key="mediaLogs"></select>
+                <p class="subtitle">Re-uploads deleted images and videos directly attached to the log embed here. Falls back to the main Logging Channel if blank.</p>
+              </div>
             </div>
           </section>
 
@@ -829,6 +834,11 @@
                 <label for="st-retired-role">Retired Staff Role (/retire)</label>
                 <select id="st-retired-role" class="input-control"></select>
                 <p class="subtitle">Assigned by /retire after stripping all staff roles. Auto-matches a role named "Retired Staff" if left blank.</p>
+              </div>
+              <div class="field-group">
+                <label for="st-ac-approver-role">Activity Check Reviewer Minimum Role (&amp; Above)</label>
+                <select id="st-ac-approver-role" class="input-control"></select>
+                <p class="subtitle">Ranks at or above this role (and Bot Admins) can end activity checks and mass-infract inactive members.</p>
               </div>
             </div>
             <label class="checkbox-row" style="margin-top:14px"><input type="checkbox" id="bk-auto-daily"><span>Automatic Daily PostgreSQL Database Backups (keeps latest 14 snapshots)</span></label>
