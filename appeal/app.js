@@ -73,7 +73,7 @@ async function loadStatus() {
   showBanner('');
   try {
     const data = await apiFetch('/api/appeal/status');
-    el('server-name').textContent = data.serverName || 'Texas State Roleplay';
+    el('server-name').textContent = data.serverName || 'Colorado State Roleplay';
     el('not-banned-server').textContent = data.serverName || 'this server';
     if (data.guildIcon) {
       el('guild-icon').src = data.guildIcon;

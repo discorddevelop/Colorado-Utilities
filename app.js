@@ -662,7 +662,7 @@ function renderDotCommands(focusLastCustom = false) {
 
 function hydrateSettingsForm() {
   const s = state.settings || {};
-  el('setting-server-name').value = s.serverName || 'Texas State Roleplay';
+  el('setting-server-name').value = s.serverName || 'Colorado State Roleplay';
   el('setting-prefix').value = s.prefix || '.';
   el('setting-invite-url').value = s.inviteUrl || '';
   const color = s.brandColor || '#00a1d8';
@@ -2274,6 +2274,29 @@ function bindEvents() {
   el('rr-role-search').addEventListener('input', () =>
     renderRoleChecklist('rr-roles-list', 'rr-role-search', state.requestableRoleIds)
   );
+  el('rr-copy-mentions-btn')?.addEventListener('click', async () => {
+    const orderedRoles = (state.guild.roles || [])
+      .filter((r) => state.requestableRoleIds.has(r.id))
+      .sort((a, b) => (b.position || 0) - (a.position || 0));
+    if (!orderedRoles.length) {
+      showBanner('No requestable roles are checked yet.', 'error');
+      return;
+    }
+    const text = orderedRoles.map((r) => `<@&${r.id}>`).join('\n');
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+    }
+    showBanner(`Copied ${orderedRoles.length} requestable role mention(s) in server order.`, 'ok');
+  });
   el('tk-categories').addEventListener('input', renderTicketCategoryRoles);
 
   el('panel-tpl-select').addEventListener('change', (e) => {
