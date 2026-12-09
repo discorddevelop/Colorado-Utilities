@@ -1,43 +1,40 @@
-export const STAFF_TEAM_ROLE_ID = '1559369209115443201';
+export const STAFF_TEAM_ROLE_ID = '1580025927578947738';
 
 // Ordered lowest -> highest. Each rank maps to its team divider role and nickname prefix.
 export const STAFF_RANKS = [
   // Moderation Team
-  { id: '1559369206250864661', name: 'Trial Moderator', prefix: 'TM', teamId: '1559369207685324941', teamName: 'Moderation Team' },
-  { id: '1559369205135183902', name: 'Moderator', prefix: 'M', teamId: '1559369207685324941', teamName: 'Moderation Team' },
-  { id: '1559369203478167672', name: 'Senior Moderator', prefix: 'SM', teamId: '1559369207685324941', teamName: 'Moderation Team' },
-  { id: '1559369202522005635', name: 'Assistant Head of Moderation', prefix: 'AHOMOD', teamId: '1559369207685324941', teamName: 'Moderation Team' },
-  { id: '1559369201595060354', name: 'Head of Moderation', prefix: 'HOMOD', teamId: '1559369207685324941', teamName: 'Moderation Team' },
+  { id: '1580025927578947740', name: 'Trial Moderator', prefix: 'TM', teamId: '1580025927578947739', teamName: 'Moderation Team' },
+  { id: '1580025927578947741', name: 'Moderator', prefix: 'M', teamId: '1580025927578947739', teamName: 'Moderation Team' },
+  { id: '1580025927578947742', name: 'Senior Moderator', prefix: 'SM', teamId: '1580025927578947739', teamName: 'Moderation Team' },
+  { id: '1580025927595720854', name: 'Head Moderator', prefix: 'HM', teamId: '1580025927578947739', teamName: 'Moderation Team' },
 
   // Administration Team
-  { id: '1559369199434858496', name: 'Trial Administrator', prefix: 'TA', teamId: '1559369200340828244', teamName: 'Administration Team' },
-  { id: '1559369198021517312', name: 'Administrator', prefix: 'A', teamId: '1559369200340828244', teamName: 'Administration Team' },
-  { id: '1559369197027594270', name: 'Senior Administrator', prefix: 'SA', teamId: '1559369200340828244', teamName: 'Administration Team' },
-  { id: '1559369195563778078', name: 'Assistant Lead of Administration', prefix: 'ALOA', teamId: '1559369200340828244', teamName: 'Administration Team' },
-  { id: '1559369194045317131', name: 'Lead of Administration', prefix: 'LOA', teamId: '1559369200340828244', teamName: 'Administration Team' },
+  { id: '1580025927595720856', name: 'Trial Administrator', prefix: 'TA', teamId: '1580025927595720855', teamName: 'Administration Team' },
+  { id: '1580025927595720857', name: 'Administrator', prefix: 'A', teamId: '1580025927595720855', teamName: 'Administration Team' },
+  { id: '1580025927595720858', name: 'Senior Administrator', prefix: 'SA', teamId: '1580025927595720855', teamName: 'Administration Team' },
+  { id: '1580025927595720860', name: 'Head Administrator', prefix: 'HA', teamId: '1580025927595720855', teamName: 'Administration Team' },
 
   // Management Team
-  { id: '1559369192052891769', name: 'Trial Management', prefix: 'TMGMT', teamId: '1559369193022033940', teamName: 'Management Team' },
-  { id: '1559369190362718208', name: 'Management', prefix: 'MGMT', teamId: '1559369193022033940', teamName: 'Management Team' },
-  { id: '1559369188085211168', name: 'Senior Management', prefix: 'SMGMT', teamId: '1559369193022033940', teamName: 'Management Team' },
-  { id: '1559369187208601640', name: 'Head of Management', prefix: 'HOM', teamId: '1559369193022033940', teamName: 'Management Team' },
-  { id: '1559369186206154782', name: 'Head of Staff', prefix: 'HOS', teamId: '1559369193022033940', teamName: 'Management Team' },
+  { id: '1580025927595720862', name: 'Trial Management', prefix: 'TMGMT', teamId: '1580025927595720861', teamName: 'Management Team' },
+  { id: '1580025927595720863', name: 'Management', prefix: 'MGMT', teamId: '1580025927595720861', teamName: 'Management Team' },
+  { id: '1580025927641997332', name: 'Senior Management', prefix: 'SMGMT', teamId: '1580025927595720861', teamName: 'Management Team' },
+  { id: '1580025927641997333', name: 'Head of Management', prefix: 'HOM', teamId: '1580025927595720861', teamName: 'Management Team' },
+  { id: '1580025927641997334', name: 'Head of Staff', prefix: 'HOS', teamId: '1580025927595720861', teamName: 'Management Team' },
 
   // Executive Team
-  { id: '1572800450854527027', name: 'Trial Executive', prefix: 'TE', teamId: '1572800557398229022', teamName: 'Executive Team' },
-  { id: '1572800306897625150', name: 'Executive Management', prefix: 'EMGMT', teamId: '1572800557398229022', teamName: 'Executive Team' },
-  { id: '1572800057189605486', name: 'Co-Executive Director', prefix: 'COED', teamId: '1572800557398229022', teamName: 'Executive Team' },
-  { id: '1572799804960940052', name: 'Executive Director', prefix: 'ED', teamId: '1572800557398229022', teamName: 'Executive Team' },
+  { id: '1580025927641997336', name: 'Trial Executive', prefix: 'TE', teamId: '1580025927641997335', teamName: 'Executive Team' },
+  { id: '1580025927641997337', name: 'Executive Management', prefix: 'EMGMT', teamId: '1580025927641997335', teamName: 'Executive Team' },
+  { id: '1580025927641997339', name: 'Executive Director', prefix: 'ED', teamId: '1580025927641997335', teamName: 'Executive Team' },
 
   // Directive Team
-  { id: '1559369184465387622', name: 'Trial Director', prefix: 'TD', teamId: '1559369185308704898', teamName: 'Directive Team' },
-  { id: '1559369183324541000', name: 'Deputy Director', prefix: 'DD', teamId: '1559369185308704898', teamName: 'Directive Team' },
-  { id: '1559369182045544468', name: 'Director', prefix: 'D', teamId: '1559369185308704898', teamName: 'Directive Team' },
+  { id: '1580025927641997341', name: 'Trial Director', prefix: 'TD', teamId: '1580025927641997340', teamName: 'Directive Team' },
+  { id: '1580025927658897438', name: 'Deputy Director', prefix: 'DD', teamId: '1580025927641997340', teamName: 'Directive Team' },
+  { id: '1580025927658897439', name: 'Director', prefix: 'D', teamId: '1580025927641997340', teamName: 'Directive Team' },
 
   // Ownership Team
-  { id: '1579962657371455702', name: 'Assistant Owner', prefix: 'AO', teamId: '1559369179570901012', teamName: 'Ownership Team' },
-  { id: '1559369178606080153', name: 'Co-Owner', prefix: 'CO', teamId: '1559369179570901012', teamName: 'Ownership Team' },
-  { id: '1559369177024962653', name: 'Owner', prefix: 'O', teamId: '1559369179570901012', teamName: 'Ownership Team' },
+  { id: '1580025927658897444', name: 'Assistant Owner', prefix: 'AO', teamId: '1580025927658897443', teamName: 'Ownership Team' },
+  { id: '1580025927658897445', name: 'Co-Owner', prefix: 'CO', teamId: '1580025927658897443', teamName: 'Ownership Team' },
+  { id: '1580025927658897446', name: 'Owner', prefix: 'O', teamId: '1580025927658897443', teamName: 'Ownership Team' },
 ];
 
 export const STAFF_RANK_IDS = new Set(STAFF_RANKS.map((r) => r.id));
@@ -49,13 +46,18 @@ export const KNOWN_STAFF_PREFIXES = new Set([
   'MOD',
   'SMOD',
   'AHOM',
+  'AHOMOD',
+  'HOMOD',
   'TADMIN',
   'ADMIN',
   'SADMIN',
+  'ALOA',
+  'LOA',
   'HOMGMT',
   'HMGMT',
   'TEXEC',
   'EXEC',
+  'COED',
   'CO-ED',
   'TDIR',
   'DIR',
