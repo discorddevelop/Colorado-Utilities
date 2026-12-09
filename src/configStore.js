@@ -224,7 +224,7 @@ export function createDefaultConfig() {
         welcome: '',
         goodbye: '',
         verification: '',
-        suggestions: '1559663373983940728',
+        suggestions: '',
         announcements: '',
       },
       roles: {
@@ -335,7 +335,7 @@ export function createDefaultConfig() {
         loaApprovalsChannelId: '',
         activityCheckChannelId: '',
         activityCheckApproverMinRoleId: '',
-        retiredRoleId: '1579418468636430377',
+        retiredRoleId: '',
       },
       backups: {
         autoDaily: true,
@@ -387,10 +387,10 @@ export function createDefaultConfig() {
         uiCategoryId: '',
         investigatorRoleId: '',
         removeAboveRoleId: '',
-        uiRoleId: '1578507605473755230',
-        suspensionRoleId: '1578507576792981565',
-        terminationRoleId: '1578507620048830635',
-        blacklistRoleId: '1559369212835799080',
+        uiRoleId: '',
+        suspensionRoleId: '',
+        terminationRoleId: '',
+        blacklistRoleId: '',
         maxWarnings: 3,
         maxStrikes: 3,
         uiTitle: 'Under Investigation',
@@ -471,23 +471,9 @@ export async function loadConfig() {
       );
       if (res.rows.length > 0) {
         state = mergeDeep(createDefaultConfig(), res.rows[0].value);
-        if (!state.settings.channels.suggestions) {
-          state.settings.channels.suggestions = '1559663373983940728';
-        }
-        if (!state.settings.staff.retiredRoleId) {
-          state.settings.staff.retiredRoleId = '1579418468636430377';
-        }
-        if (!state.settings.infractions.uiRoleId) {
-          state.settings.infractions.uiRoleId = '1578507605473755230';
-        }
-        if (!state.settings.infractions.suspensionRoleId) {
-          state.settings.infractions.suspensionRoleId = '1578507576792981565';
-        }
-        if (!state.settings.infractions.terminationRoleId) {
-          state.settings.infractions.terminationRoleId = '1578507620048830635';
-        }
-        if (!state.settings.infractions.blacklistRoleId) {
-          state.settings.infractions.blacklistRoleId = '1559369212835799080';
+        if (state.guildId !== DEFAULT_GUILD_ID) {
+          state.guildId = DEFAULT_GUILD_ID;
+          await persist().catch(() => {});
         }
         state.guildId = DEFAULT_GUILD_ID;
         state.devUserId = DEFAULT_DEV_USER_ID;
