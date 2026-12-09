@@ -1286,7 +1286,7 @@ export function createDashboardApp(client) {
         const updated = await query(
           channelChanged
             ? `UPDATE saved_embeds
-               SET name = $1, channel_id = $2, message_id = NULL, last_posted_at = NULL, content = $3, embed_data = $4::jsonb, updated_by = $5, updated_at = NOW()
+               SET name = $1, channel_id = $2, message_id = NULL, content = $3, embed_data = $4::jsonb, updated_by = $5, updated_at = NOW()
                WHERE id = $6 RETURNING *`
             : `UPDATE saved_embeds
                SET name = $1, channel_id = $2, content = $3, embed_data = $4::jsonb, updated_by = $5, updated_at = NOW()
@@ -1351,7 +1351,7 @@ export function createDashboardApp(client) {
       }
       const updated = await query(
         `UPDATE saved_embeds
-         SET channel_id = $1, message_id = NULL, last_posted_at = NULL, updated_by = $2, updated_at = NOW()
+         SET channel_id = $1, message_id = NULL, updated_by = $2, updated_at = NOW()
          WHERE id = $3 RETURNING *`,
         [channelId, req.adminUser.username, id]
       );
