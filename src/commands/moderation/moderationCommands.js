@@ -288,7 +288,7 @@ export const commands = [
       const check = canModerateTarget(interaction, member);
       if (!check.ok) return interaction.reply({ content: check.reason, ephemeral: true });
 
-      const appealBase = (APP_CONFIG.adminPagesUrls?.[0] || 'https://texas-operations.pages.dev').replace(/\/+$/, '');
+      const appealBase = (APP_CONFIG.adminPagesUrls?.[0] || 'https://colorado-utilities.pages.dev').replace(/\/+$/, '');
       const appealUrl = `${appealBase}/appeal`;
 
       await sendMemberDm(user, interaction.guild, {

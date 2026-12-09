@@ -7,7 +7,7 @@ import { sendMemberDm } from './dmNotice.js';
 import { hasRoleOrAbove, isBotAdmin } from './permissions.js';
 
 function getAppealUrl() {
-  const base = (APP_CONFIG.adminPagesUrls?.[0] || 'https://texas-operations.pages.dev').replace(/\/+$/, '');
+  const base = (APP_CONFIG.adminPagesUrls?.[0] || 'https://colorado-utilities.pages.dev').replace(/\/+$/, '');
   return `${base}/appeal`;
 }
 
