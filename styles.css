@@ -1123,6 +1123,57 @@ button:disabled {
   color: var(--muted);
 }
 
+.saved-embed-group {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-alt);
+  padding: 10px 12px;
+  margin-bottom: 12px;
+}
+
+.saved-embed-group.is-unassigned {
+  border-color: rgba(217, 119, 6, 0.45);
+}
+
+.saved-embed-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+}
+
+.saved-embed-group-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13.5px;
+}
+
+.saved-embed-group-count {
+  display: inline-block;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--muted);
+}
+
+.saved-embed-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.saved-embed-ch-picker {
+  min-width: 190px;
+}
+
 .preview-denied-card {
   max-width: 560px;
   margin: 24px auto;

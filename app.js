@@ -1969,44 +1969,162 @@ function renderSavedEmbedsList() {
     return;
   }
 
-  container.innerHTML = '';
+  const channelMap = new Map((state.guild.channels || []).map((c) => [c.id, c]));
+  const chOptions = buildChannelOptions('Select channel...');
+  const canEdit = state.sectionPermissions?.embeds?.edit !== false;
+
+  // Group saved embeds by assigned channel in the current server (unmatched/old-server channels grouped at top).
+  const groups = new Map();
   for (const row of state.savedEmbeds) {
-    const ch = (state.guild.channels || []).find((c) => c.id === row.channel_id);
-    const chLabel = ch ? `#${ch.name}` : row.channel_id;
-    const div = document.createElement('div');
-    div.className = `saved-embed-row${row.id === state.editingEmbedId ? ' active' : ''}`;
-    div.innerHTML = `
-      <div>
-        <strong>${escapeHtml(row.name)}</strong>
-        <div class="subtitle">${escapeHtml(chLabel)} | ${row.message_id ? 'Posted in Discord' : 'Draft only'}</div>
-      </div>
-      <div class="action-row">
-        <button type="button" class="btn btn-secondary btn-sm em-edit-btn">Edit</button>
-        <button type="button" class="btn btn-secondary btn-sm em-repost-btn">Repost</button>
-        <button type="button" class="btn btn-ghost btn-sm em-del-btn">Delete</button>
+    const ch = channelMap.get(row.channel_id) || null;
+    const key = ch ? ch.id : '__unassigned__';
+    if (!groups.has(key)) {
+      groups.set(key, {
+        key,
+        channel: ch,
+        label: ch ? `#${ch.name}` : 'Needs Channel (Old Server / Unassigned)',
+        rows: [],
+      });
+    }
+    groups.get(key).rows.push(row);
+  }
+
+  const sortedGroups = Array.from(groups.values()).sort((a, b) => {
+    if (a.key === '__unassigned__') return -1;
+    if (b.key === '__unassigned__') return 1;
+    return a.label.localeCompare(b.label);
+  });
+
+  container.innerHTML = '';
+
+  for (const group of sortedGroups) {
+    group.rows.sort((a, b) => a.id - b.id);
+
+    const groupEl = document.createElement('div');
+    groupEl.className = `saved-embed-group${group.key === '__unassigned__' ? ' is-unassigned' : ''}`;
+
+    const head = document.createElement('div');
+    head.className = 'saved-embed-group-head';
+    head.innerHTML = `
+      <div class="saved-embed-group-title">
+        <strong>${escapeHtml(group.label)}</strong>
+        <span class="saved-embed-group-count">${group.rows.length}</span>
       </div>
     `;
-    div.querySelector('.em-edit-btn').addEventListener('click', () => loadEmbedIntoEditor(row));
-    div.querySelector('.em-repost-btn').addEventListener('click', async () => {
-      try {
-        await apiFetch(`/api/admin/embeds/${row.id}/post`, {
-          method: 'POST',
-          body: JSON.stringify({ repost: true }),
-        });
-        showBanner(`Reposted "${row.name}" to ${chLabel}.`, 'ok');
+
+    if (group.channel && canEdit) {
+      const postGroupBtn = document.createElement('button');
+      postGroupBtn.type = 'button';
+      postGroupBtn.className = 'btn btn-secondary btn-sm';
+      postGroupBtn.textContent = `Post All (${group.rows.length})`;
+      postGroupBtn.addEventListener('click', async () => {
+        if (!window.confirm(`Post all ${group.rows.length} embed(s) to #${group.channel.name}?`)) return;
+        postGroupBtn.disabled = true;
+        try {
+          const res = await apiFetch(`/api/admin/embeds/channel/${group.channel.id}/post-all`, {
+            method: 'POST',
+            body: JSON.stringify({ repost: false }),
+          });
+          const failNote = res.failed?.length ? ` (${res.failed.length} failed)` : '';
+          showBanner(`Posted ${res.posted}/${res.total} embed(s) to #${group.channel.name}.${failNote}`, 'ok');
+          await loadSavedEmbeds();
+        } catch (err) {
+          showBanner(`Post failed: ${err.message}`, 'error');
+        } finally {
+          postGroupBtn.disabled = false;
+        }
+      });
+      head.appendChild(postGroupBtn);
+    }
+
+    groupEl.appendChild(head);
+
+    for (const row of group.rows) {
+      const ch = channelMap.get(row.channel_id) || null;
+      const statusText = !ch
+        ? `Old channel (${row.channel_id})`
+        : row.message_id
+        ? 'Posted in Discord'
+        : 'Ready to post';
+
+      const div = document.createElement('div');
+      div.className = `saved-embed-row${row.id === state.editingEmbedId ? ' active' : ''}`;
+
+      const info = document.createElement('div');
+      info.className = 'saved-embed-info';
+      info.innerHTML = `
+        <strong>${escapeHtml(row.name)}</strong>
+        <div class="subtitle">${escapeHtml(statusText)}</div>
+      `;
+
+      const controls = document.createElement('div');
+      controls.className = 'saved-embed-controls';
+
+      const chSelectWrap = document.createElement('div');
+      chSelectWrap.className = 'saved-embed-ch-picker';
+      const chCombo = createSearchSelect({
+        options: chOptions,
+        value: ch ? ch.id : '',
+        onChange: async (newChId) => {
+          if (!newChId || newChId === row.channel_id) return;
+          try {
+            const res = await apiFetch(`/api/admin/embeds/${row.id}/channel`, {
+              method: 'PATCH',
+              body: JSON.stringify({ channelId: newChId }),
+            });
+            const updated = res.embed;
+            const idx = state.savedEmbeds.findIndex((e) => e.id === row.id);
+            if (idx !== -1 && updated) state.savedEmbeds[idx] = updated;
+            const newCh = channelMap.get(newChId);
+            showBanner(`Moved "${row.name}" to #${newCh ? newCh.name : newChId}.`, 'ok');
+            renderSavedEmbedsList();
+          } catch (err) {
+            showBanner(`Channel update failed: ${err.message}`, 'error');
+            renderSavedEmbedsList();
+          }
+        },
+      });
+      if (!canEdit) chCombo.element.style.pointerEvents = 'none';
+      chSelectWrap.appendChild(chCombo.element);
+
+      const actions = document.createElement('div');
+      actions.className = 'action-row';
+      actions.innerHTML = `
+        <button type="button" class="btn btn-secondary btn-sm em-edit-btn">Edit</button>
+        <button type="button" class="btn btn-secondary btn-sm em-repost-btn"${!ch ? ' disabled' : ''}>${row.message_id ? 'Repost' : 'Post'}</button>
+        <button type="button" class="btn btn-ghost btn-sm em-del-btn">Delete</button>
+      `;
+
+      actions.querySelector('.em-edit-btn').addEventListener('click', () => loadEmbedIntoEditor(row));
+      actions.querySelector('.em-repost-btn').addEventListener('click', async () => {
+        if (!ch) return;
+        try {
+          await apiFetch(`/api/admin/embeds/${row.id}/post`, {
+            method: 'POST',
+            body: JSON.stringify({ repost: Boolean(row.message_id) }),
+          });
+          showBanner(`Posted "${row.name}" to #${ch.name}.`, 'ok');
+          await loadSavedEmbeds();
+        } catch (err) {
+          showBanner(`Post failed: ${err.message}`, 'error');
+        }
+      });
+      actions.querySelector('.em-del-btn').addEventListener('click', async () => {
+        if (!window.confirm(`Delete saved embed "${row.name}"?`)) return;
+        await apiFetch(`/api/admin/embeds/${row.id}`, { method: 'DELETE' });
+        if (state.editingEmbedId === row.id) loadEmbedIntoEditor(null);
         await loadSavedEmbeds();
-      } catch (err) {
-        showBanner(`Repost failed: ${err.message}`, 'error');
-      }
-    });
-    div.querySelector('.em-del-btn').addEventListener('click', async () => {
-      if (!window.confirm(`Delete saved embed "${row.name}"?`)) return;
-      await apiFetch(`/api/admin/embeds/${row.id}`, { method: 'DELETE' });
-      if (state.editingEmbedId === row.id) loadEmbedIntoEditor(null);
-      await loadSavedEmbeds();
-      showBanner('Saved embed deleted.', 'ok');
-    });
-    container.appendChild(div);
+        showBanner('Saved embed deleted.', 'ok');
+      });
+
+      controls.appendChild(chSelectWrap);
+      controls.appendChild(actions);
+      div.appendChild(info);
+      div.appendChild(controls);
+      groupEl.appendChild(div);
+    }
+
+    container.appendChild(groupEl);
   }
 }
 
