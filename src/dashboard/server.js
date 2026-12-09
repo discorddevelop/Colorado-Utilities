@@ -1474,7 +1474,7 @@ export function createDashboardApp(client) {
   app.get('/api/appeal/status', requireAppealUser, async (req, res) => {
     const guild = getTargetGuild(client);
     const config = getConfig();
-    const serverName = config.settings?.serverName || guild?.name || 'Texas State Roleplay';
+    const serverName = config.settings?.serverName || guild?.name || 'Colorado State Roleplay';
     const guildIcon = guild?.iconURL({ size: 128 }) || null;
 
     let isBanned = false;
@@ -1629,7 +1629,7 @@ export function createDashboardApp(client) {
     res.json({
       user: req.transcriptUser,
       accessReason: req.transcriptAccessReason,
-      serverName: config.settings?.serverName || guild?.name || 'Texas State Roleplay',
+      serverName: config.settings?.serverName || guild?.name || 'Colorado State Roleplay',
       guildIcon: guild?.iconURL({ size: 128 }) || null,
     });
   });

@@ -12,7 +12,7 @@ export async function sendMemberDm(
     if (dmCfg.enabled === false) return false;
     if (category && dmCfg[category] === false) return false;
 
-    const serverName = getConfig().settings?.serverName || guild?.name || 'Texas State Roleplay';
+    const serverName = getConfig().settings?.serverName || guild?.name || 'Colorado State Roleplay';
     const iconURL = guild?.iconURL?.({ size: 128 }) || undefined;
 
     const embed = new EmbedBuilder()

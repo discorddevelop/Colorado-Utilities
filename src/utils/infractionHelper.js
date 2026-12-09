@@ -867,7 +867,7 @@ export function buildInfractionEmbed(
 ) {
   const config = getConfig();
   const infCfg = config.settings?.infractions || {};
-  const serverName = config.settings?.serverName || guild?.name || 'Texas State Roleplay';
+  const serverName = config.settings?.serverName || guild?.name || 'Colorado State Roleplay';
   const iconURL = guild?.iconURL({ size: 128 }) || undefined;
 
   const statusUpper = String(status || 'active').toUpperCase();

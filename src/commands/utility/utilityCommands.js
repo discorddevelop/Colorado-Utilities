@@ -35,7 +35,7 @@ export const commands = [
       }
 
       const embed = new EmbedBuilder()
-        .setTitle('Texas Operations Commands')
+        .setTitle('Colorado Utilities Commands')
         .setColor(getBrandColorInt());
 
       if (!grouped.size) {
