@@ -36,6 +36,7 @@ import {
 import { BUILTIN_DOT_COMMAND_LIST } from '../utils/dotCommands.js';
 import { getCurrentStaffRank, STAFF_TEAM_ROLE_ID } from '../utils/staffHierarchy.js';
 import { clearRamMessageCache, getMessageCacheStats, getPersistedMessageCacheStats } from '../utils/messageCache.js';
+import { syncStaffActivityRoster } from '../utils/scheduler.js';
 import {
   getConfig,
   getDevUserId,
@@ -702,6 +703,55 @@ export function createDashboardApp(client) {
     }
   });
 
+  app.post('/api/dev/reset-server-data', requireDev, async (req, res) => {
+    if (!isDatabaseConnected()) {
+      return res.status(503).json({ error: 'Database is not connected.' });
+    }
+    const tablesToReset = [
+      'command_logs',
+      'mod_cases',
+      'role_requests',
+      'tickets',
+      'ticket_messages',
+      'suggestions',
+      'polls',
+      'giveaways',
+      'reminders',
+      'scheduled_announcements',
+      'staff_records',
+      'staff_activity',
+      'member_history',
+      'blacklist',
+      'db_backups',
+      'media_submissions',
+      'staff_infractions',
+      'invite_reviews',
+      'infraction_appeals',
+      'activity_checks',
+      'ban_appeals',
+      'automod_logs',
+      'cached_messages',
+      'investigations',
+      'staff_suspensions',
+      'staff_loas',
+      'afk_status',
+    ];
+
+    try {
+      await query(`TRUNCATE TABLE ${tablesToReset.join(', ')} RESTART IDENTITY`);
+      clearRamMessageCache();
+      const enrolled = await syncStaffActivityRoster(client).catch(() => 0);
+      logInfo(
+        'devApi',
+        `Fresh Server Reset executed by ${req.devUser.username}: cleared ${tablesToReset.length} tables (kept bot_config & saved_embeds), re-enrolled ${enrolled} staff.`
+      );
+      res.json({ ok: true, tablesCleared: tablesToReset.length, staffEnrolled: enrolled });
+    } catch (err) {
+      logError('devApi', err, { route: '/api/dev/reset-server-data' });
+      res.status(500).json({ error: err.message });
+    }
+  });
+
   app.get('/api/dev/logs', requireDev, (req, res) => {
     const level = typeof req.query.level === 'string' ? req.query.level : 'all';
     const search = typeof req.query.search === 'string' ? req.query.search : '';
@@ -1231,10 +1281,16 @@ export function createDashboardApp(client) {
 
       let row;
       if (id) {
+        const prev = await query('SELECT channel_id FROM saved_embeds WHERE id = $1', [id]);
+        const channelChanged = prev.rows[0] && prev.rows[0].channel_id !== channelId;
         const updated = await query(
-          `UPDATE saved_embeds
-           SET name = $1, channel_id = $2, content = $3, embed_data = $4::jsonb, updated_by = $5, updated_at = NOW()
-           WHERE id = $6 RETURNING *`,
+          channelChanged
+            ? `UPDATE saved_embeds
+               SET name = $1, channel_id = $2, message_id = NULL, last_posted_at = NULL, content = $3, embed_data = $4::jsonb, updated_by = $5, updated_at = NOW()
+               WHERE id = $6 RETURNING *`
+            : `UPDATE saved_embeds
+               SET name = $1, channel_id = $2, content = $3, embed_data = $4::jsonb, updated_by = $5, updated_at = NOW()
+               WHERE id = $6 RETURNING *`,
           [name, channelId, content, JSON.stringify(embedData), actor, id]
         );
         row = updated.rows[0];
@@ -1271,6 +1327,54 @@ export function createDashboardApp(client) {
       for (const row of rows.rows) {
         try {
           await publishSavedEmbed(row, true);
+          posted++;
+        } catch (err) {
+          failed.push({ id: row.id, name: row.name, error: err.message });
+        }
+      }
+      res.json({ ok: true, posted, total: rows.rows.length, failed });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.patch('/api/admin/embeds/:id/channel', requireAdmin, async (req, res) => {
+    const perms = await getEffectivePerms(req);
+    if (!perms.embeds?.edit) return res.status(403).json({ error: 'No edit permission for Embed Studio.' });
+    if (!isDatabaseConnected()) return res.status(503).json({ error: 'Database unavailable.' });
+
+    try {
+      const id = Number(req.params.id);
+      const channelId = String(req.body?.channelId || req.body?.channel_id || '').trim();
+      if (!/^\d{17,22}$/.test(channelId)) {
+        return res.status(400).json({ error: 'Select a valid Discord channel.' });
+      }
+      const updated = await query(
+        `UPDATE saved_embeds
+         SET channel_id = $1, message_id = NULL, last_posted_at = NULL, updated_by = $2, updated_at = NOW()
+         WHERE id = $3 RETURNING *`,
+        [channelId, req.adminUser.username, id]
+      );
+      if (!updated.rows[0]) return res.status(404).json({ error: 'Saved embed not found.' });
+      res.json({ ok: true, embed: updated.rows[0] });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.post('/api/admin/embeds/channel/:channelId/post-all', requireAdmin, async (req, res) => {
+    const perms = await getEffectivePerms(req);
+    if (!perms.embeds?.edit) return res.status(403).json({ error: 'No edit permission for Embed Studio.' });
+    if (!isDatabaseConnected()) return res.status(503).json({ error: 'Database unavailable.' });
+
+    try {
+      const channelId = String(req.params.channelId || '').trim();
+      const rows = await query('SELECT * FROM saved_embeds WHERE channel_id = $1 ORDER BY id ASC', [channelId]);
+      let posted = 0;
+      const failed = [];
+      for (const row of rows.rows) {
+        try {
+          await publishSavedEmbed(row, Boolean(req.body?.repost));
           posted++;
         } catch (err) {
           failed.push({ id: row.id, name: row.name, error: err.message });

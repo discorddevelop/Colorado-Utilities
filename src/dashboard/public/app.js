@@ -817,6 +817,24 @@ function bindEvents() {
     loadCleanupRecords();
     loadDbUsage();
   });
+  el('cleanup-reset-all-btn')?.addEventListener('click', async () => {
+    const ok = window.confirm(
+      'FRESH SERVER RESET: This will permanently clear ALL logs, cases, infractions, tickets, transcripts, appeals, LOAs, activity checks, and message cache.\n\nYour Admin Panel settings (bot_config) and Saved Embeds will be KEPT.\n\nProceed?'
+    );
+    if (!ok) return;
+    const btn = el('cleanup-reset-all-btn');
+    btn.disabled = true;
+    try {
+      const res = await apiFetch('/api/dev/reset-server-data', { method: 'POST', body: '{}' });
+      showToast(`Fresh reset complete: cleared ${res.tablesCleared} tables, re-enrolled ${res.staffEnrolled} staff.`);
+      loadCleanupRecords();
+      loadDbUsage();
+    } catch (err) {
+      showToast(`Reset failed: ${err.message}`, 'error');
+    } finally {
+      btn.disabled = false;
+    }
+  });
   el('cleanup-delete-all-btn').addEventListener('click', async () => {
     if (!cleanupState.totalCount) return;
     const category = el('cleanup-category').value;
