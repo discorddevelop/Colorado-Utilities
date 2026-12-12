@@ -7,7 +7,7 @@ import {
 } from 'discord.js';
 import { getConfig } from '../../configStore.js';
 import { isDatabaseConnected, query } from '../../db.js';
-import { getBrandColorInt } from '../../utils/auditLog.js';
+import { getBrandColorInt, sendAuditLog } from '../../utils/auditLog.js';
 import { formatDuration, parseDurationMs } from '../../utils/duration.js';
 
 export const commands = [
@@ -177,6 +177,66 @@ export const commands = [
       );
       return interaction.reply({
         content: `Reminder set for <t:${Math.floor(remindAt.getTime() / 1000)}:R>: "${msg}"`,
+        ephemeral: true,
+      });
+    },
+  },
+  {
+    category: 'Community',
+    defaultAccess: 'staff',
+    data: new SlashCommandBuilder()
+      .setName('verify')
+      .setDescription('Manually verify a member (assigns Verified role and removes Unverified role)')
+      .addUserOption((o) => o.setName('member').setDescription('Member to verify').setRequired(true)),
+    async execute(interaction) {
+      const user = interaction.options.getUser('member', true);
+      const member = await interaction.guild.members.fetch(user.id).catch(() => null);
+      if (!member) {
+        return interaction.reply({ content: 'Member not found in this server.', ephemeral: true });
+      }
+
+      const roles = getConfig().settings?.roles || {};
+      const verifiedRoleId = roles.verified || '';
+      const unverifiedRoleId = roles.unverified || '';
+      if (!verifiedRoleId || !interaction.guild.roles.cache.has(verifiedRoleId)) {
+        return interaction.reply({
+          content: 'Verified role is not configured yet. Set it in the Admin Panel under General & Channels.',
+          ephemeral: true,
+        });
+      }
+
+      const botTop = interaction.guild.members.me?.roles?.highest?.position ?? 0;
+      const verifiedRole = interaction.guild.roles.cache.get(verifiedRoleId);
+      if (verifiedRole.managed || verifiedRole.position >= botTop) {
+        return interaction.reply({
+          content: 'Cannot assign the Verified role because it is managed or above the bot role.',
+          ephemeral: true,
+        });
+      }
+
+      const auditReason = `Manually verified by ${interaction.user.tag}`;
+      if (!member.roles.cache.has(verifiedRoleId)) {
+        await member.roles.add(verifiedRoleId, auditReason);
+      }
+      if (unverifiedRoleId && member.roles.cache.has(unverifiedRoleId)) {
+        const unvRole = interaction.guild.roles.cache.get(unverifiedRoleId);
+        if (unvRole && !unvRole.managed && unvRole.position < botTop) {
+          await member.roles.remove(unverifiedRoleId, auditReason).catch(() => {});
+        }
+      }
+
+      await sendAuditLog(interaction.client, 'memberLogs', {
+        title: 'Member Manually Verified',
+        subType: 'role',
+        fields: [
+          { name: 'Member', value: `<@${user.id}> (${user.tag})`, inline: true },
+          { name: 'Verified By', value: `<@${interaction.user.id}> (${interaction.user.tag})`, inline: true },
+        ],
+        color: 0x10b981,
+      });
+
+      return interaction.reply({
+        content: `Verified <@${user.id}> (${user.tag}).`,
         ephemeral: true,
       });
     },
