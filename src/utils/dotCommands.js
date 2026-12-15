@@ -141,7 +141,7 @@ export function isDotCommandContent(content) {
   return customList.some((c) => c.name?.toLowerCase() === cmdName);
 }
 
-const RANK_ROLE_PATTERN = /^--+\s*(.+?)\s*--+$/;
+const RANK_ROLE_PATTERN = /^(?:--+|──+)\s*(.+?)\s*(?:--+|──+)$/;
 
 export function resolveMemberRank(member, guild) {
   if (!member) return 'Staff';

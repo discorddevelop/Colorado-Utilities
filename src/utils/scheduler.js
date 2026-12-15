@@ -6,7 +6,7 @@ import { sendMemberDm } from './dmNotice.js';
 import { issueInfraction, updatePostedInfractionMessage } from './infractionHelper.js';
 import { finalizeActivityCheck } from './activityCheckHelper.js';
 import { logError, logInfo } from './logger.js';
-import { STAFF_TEAM_ROLE_ID } from './staffHierarchy.js';
+import { isDepartmentPersonnel } from './staffHierarchy.js';
 
 let intervalHandle = null;
 let lastBackupDay = null;
@@ -267,12 +267,12 @@ async function processScheduledAnnouncements(client) {
 export async function syncStaffActivityRoster(client) {
   if (!client?.isReady() || !isDatabaseConnected()) return 0;
   const config = getConfig();
-  const staffRoleId = config.settings?.roles?.staff || STAFF_TEAM_ROLE_ID;
+  const staffRoleId = config.settings?.roles?.staff || '';
   const guild = client.guilds.cache.get(getGuildId());
-  if (!guild || !staffRoleId) return 0;
+  if (!guild) return 0;
 
   await guild.members.fetch().catch(() => {});
-  const staffMembers = guild.members.cache.filter((m) => !m.user.bot && m.roles.cache.has(staffRoleId));
+  const staffMembers = guild.members.cache.filter((m) => !m.user.bot && isDepartmentPersonnel(m, staffRoleId));
   let enrolled = 0;
 
   for (const member of staffMembers.values()) {
@@ -306,7 +306,7 @@ async function processDailyBackupAndInactivity(client) {
 
   const staffCfg = config.settings?.staff || {};
   const infCfg = config.settings?.infractions || {};
-  const staffRoleId = config.settings?.roles?.staff || STAFF_TEAM_ROLE_ID;
+  const staffRoleId = config.settings?.roles?.staff || '';
   const guild = client.guilds.cache.get(getGuildId());
   if (!guild) return;
 

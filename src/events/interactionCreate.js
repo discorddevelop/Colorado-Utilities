@@ -4,7 +4,7 @@ import { isDatabaseConnected, query } from '../db.js';
 import { logError, logWarn } from '../utils/logger.js';
 import { recordCommandLog } from '../utils/commandLogger.js';
 import { checkCommandAccess } from '../utils/permissions.js';
-import { STAFF_TEAM_ROLE_ID } from '../utils/staffHierarchy.js';
+import { isDepartmentPersonnel } from '../utils/staffHierarchy.js';
 import { handleComponentInteraction } from '../handlers/buttonHandler.js';
 
 function extractCommandOptions(interaction) {
@@ -96,8 +96,7 @@ export default {
         durationMs: Date.now() - startedAt,
       });
 
-      const staffRoleId = getConfig().settings?.roles?.staff || STAFF_TEAM_ROLE_ID;
-      if (staffRoleId && interaction.member?.roles?.cache?.has(staffRoleId) && isDatabaseConnected()) {
+      if (isDepartmentPersonnel(interaction.member, getConfig().settings?.roles?.staff) && isDatabaseConnected()) {
         await query(
           `INSERT INTO staff_activity (user_id, commands_count, last_active_at)
            VALUES ($1, 1, NOW())

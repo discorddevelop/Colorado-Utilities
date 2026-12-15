@@ -16,7 +16,7 @@ import { getBrandColorInt } from './auditLog.js';
 import { canManageInfraction } from './infractionHelper.js';
 import { hasRoleOrAbove, isBotAdmin } from './permissions.js';
 
-const DEFAULT_LOA_ROLE_ID = '1580025927578947736';
+const DEFAULT_LOA_ROLE_ID = '1582528749759635597';
 
 export const ACTIVITY_CHECK_STAGES = [
   { value: 'termination', label: 'Termination', style: ButtonStyle.Danger },

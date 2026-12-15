@@ -1,68 +1,70 @@
-export const STAFF_TEAM_ROLE_ID = '1580025927578947738';
+export const STAFF_TEAM_ROLE_ID = '';
+export const LOWEST_PERSONNEL_ROLE_ID = '1582520197191835841';
 
-// Ordered lowest -> highest. Each rank maps to its team divider role and nickname prefix.
+// Ordered lowest -> highest. Each rank maps to its nickname prefix.
 export const STAFF_RANKS = [
-  // Moderation Team
-  { id: '1580025927578947740', name: 'Trial Moderator', prefix: 'TM', teamId: '1580025927578947739', teamName: 'Moderation Team' },
-  { id: '1580025927578947741', name: 'Moderator', prefix: 'M', teamId: '1580025927578947739', teamName: 'Moderation Team' },
-  { id: '1580025927578947742', name: 'Senior Moderator', prefix: 'SM', teamId: '1580025927578947739', teamName: 'Moderation Team' },
-  { id: '1580025927595720854', name: 'Head Moderator', prefix: 'HM', teamId: '1580025927578947739', teamName: 'Moderation Team' },
-
-  // Administration Team
-  { id: '1580025927595720856', name: 'Trial Administrator', prefix: 'TA', teamId: '1580025927595720855', teamName: 'Administration Team' },
-  { id: '1580025927595720857', name: 'Administrator', prefix: 'A', teamId: '1580025927595720855', teamName: 'Administration Team' },
-  { id: '1580025927595720858', name: 'Senior Administrator', prefix: 'SA', teamId: '1580025927595720855', teamName: 'Administration Team' },
-  { id: '1580025927595720860', name: 'Head Administrator', prefix: 'HA', teamId: '1580025927595720855', teamName: 'Administration Team' },
-
-  // Management Team
-  { id: '1580025927595720862', name: 'Trial Management', prefix: 'TMGMT', teamId: '1580025927595720861', teamName: 'Management Team' },
-  { id: '1580025927595720863', name: 'Management', prefix: 'MGMT', teamId: '1580025927595720861', teamName: 'Management Team' },
-  { id: '1580025927641997332', name: 'Senior Management', prefix: 'SMGMT', teamId: '1580025927595720861', teamName: 'Management Team' },
-  { id: '1580025927641997333', name: 'Head of Management', prefix: 'HOM', teamId: '1580025927595720861', teamName: 'Management Team' },
-  { id: '1580025927641997334', name: 'Head of Staff', prefix: 'HOS', teamId: '1580025927595720861', teamName: 'Management Team' },
-
-  // Executive Team
-  { id: '1580025927641997336', name: 'Trial Executive', prefix: 'TE', teamId: '1580025927641997335', teamName: 'Executive Team' },
-  { id: '1580025927641997337', name: 'Executive Management', prefix: 'EMGMT', teamId: '1580025927641997335', teamName: 'Executive Team' },
-  { id: '1580025927641997339', name: 'Executive Director', prefix: 'ED', teamId: '1580025927641997335', teamName: 'Executive Team' },
-
-  // Directive Team
-  { id: '1580025927641997341', name: 'Trial Director', prefix: 'TD', teamId: '1580025927641997340', teamName: 'Directive Team' },
-  { id: '1580025927658897438', name: 'Deputy Director', prefix: 'DD', teamId: '1580025927641997340', teamName: 'Directive Team' },
-  { id: '1580025927658897439', name: 'Director', prefix: 'D', teamId: '1580025927641997340', teamName: 'Directive Team' },
-
-  // Ownership Team
-  { id: '1580025927658897444', name: 'Assistant Owner', prefix: 'AO', teamId: '1580025927658897443', teamName: 'Ownership Team' },
-  { id: '1580025927658897445', name: 'Co-Owner', prefix: 'CO', teamId: '1580025927658897443', teamName: 'Ownership Team' },
-  { id: '1580025927658897446', name: 'Owner', prefix: 'O', teamId: '1580025927658897443', teamName: 'Ownership Team' },
+  { id: '1582520197191835841', name: 'Fire Cadet', prefix: 'CADET', teamId: '', teamName: 'Firefighter Personnel' },
+  { id: '1582520192481890499', name: 'Probationary Firefighter', prefix: 'PFF', teamId: '', teamName: 'Firefighter Personnel' },
+  { id: '1582520189621117028', name: 'Firefighter', prefix: 'FF', teamId: '', teamName: 'Firefighter Personnel' },
+  { id: '1582520152946114570', name: 'Lieutenant', prefix: 'LT', teamId: '', teamName: 'Company Officers' },
+  { id: '1582520149959778325', name: 'Captain', prefix: 'CAPT', teamId: '', teamName: 'Company Officers' },
+  { id: '1582520147975995563', name: 'Battalion Chief', prefix: 'BC', teamId: '', teamName: 'Department Command' },
+  { id: '1582520142217084958', name: 'Deputy Fire Chief', prefix: 'DFC', teamId: '', teamName: 'Department Command' },
+  { id: '1582520140468330536', name: 'Fire Chief', prefix: 'FC', teamId: '', teamName: 'Department Command' },
+  { id: '1582526885949083833', name: 'Director', prefix: 'DIR', teamId: '', teamName: 'Department Command' },
+  { id: '1582520138618380348', name: 'Chief of Staff', prefix: 'COS', teamId: '', teamName: 'Executive Commission' },
+  { id: '1582520136374558822', name: 'Assistant Fire Commissioner', prefix: 'ACOMM', teamId: '', teamName: 'Executive Commission' },
+  { id: '1582520131844575357', name: 'Deputy Fire Commissioner', prefix: 'DCOMM', teamId: '', teamName: 'Executive Commission' },
+  { id: '1582520129638629378', name: 'Fire Commissioner', prefix: 'COMM', teamId: '', teamName: 'Executive Commission' },
 ];
 
 export const STAFF_RANK_IDS = new Set(STAFF_RANKS.map((r) => r.id));
-export const STAFF_TEAM_ROLE_IDS = new Set(STAFF_RANKS.map((r) => r.teamId));
+export const STAFF_TEAM_ROLE_IDS = new Set(STAFF_RANKS.map((r) => r.teamId).filter(Boolean));
 
 export const KNOWN_STAFF_PREFIXES = new Set([
   ...STAFF_RANKS.map((r) => r.prefix.toUpperCase()),
-  'TMOD',
-  'MOD',
-  'SMOD',
-  'AHOM',
-  'AHOMOD',
-  'HOMOD',
-  'TADMIN',
-  'ADMIN',
-  'SADMIN',
-  'ALOA',
-  'LOA',
-  'HOMGMT',
-  'HMGMT',
-  'TEXEC',
-  'EXEC',
-  'COED',
-  'CO-ED',
-  'TDIR',
-  'DIR',
-  'CO-O',
+  'PROB',
+  'CDT',
+  'CPT',
+  'CHIEF',
+  'DIV',
+  'DC',
+  'AFC',
+  'FCM',
+  'DFCM',
+  'AFCM',
+  'TM',
+  'M',
+  'SM',
+  'HM',
+  'TA',
+  'A',
+  'SA',
+  'HA',
+  'TMGMT',
+  'MGMT',
+  'SMGMT',
+  'HOM',
+  'HOS',
+  'TE',
+  'EMGMT',
+  'ED',
+  'TD',
+  'DD',
+  'D',
+  'AO',
+  'CO',
+  'O',
 ]);
+
+export function isDepartmentPersonnel(member, configuredStaffRoleId = '') {
+  if (!member?.roles?.cache) return false;
+  if (configuredStaffRoleId && member.roles.cache.has(configuredStaffRoleId)) return true;
+  for (const rId of STAFF_RANK_IDS) {
+    if (member.roles.cache.has(rId)) return true;
+  }
+  return false;
+}
 
 export function buildStaffNickname(currentDisplayName, targetPrefix) {
   const raw = String(currentDisplayName || '').trim();
@@ -92,7 +94,7 @@ export function buildStaffNickname(currentDisplayName, targetPrefix) {
   return next.slice(0, 32).trim();
 }
 
-export async function syncMemberStaffNickname(guild, member, targetRank, auditReason = 'Staff rank nickname sync') {
+export async function syncMemberStaffNickname(guild, member, targetRank, auditReason = 'Department rank nickname sync') {
   const currentName = member.nickname || member.user.globalName || member.user.username;
   const targetPrefix = targetRank?.prefix || null;
   const nextNick = buildStaffNickname(currentName, targetPrefix);
@@ -171,13 +173,13 @@ export function filterRankAutocompleteChoices(ranks, queryText = '') {
 
   const filtered = tokens.length
     ? ranks.filter((r) => {
-        const hay = `${r.name} ${r.teamName} ${r.id}`.toLowerCase();
+        const hay = `${r.name} ${r.prefix} ${r.teamName} ${r.id}`.toLowerCase();
         return tokens.every((t) => hay.includes(t));
       })
     : ranks;
 
   return filtered.slice(0, 25).map((r) => ({
-    name: `${r.name} (${r.teamName})`.slice(0, 100),
+    name: `${r.name} [${r.prefix}]`.slice(0, 100),
     value: r.id,
   }));
 }
@@ -195,9 +197,8 @@ export async function applyStaffRankChange(guild, member, targetRank, actorUser,
   const current = getCurrentStaffRank(member);
   const auditReason = `${direction === 'demote' ? 'Demoted' : 'Promoted'} by ${actorUser.tag}: ${reason}`;
   const teamNeedsUpdate =
-    !current ||
-    current.rank.teamId !== targetRank.teamId ||
-    !member.roles.cache.has(targetRank.teamId);
+    Boolean(targetRank.teamId) &&
+    (!current || current.rank.teamId !== targetRank.teamId || !member.roles.cache.has(targetRank.teamId));
 
   const toRemove = [];
   for (const rId of STAFF_RANK_IDS) {
@@ -218,9 +219,7 @@ export async function applyStaffRankChange(guild, member, targetRank, actorUser,
   }
 
   const toAdd = [];
-  const candidateAdds = teamNeedsUpdate
-    ? [targetRank.id, targetRank.teamId, STAFF_TEAM_ROLE_ID]
-    : [targetRank.id, STAFF_TEAM_ROLE_ID];
+  const candidateAdds = [targetRank.id, ...(teamNeedsUpdate ? [targetRank.teamId] : []), STAFF_TEAM_ROLE_ID].filter(Boolean);
   for (const addId of candidateAdds) {
     if (!addId || member.roles.cache.has(addId)) continue;
     const r = guild.roles.cache.get(addId);

@@ -34,7 +34,7 @@ import {
   sanitizeEmbedData,
 } from '../utils/embedBuilder.js';
 import { BUILTIN_DOT_COMMAND_LIST } from '../utils/dotCommands.js';
-import { getCurrentStaffRank, STAFF_TEAM_ROLE_ID } from '../utils/staffHierarchy.js';
+import { getCurrentStaffRank, isDepartmentPersonnel } from '../utils/staffHierarchy.js';
 import { clearRamMessageCache, getMessageCacheStats, getPersistedMessageCacheStats } from '../utils/messageCache.js';
 import { syncStaffActivityRoster } from '../utils/scheduler.js';
 import {
@@ -1011,7 +1011,7 @@ export function createDashboardApp(client) {
       const config = getConfig();
       const staffCfg = config.settings?.staff || {};
       const infCfg = config.settings?.infractions || {};
-      const staffRoleId = config.settings?.roles?.staff || STAFF_TEAM_ROLE_ID;
+      const staffRoleId = config.settings?.roles?.staff || '';
       const inactivityDays = Math.max(1, Number(staffCfg.inactivityDays) || 7);
       const thresholdMs = inactivityDays * 24 * 60 * 60 * 1000;
 
@@ -1020,7 +1020,7 @@ export function createDashboardApp(client) {
       }
 
       const staffMembers = Array.from(guild.members.cache.values()).filter(
-        (m) => !m.user.bot && (!staffRoleId || m.roles.cache.has(staffRoleId))
+        (m) => !m.user.bot && isDepartmentPersonnel(m, staffRoleId)
       );
 
       const activityMap = new Map();

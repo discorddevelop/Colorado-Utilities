@@ -20,7 +20,7 @@ import { getBrandColorInt, sendAuditLog } from './auditLog.js';
 import { sendMemberDm } from './dmNotice.js';
 import { parseDurationMs } from './duration.js';
 import { hasRoleOrAbove, isBotAdmin } from './permissions.js';
-import { STAFF_TEAM_ROLE_ID, syncMemberStaffNickname } from './staffHierarchy.js';
+import { LOWEST_PERSONNEL_ROLE_ID, STAFF_TEAM_ROLE_ID, syncMemberStaffNickname } from './staffHierarchy.js';
 
 const pendingDrafts = new Map();
 const DRAFT_TTL_MS = 30 * 60 * 1000;
@@ -635,7 +635,7 @@ export function collectRemovableStaffRoles(guild, member) {
   const infCfg = config.settings?.infractions || {};
   const botHighestPos = guild.members.me?.roles?.highest?.position ?? 0;
 
-  const thresholdRoleId = infCfg.removeAboveRoleId || config.settings?.roles?.staff || STAFF_TEAM_ROLE_ID;
+  const thresholdRoleId = infCfg.removeAboveRoleId || config.settings?.roles?.staff || LOWEST_PERSONNEL_ROLE_ID;
   if (thresholdRoleId && guild.roles.cache.has(thresholdRoleId)) {
     const thresholdPos = guild.roles.cache.get(thresholdRoleId).position;
     return member.roles.cache

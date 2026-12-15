@@ -330,12 +330,12 @@ export function createDefaultConfig() {
         hierarchyRoleIds: [],
         inactivityDays: 7,
         inactivityChannelId: '',
-        loaRoleId: '1580025927578947736',
+        loaRoleId: '1582528749759635597',
         loaApproverMinRoleId: '',
         loaApprovalsChannelId: '',
         activityCheckChannelId: '',
         activityCheckApproverMinRoleId: '',
-        retiredRoleId: '1580025927549853791',
+        retiredRoleId: '1582523214184058903',
       },
       backups: {
         autoDaily: true,
@@ -387,10 +387,10 @@ export function createDefaultConfig() {
         uiCategoryId: '',
         investigatorRoleId: '',
         removeAboveRoleId: '',
-        uiRoleId: '1580025927549853794',
-        suspensionRoleId: '1580025927549853793',
-        terminationRoleId: '1580025927549853795',
-        blacklistRoleId: '1580025927578947734',
+        uiRoleId: '1582527899548917922',
+        suspensionRoleId: '1582527737107714069',
+        terminationRoleId: '1582527803159744623',
+        blacklistRoleId: '1582527842162446396',
         maxWarnings: 3,
         maxStrikes: 3,
         uiTitle: 'Under Investigation',
@@ -485,6 +485,32 @@ export async function loadConfig() {
           state.settings?.welcome?.title === 'Welcome to Colorado State Roleplay'
         ) {
           state.settings.welcome.title = 'Welcome to South Metro Fire Rescue';
+          dirty = true;
+        }
+        const roleMigrations = [
+          ['staff', 'loaRoleId', '1580025927578947736', '1582528749759635597'],
+          ['staff', 'retiredRoleId', '1580025927549853791', '1582523214184058903'],
+          ['infractions', 'uiRoleId', '1580025927549853794', '1582527899548917922'],
+          ['infractions', 'suspensionRoleId', '1580025927549853793', '1582527737107714069'],
+          ['infractions', 'terminationRoleId', '1580025927549853795', '1582527803159744623'],
+          ['infractions', 'blacklistRoleId', '1580025927578947734', '1582527842162446396'],
+        ];
+        for (const [sec, key, oldId, newId] of roleMigrations) {
+          if (state.settings?.[sec]?.[key] === oldId || !state.settings?.[sec]?.[key]) {
+            state.settings[sec][key] = newId;
+            dirty = true;
+          }
+        }
+        if (state.settings?.roles?.staff === '1580025927578947738') {
+          state.settings.roles.staff = '';
+          dirty = true;
+        }
+        if (!state.settings?.verification?.verifiedRoleId || state.settings.verification.verifiedRoleId === '1580025927377879155') {
+          state.settings.verification.verifiedRoleId = '1582523207863377950';
+          dirty = true;
+        }
+        if (!state.settings?.verification?.unverifiedRoleId || state.settings.verification.unverifiedRoleId === '1580025927377879154') {
+          state.settings.verification.unverifiedRoleId = '1582528657556119583';
           dirty = true;
         }
         if (dirty) {

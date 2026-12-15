@@ -5,7 +5,7 @@ import { runMessageAutomod } from '../utils/automod.js';
 import { handleAfkOnMessage } from '../utils/afkHelper.js';
 import { handleDotCommand } from '../utils/dotCommands.js';
 import { cacheMessage } from '../utils/messageCache.js';
-import { STAFF_TEAM_ROLE_ID } from '../utils/staffHierarchy.js';
+import { isDepartmentPersonnel } from '../utils/staffHierarchy.js';
 import { cacheTicketMediaAttachment, isTicketChannel, mirrorMediaToTicketArchive } from '../utils/ticketHelper.js';
 
 export default {
@@ -40,8 +40,7 @@ export default {
       }
     }
 
-    const staffRoleId = settings.roles?.staff || STAFF_TEAM_ROLE_ID;
-    if (staffRoleId && message.member?.roles?.cache?.has(staffRoleId) && isDatabaseConnected()) {
+    if (isDepartmentPersonnel(message.member, settings.roles?.staff) && isDatabaseConnected()) {
       await query(
         `INSERT INTO staff_activity (user_id, messages_count, last_active_at)
          VALUES ($1, 1, NOW())

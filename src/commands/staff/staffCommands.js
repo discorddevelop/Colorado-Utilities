@@ -408,16 +408,15 @@ export const commands = [
       const configuredRetiredId = config.settings?.staff?.retiredRoleId || '';
       const retiredRole =
         (configuredRetiredId ? interaction.guild.roles.cache.get(configuredRetiredId) : null) ||
-        interaction.guild.roles.cache.find((r) => /^retired\s*staff$/i.test(r.name.trim())) ||
-        interaction.guild.roles.cache.find((r) => /retired.*staff/i.test(r.name));
+        interaction.guild.roles.cache.get('1582523214184058903') ||
+        interaction.guild.roles.cache.find((r) => /^(veteran\s*member|retired\s*staff)$/i.test(r.name.trim()));
 
       const candidateIds = new Set([
         ...collectRemovableStaffRoles(interaction.guild, member),
         ...STAFF_RANK_IDS,
         ...STAFF_TEAM_ROLE_IDS,
         STAFF_TEAM_ROLE_ID,
-        '1580025927578947737',
-        '1580025927578947736',
+        '1582528749759635597',
         config.settings?.roles?.staff,
         config.settings?.roles?.moderator,
         config.settings?.staff?.loaRoleId,
