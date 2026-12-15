@@ -1,6 +1,10 @@
-import { AutoModerationRuleTriggerType } from 'discord.js';
+import {
+  AutoModerationActionType,
+  AutoModerationRuleEventType,
+  AutoModerationRuleTriggerType,
+} from 'discord.js';
 import { APP_CONFIG } from '../config.js';
-import { DEFAULT_DISCORD_AUTOMOD_RULES, DEFAULT_WARN_ESCALATION, getConfig } from '../configStore.js';
+import { DEFAULT_DISCORD_AUTOMOD_RULES, DEFAULT_WARN_ESCALATION, getConfig, updateSettings } from '../configStore.js';
 import { isDatabaseConnected, query } from '../db.js';
 import { sendAuditLog } from './auditLog.js';
 import { sendMemberDm } from './dmNotice.js';
@@ -372,4 +376,91 @@ export async function handleDiscordAutoModExecution(execution) {
       ...(content ? [{ name: 'Message Content', value: content.slice(0, 1000), inline: false }] : []),
     ],
   });
+}
+
+export async function syncDiscordAutoModRules(guild) {
+  if (!guild) throw new Error('Target guild is unavailable.');
+  const config = getConfig();
+  const automodCfg = config.settings?.automod || {};
+  const rules =
+    Array.isArray(automodCfg.discordRules) && automodCfg.discordRules.length
+      ? automodCfg.discordRules.map((r) => ({ ...r }))
+      : DEFAULT_DISCORD_AUTOMOD_RULES.map((r) => ({ ...r }));
+
+  const existing = await guild.autoModerationRules.fetch().catch(() => new Map());
+  const alertChannelId = config.settings?.channels?.modLogs || config.settings?.channels?.logs || '';
+  const results = [];
+  let configChanged = false;
+
+  for (const rule of rules) {
+    const blockedWords = (Array.isArray(rule.blockedWords) ? rule.blockedWords : []).slice(0, 1000);
+    const regexPatterns = (Array.isArray(rule.regexPatterns) ? rule.regexPatterns : []).slice(0, 10);
+    const allowedWords = (Array.isArray(rule.allowedWords) ? rule.allowedWords : []).slice(0, 100);
+
+    if (!blockedWords.length && !regexPatterns.length) {
+      results.push({ key: rule.key, label: rule.label, status: 'skipped', detail: 'No blocked words or regex patterns' });
+      continue;
+    }
+
+    const isProfile = rule.key === 'member_profile';
+    const triggerType = isProfile ? AutoModerationRuleTriggerType.MemberProfile : AutoModerationRuleTriggerType.Keyword;
+    const eventType = isProfile ? AutoModerationRuleEventType.MemberUpdate : AutoModerationRuleEventType.MessageSend;
+
+    const actions = isProfile
+      ? [{ type: AutoModerationActionType.BlockMemberInteraction }]
+      : [
+          { type: AutoModerationActionType.BlockMessage },
+          ...(alertChannelId && guild.channels.cache.has(alertChannelId)
+            ? [{ type: AutoModerationActionType.SendAlertMessage, metadata: { channel: alertChannelId } }]
+            : []),
+        ];
+
+    const payload = {
+      name: String(rule.label || rule.key).slice(0, 100),
+      eventType,
+      triggerType,
+      triggerMetadata: {
+        keywordFilter: blockedWords,
+        regexPatterns,
+        allowList: allowedWords,
+      },
+      actions,
+      enabled: rule.enabled !== false,
+    };
+
+    try {
+      let target =
+        (rule.discordRuleId && existing.get(rule.discordRuleId)) ||
+        Array.from(existing.values()).find(
+          (r) => r.name.toLowerCase() === payload.name.toLowerCase() && r.triggerType === triggerType
+        );
+
+      if (target) {
+        await target.edit({
+          name: payload.name,
+          triggerMetadata: payload.triggerMetadata,
+          actions: payload.actions,
+          enabled: payload.enabled,
+        });
+        if (rule.discordRuleId !== target.id) {
+          rule.discordRuleId = target.id;
+          configChanged = true;
+        }
+        results.push({ key: rule.key, label: rule.label, status: 'updated', id: target.id });
+      } else {
+        const created = await guild.autoModerationRules.create(payload);
+        rule.discordRuleId = created.id;
+        configChanged = true;
+        results.push({ key: rule.key, label: rule.label, status: 'created', id: created.id });
+      }
+    } catch (err) {
+      results.push({ key: rule.key, label: rule.label, status: 'error', detail: err.message });
+    }
+  }
+
+  if (configChanged) {
+    await updateSettings({ automod: { ...automodCfg, discordRules: rules } }).catch(() => {});
+  }
+
+  return results;
 }

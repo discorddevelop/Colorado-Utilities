@@ -855,6 +855,16 @@ export async function updateSettings(patch, actorLabel = 'admin') {
                 .split(',')
                 .map((s) => s.trim())
                 .filter(Boolean);
+          const parseWordList = (val, maxLen) =>
+            (Array.isArray(val) ? val : String(val || '').split(/[\n,]+/))
+              .map((s) => String(s || '').trim())
+              .filter(Boolean)
+              .slice(0, maxLen);
+          const parseRegexList = (val) =>
+            (Array.isArray(val) ? val : String(val || '').split(/\r?\n/))
+              .map((s) => String(s || '').trim())
+              .filter(Boolean)
+              .slice(0, 10);
           return {
             key: String(r?.key || fallback.key || `rule_${idx + 1}`).trim().slice(0, 48),
             label: String(r?.label || fallback.label || `Rule ${idx + 1}`).trim().slice(0, 80),
@@ -864,6 +874,9 @@ export async function updateSettings(patch, actorLabel = 'admin') {
             mode: validModes.has(r?.mode) ? r.mode : fallback.mode || 'log_only',
             timeoutMinutes: Math.min(Math.max(Number(r?.timeoutMinutes) || 60, 1), 40320),
             dmMessage: String(r?.dmMessage ?? fallback.dmMessage ?? '').trim().slice(0, 1000),
+            blockedWords: parseWordList(r?.blockedWords ?? fallback.blockedWords, 1000),
+            regexPatterns: parseRegexList(r?.regexPatterns ?? fallback.regexPatterns),
+            allowedWords: parseWordList(r?.allowedWords ?? fallback.allowedWords, 100),
           };
         })
       : state.settings?.automod?.discordRules || DEFAULT_DISCORD_AUTOMOD_RULES;

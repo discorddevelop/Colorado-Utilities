@@ -34,6 +34,7 @@ import {
   sanitizeEmbedData,
 } from '../utils/embedBuilder.js';
 import { BUILTIN_DOT_COMMAND_LIST } from '../utils/dotCommands.js';
+import { syncDiscordAutoModRules } from '../utils/discordAutomod.js';
 import { getCurrentStaffRank, isDepartmentPersonnel } from '../utils/staffHierarchy.js';
 import { clearRamMessageCache, getMessageCacheStats, getPersistedMessageCacheStats } from '../utils/messageCache.js';
 import { syncStaffActivityRoster } from '../utils/scheduler.js';
@@ -1170,6 +1171,21 @@ export function createDashboardApp(client) {
       res.json({ rules });
     } catch (err) {
       res.json({ rules: [], error: err.message });
+    }
+  });
+
+  app.post('/api/admin/discord-automod-sync', requireAdmin, async (req, res) => {
+    const perms = await getEffectivePerms(req);
+    if (!perms.automod?.edit) {
+      return res.status(403).json({ error: 'No edit permission for Automod.' });
+    }
+    const guild = getTargetGuild(client);
+    if (!guild) return res.status(404).json({ error: 'Target guild not found.' });
+    try {
+      const results = await syncDiscordAutoModRules(guild);
+      res.json({ ok: true, results });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
     }
   });
 
