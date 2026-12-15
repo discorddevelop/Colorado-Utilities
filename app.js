@@ -662,7 +662,7 @@ function renderDotCommands(focusLastCustom = false) {
 
 function hydrateSettingsForm() {
   const s = state.settings || {};
-  el('setting-server-name').value = s.serverName || 'Colorado State Roleplay';
+  el('setting-server-name').value = s.serverName || 'South Metro Fire Rescue';
   el('setting-prefix').value = s.prefix || '.';
   el('setting-invite-url').value = s.inviteUrl || '';
   const color = s.brandColor || '#00a1d8';

@@ -507,7 +507,7 @@ async function init() {
     if (!me || !me.user) {
       throw new Error('Bot API is still updating. Refresh this page in a few seconds.');
     }
-    el('server-name').textContent = me.serverName || 'Colorado State Roleplay';
+    el('server-name').textContent = me.serverName || 'South Metro Fire Rescue';
     el('access-badge').textContent = me.accessReason || 'Authorized';
     if (me.guildIcon) {
       el('guild-icon').src = me.guildIcon;
