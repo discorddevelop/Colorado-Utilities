@@ -579,6 +579,56 @@ export async function loadConfig() {
             dirty = true;
           }
         }
+        if (!state.settings._smfrChannelsLinked) {
+          state.settings.channels = {
+            ...(state.settings.channels || {}),
+            logs: '1582543553916182609',
+            modLogs: '1582543555958677558',
+            deletedMediaLogs: '1582543560203309196',
+            announcements: '1582543459154395309',
+            suggestions: '1582543475356999832',
+            promotions: '1582543501659218073',
+          };
+          state.settings.welcome = { ...(state.settings.welcome || {}), channelId: '1582543448962109562' };
+          state.settings.tickets = {
+            ...(state.settings.tickets || {}),
+            categoryId: '1582543548392284412',
+            transcriptChannelId: '1582543561566724358',
+            staffRoleId: ROLE_LIEUTENANT,
+            transcriptViewerRoleId: ROLE_BATTALION_CHIEF,
+          };
+          state.settings.staff = {
+            ...(state.settings.staff || {}),
+            inactivityChannelId: '1582543541664489512',
+            loaApproverMinRoleId: ROLE_BATTALION_CHIEF,
+            loaApprovalsChannelId: '1582543541664489512',
+            activityCheckChannelId: '1582543506834989116',
+            activityCheckApproverMinRoleId: ROLE_BATTALION_CHIEF,
+          };
+          state.settings.media = {
+            ...(state.settings.media || {}),
+            mediaTeamRoleId: '1582523035699912734',
+            managementMinRoleId: ROLE_BATTALION_CHIEF,
+            approverMinRoleId: ROLE_BATTALION_CHIEF,
+            approvalsChannelId: '1582543541664489512',
+            showcaseChannelId: '1582543472127123476',
+          };
+          state.settings.infractions = {
+            ...(state.settings.infractions || {}),
+            channelId: '1582543504956071999',
+            approvalsChannelId: '1582543541664489512',
+            approverMinRoleId: ROLE_BATTALION_CHIEF,
+            uiCategoryId: '1582543550032121976',
+            investigatorRoleId: '1582520235116859502',
+          };
+          state.settings.roleRequests = {
+            ...(state.settings.roleRequests || {}),
+            channelId: '1582543541664489512',
+            approverMinRoleId: ROLE_BATTALION_CHIEF,
+          };
+          state.settings._smfrChannelsLinked = true;
+          dirty = true;
+        }
         if (dirty) {
           await persist().catch(() => {});
         }
