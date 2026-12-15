@@ -283,6 +283,7 @@ export function createDefaultConfig() {
         verification: '',
         suggestions: '',
         announcements: '',
+        honeypot: '1582544930335625217',
       },
       roles: {
         staff: '',
@@ -578,6 +579,10 @@ export async function loadConfig() {
             state.commandPermissions[cmdName] = { ...rule };
             dirty = true;
           }
+        }
+        if (!state.settings?.channels?.honeypot) {
+          state.settings.channels = { ...(state.settings.channels || {}), honeypot: '1582544930335625217' };
+          dirty = true;
         }
         if (!state.settings._smfrChannelsLinked) {
           state.settings.channels = {

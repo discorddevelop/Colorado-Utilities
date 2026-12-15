@@ -1,12 +1,18 @@
 import { Events } from 'discord.js';
+import { APP_CONFIG } from '../config.js';
 import { getConfig } from '../configStore.js';
 import { isDatabaseConnected, query } from '../db.js';
+import { sendAuditLog } from '../utils/auditLog.js';
 import { runMessageAutomod } from '../utils/automod.js';
 import { handleAfkOnMessage } from '../utils/afkHelper.js';
+import { sendMemberDm } from '../utils/dmNotice.js';
 import { handleDotCommand } from '../utils/dotCommands.js';
 import { cacheMessage } from '../utils/messageCache.js';
+import { hasRoleOrAbove, isBotAdmin } from '../utils/permissions.js';
 import { isDepartmentPersonnel } from '../utils/staffHierarchy.js';
 import { cacheTicketMediaAttachment, isTicketChannel, mirrorMediaToTicketArchive } from '../utils/ticketHelper.js';
+
+const HONEYPOT_EXEMPT_MIN_ROLE_ID = '1582520140468330536'; // Fire Chief & above
 
 export default {
   name: Events.MessageCreate,
@@ -20,6 +26,42 @@ export default {
 
     const config = getConfig();
     const settings = config.settings || {};
+
+    const honeypotId = settings.channels?.honeypot;
+    if (honeypotId && message.channel.id === honeypotId) {
+      const member = message.member || (await message.guild.members.fetch(message.author.id).catch(() => null));
+      const exempt =
+        message.author.id === message.guild.ownerId ||
+        isBotAdmin(member || message.author.id, message.guild) ||
+        (member && hasRoleOrAbove(member, HONEYPOT_EXEMPT_MIN_ROLE_ID));
+      if (!exempt) {
+        await message.delete().catch(() => {});
+        const appealBase = (APP_CONFIG.adminPagesUrls?.[0] || '').replace(/\/+$/, '');
+        const appealLine = appealBase ? `\n\nIf this was a mistake, submit an appeal here: ${appealBase}/appeal` : '';
+        await sendMemberDm(message.guild, message.author, {
+          title: 'Automatically Banned (Anti-Bot Honeypot)',
+          description: `You were automatically banned from **${message.guild.name}** for messaging in the **#do-not-type** anti-bot honeypot channel.${appealLine}`,
+          color: 0xdc2626,
+        }).catch(() => {});
+        await message.guild.members
+          .ban(message.author.id, {
+            deleteMessageSeconds: 3600,
+            reason: 'Triggered #do-not-type anti-bot honeypot',
+          })
+          .catch(() => {});
+        await sendAuditLog(message.guild, {
+          title: 'Honeypot Auto-Ban Triggered',
+          color: 0xdc2626,
+          useModChannel: true,
+          fields: [
+            { name: 'User', value: `${message.author.tag} (${message.author.id})`, inline: true },
+            { name: 'Channel', value: `<#${honeypotId}>`, inline: true },
+            { name: 'Message', value: (message.content || '(attachment / empty)').slice(0, 1000), inline: false },
+          ],
+        }).catch(() => {});
+        return;
+      }
+    }
 
     if (isTicketChannel(message.channel)) {
       if (message.attachments.size > 0) {
