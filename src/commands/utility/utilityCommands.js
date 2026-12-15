@@ -35,7 +35,7 @@ export const commands = [
       }
 
       const embed = new EmbedBuilder()
-        .setTitle('Colorado Utilities Commands')
+        .setTitle('South Metro Fire Rescue Commands')
         .setColor(getBrandColorInt());
 
       if (!grouped.size) {

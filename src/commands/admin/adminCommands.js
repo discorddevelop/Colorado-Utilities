@@ -93,7 +93,7 @@ export const commands = [
       const m = await getSystemMetrics(interaction.client);
       const mins = Math.floor(m.process.uptimeSeconds / 60);
       const embed = new EmbedBuilder()
-        .setTitle('Colorado Utilities Status')
+        .setTitle('South Metro Fire Rescue Status')
         .setColor(getBrandColorInt())
         .addFields(
           { name: 'Gateway Ping', value: `${m.discord.wsPingMs ?? '-'} ms`, inline: true },
@@ -115,7 +115,7 @@ export const commands = [
       .setName('bot-restart')
       .setDescription('Restart the bot container (developer only)'),
     async execute(interaction) {
-      await interaction.reply({ content: 'Restarting Colorado Utilities container now...', ephemeral: true });
+      await interaction.reply({ content: 'Restarting South Metro Fire Rescue container now...', ephemeral: true });
       setTimeout(() => process.exit(0), 1000);
     },
   },

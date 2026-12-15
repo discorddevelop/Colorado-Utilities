@@ -44,7 +44,7 @@ client.on('warn', (info) => {
 });
 
 async function bootstrap() {
-  logInfo('bootstrap', 'Starting Texas Operations...');
+  logInfo('bootstrap', 'Starting South Metro Fire Rescue...');
   await loadConfig();
 
   // Start HTTP server immediately so Northflank health checks pass right away

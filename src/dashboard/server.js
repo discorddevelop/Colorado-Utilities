@@ -122,7 +122,7 @@ export function createDashboardApp(client) {
   app.get('/health', (_req, res) => {
     res.json({
       ok: true,
-      service: 'texas-operations',
+      service: 'south-metro-fire-rescue',
       botReady: Boolean(client?.isReady()),
       uptimeSeconds: Math.floor(process.uptime()),
     });
@@ -1474,7 +1474,7 @@ export function createDashboardApp(client) {
   app.get('/api/appeal/status', requireAppealUser, async (req, res) => {
     const guild = getTargetGuild(client);
     const config = getConfig();
-    const serverName = config.settings?.serverName || guild?.name || 'Colorado State Roleplay';
+    const serverName = config.settings?.serverName || guild?.name || 'South Metro Fire Rescue';
     const guildIcon = guild?.iconURL({ size: 128 }) || null;
 
     let isBanned = false;
@@ -1629,7 +1629,7 @@ export function createDashboardApp(client) {
     res.json({
       user: req.transcriptUser,
       accessReason: req.transcriptAccessReason,
-      serverName: config.settings?.serverName || guild?.name || 'Colorado State Roleplay',
+      serverName: config.settings?.serverName || guild?.name || 'South Metro Fire Rescue',
       guildIcon: guild?.iconURL({ size: 128 }) || null,
     });
   });

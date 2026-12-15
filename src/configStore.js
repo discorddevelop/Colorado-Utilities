@@ -201,7 +201,7 @@ export function createDefaultConfig() {
       reason: 'Scheduled bot maintenance.',
     },
     settings: {
-      serverName: 'Colorado State Roleplay',
+      serverName: 'South Metro Fire Rescue',
       brandColor: '#00a1d8',
       prefix: '.',
       inviteUrl: '',
@@ -235,7 +235,7 @@ export function createDefaultConfig() {
       },
       welcome: {
         enabled: false,
-        title: 'Welcome to Colorado State Roleplay',
+        title: 'Welcome to South Metro Fire Rescue',
         message: 'Welcome {user} to {server}. Read the rules and verify to get started.',
         goodbyeEnabled: false,
         goodbyeMessage: '{user} has left {server}.',
@@ -476,12 +476,15 @@ export async function loadConfig() {
           state.guildId = DEFAULT_GUILD_ID;
           dirty = true;
         }
-        if (state.settings?.serverName === 'Texas State Roleplay') {
-          state.settings.serverName = 'Colorado State Roleplay';
+        if (state.settings?.serverName === 'Texas State Roleplay' || state.settings?.serverName === 'Colorado State Roleplay') {
+          state.settings.serverName = 'South Metro Fire Rescue';
           dirty = true;
         }
-        if (state.settings?.welcome?.title === 'Welcome to Texas State Roleplay') {
-          state.settings.welcome.title = 'Welcome to Colorado State Roleplay';
+        if (
+          state.settings?.welcome?.title === 'Welcome to Texas State Roleplay' ||
+          state.settings?.welcome?.title === 'Welcome to Colorado State Roleplay'
+        ) {
+          state.settings.welcome.title = 'Welcome to South Metro Fire Rescue';
           dirty = true;
         }
         if (dirty) {
@@ -640,7 +643,7 @@ export async function updateSettings(patch, actorLabel = 'admin') {
   const sanitized = {};
 
   if (typeof patch.serverName === 'string') {
-    sanitized.serverName = patch.serverName.trim().slice(0, 80) || 'Colorado State Roleplay';
+    sanitized.serverName = patch.serverName.trim().slice(0, 80) || 'South Metro Fire Rescue';
   }
   if (typeof patch.brandColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(patch.brandColor.trim())) {
     sanitized.brandColor = patch.brandColor.trim();
@@ -669,7 +672,7 @@ export async function updateSettings(patch, actorLabel = 'admin') {
   if (patch.welcome && typeof patch.welcome === 'object') {
     sanitized.welcome = {
       enabled: Boolean(patch.welcome.enabled),
-      title: String(patch.welcome.title || 'Welcome to Colorado State Roleplay').slice(0, 120),
+      title: String(patch.welcome.title || 'Welcome to South Metro Fire Rescue').slice(0, 120),
       message: String(patch.welcome.message || '').slice(0, 1500),
       goodbyeEnabled: Boolean(patch.welcome.goodbyeEnabled),
       goodbyeMessage: String(patch.welcome.goodbyeMessage || '').slice(0, 1000),

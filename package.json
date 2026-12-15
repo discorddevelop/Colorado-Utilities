@@ -1,7 +1,7 @@
 {
-  "name": "texas-operations-bot",
+  "name": "south-metro-fire-rescue-bot",
   "version": "1.0.0",
-  "description": "Texas Operations Discord bot and developer operations console for Texas State Roleplay (ER:LC)",
+  "description": "South Metro Fire Rescue Discord bot and operations console",
   "type": "module",
   "main": "index.js",
   "engines": {
