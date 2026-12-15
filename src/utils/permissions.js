@@ -1,6 +1,10 @@
 import { PermissionFlagsBits } from 'discord.js';
 import { getConfig, getDevUserId } from '../configStore.js';
 import { isDatabaseConnected, query } from '../db.js';
+import { isDepartmentPersonnel } from './staffHierarchy.js';
+
+const DEFAULT_OFFICER_ROLE_ID = '1582520152946114570'; // Lieutenant
+const DEFAULT_COMMAND_ADMIN_ROLE_ID = '1582520140468330536'; // Fire Chief
 
 export function isDeveloper(userId) {
   return String(userId || '') === getDevUserId();
@@ -104,14 +108,14 @@ export async function checkCommandAccess(interaction, command) {
   if (defaultAccess === 'everyone') return { allowed: true };
 
   if (defaultAccess === 'staff') {
-    const staffRoleId = config.settings?.roles?.staff;
-    if (staffRoleId && hasRoleOrAbove(member, staffRoleId)) return { allowed: true };
+    const staffRoleId = config.settings?.roles?.staff || '';
+    if (isDepartmentPersonnel(member, staffRoleId)) return { allowed: true };
     if (member?.permissions?.has(PermissionFlagsBits.ManageMessages)) return { allowed: true };
     return { allowed: false, reason: 'You do not have permission to run this command.' };
   }
 
   if (defaultAccess === 'mod') {
-    const modRoleId = config.settings?.roles?.moderator;
+    const modRoleId = config.settings?.roles?.moderator || DEFAULT_OFFICER_ROLE_ID;
     if (modRoleId && hasRoleOrAbove(member, modRoleId)) return { allowed: true };
     if (
       member?.permissions?.has(PermissionFlagsBits.ModerateMembers) ||
@@ -124,6 +128,9 @@ export async function checkCommandAccess(interaction, command) {
   }
 
   if (defaultAccess === 'admin') {
+    if (hasRoleOrAbove(member, DEFAULT_COMMAND_ADMIN_ROLE_ID) || member?.permissions?.has(PermissionFlagsBits.Administrator)) {
+      return { allowed: true };
+    }
     return { allowed: false, reason: 'You do not have permission to run this command.' };
   }
 

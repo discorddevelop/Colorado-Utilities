@@ -179,6 +179,63 @@ function createDefaultPanelPermissions() {
   return map;
 }
 
+const ROLE_FIRE_CADET = '1582520197191835841';
+const ROLE_LIEUTENANT = '1582520152946114570';
+const ROLE_BATTALION_CHIEF = '1582520147975995563';
+const ROLE_FIRE_CHIEF = '1582520140468330536';
+
+export const DEFAULT_COMMAND_PERMISSIONS = {
+  // Firefighter Personnel (Fire Cadet & above)
+  loa: { minRoleId: ROLE_FIRE_CADET, includeAbove: true, allowEveryone: false },
+  'staff-activity': { minRoleId: ROLE_FIRE_CADET, includeAbove: true, allowEveryone: false },
+  'staff-info': { minRoleId: ROLE_FIRE_CADET, includeAbove: true, allowEveryone: false },
+  history: { minRoleId: ROLE_FIRE_CADET, includeAbove: true, allowEveryone: false },
+  'staff-note': { minRoleId: ROLE_FIRE_CADET, includeAbove: true, allowEveryone: false },
+  'bot-status': { minRoleId: ROLE_FIRE_CADET, includeAbove: true, allowEveryone: false },
+
+  // Company Officers (Lieutenant & above)
+  'ticket-add': { minRoleId: ROLE_LIEUTENANT, includeAbove: true, allowEveryone: false },
+  'ticket-remove': { minRoleId: ROLE_LIEUTENANT, includeAbove: true, allowEveryone: false },
+  verify: { minRoleId: ROLE_LIEUTENANT, includeAbove: true, allowEveryone: false },
+  warn: { minRoleId: ROLE_LIEUTENANT, includeAbove: true, allowEveryone: false },
+  warnings: { minRoleId: ROLE_LIEUTENANT, includeAbove: true, allowEveryone: false },
+  timeout: { minRoleId: ROLE_LIEUTENANT, includeAbove: true, allowEveryone: false },
+  untimeout: { minRoleId: ROLE_LIEUTENANT, includeAbove: true, allowEveryone: false },
+  kick: { minRoleId: ROLE_LIEUTENANT, includeAbove: true, allowEveryone: false },
+  purge: { minRoleId: ROLE_LIEUTENANT, includeAbove: true, allowEveryone: false },
+  slowmode: { minRoleId: ROLE_LIEUTENANT, includeAbove: true, allowEveryone: false },
+  lock: { minRoleId: ROLE_LIEUTENANT, includeAbove: true, allowEveryone: false },
+  unlock: { minRoleId: ROLE_LIEUTENANT, includeAbove: true, allowEveryone: false },
+  modlogs: { minRoleId: ROLE_LIEUTENANT, includeAbove: true, allowEveryone: false },
+  case: { minRoleId: ROLE_LIEUTENANT, includeAbove: true, allowEveryone: false },
+  poll: { minRoleId: ROLE_LIEUTENANT, includeAbove: true, allowEveryone: false },
+  say: { minRoleId: ROLE_LIEUTENANT, includeAbove: true, allowEveryone: false },
+  embed: { minRoleId: ROLE_LIEUTENANT, includeAbove: true, allowEveryone: false },
+
+  // Department Command (Battalion Chief & above)
+  ban: { minRoleId: ROLE_BATTALION_CHIEF, includeAbove: true, allowEveryone: false },
+  unban: { minRoleId: ROLE_BATTALION_CHIEF, includeAbove: true, allowEveryone: false },
+  announce: { minRoleId: ROLE_BATTALION_CHIEF, includeAbove: true, allowEveryone: false },
+  giveaway: { minRoleId: ROLE_BATTALION_CHIEF, includeAbove: true, allowEveryone: false },
+  promote: { minRoleId: ROLE_BATTALION_CHIEF, includeAbove: true, allowEveryone: false },
+  demote: { minRoleId: ROLE_BATTALION_CHIEF, includeAbove: true, allowEveryone: false },
+  retire: { minRoleId: ROLE_BATTALION_CHIEF, includeAbove: true, allowEveryone: false },
+  infract: { minRoleId: ROLE_BATTALION_CHIEF, includeAbove: true, allowEveryone: false },
+  'activity-check': { minRoleId: ROLE_BATTALION_CHIEF, includeAbove: true, allowEveryone: false },
+  nicknames: { minRoleId: ROLE_BATTALION_CHIEF, includeAbove: true, allowEveryone: false },
+
+  // Senior Command (Fire Chief & above)
+  'infract-clear': { minRoleId: ROLE_FIRE_CHIEF, includeAbove: true, allowEveryone: false },
+  'staff-remove': { minRoleId: ROLE_FIRE_CHIEF, includeAbove: true, allowEveryone: false },
+  'post-panel': { minRoleId: ROLE_FIRE_CHIEF, includeAbove: true, allowEveryone: false },
+  blacklist: { minRoleId: ROLE_FIRE_CHIEF, includeAbove: true, allowEveryone: false },
+  whitelist: { minRoleId: ROLE_FIRE_CHIEF, includeAbove: true, allowEveryone: false },
+  'role-ids': { minRoleId: ROLE_FIRE_CHIEF, includeAbove: true, allowEveryone: false },
+  nuke: { minRoleId: ROLE_FIRE_CHIEF, includeAbove: true, allowEveryone: false },
+  'server-backup': { minRoleId: ROLE_FIRE_CHIEF, includeAbove: true, allowEveryone: false },
+  'index-messages': { minRoleId: ROLE_FIRE_CHIEF, includeAbove: true, allowEveryone: false },
+};
+
 export function createDefaultConfig() {
   return {
     guildId: DEFAULT_GUILD_ID,
@@ -195,7 +252,7 @@ export function createDefaultConfig() {
       userIds: [],
     },
     panelPermissions: createDefaultPanelPermissions(),
-    commandPermissions: {},
+    commandPermissions: { ...DEFAULT_COMMAND_PERMISSIONS },
     maintenance: {
       enabled: false,
       reason: 'Scheduled bot maintenance.',
@@ -512,6 +569,15 @@ export async function loadConfig() {
         if (!state.settings?.verification?.unverifiedRoleId || state.settings.verification.unverifiedRoleId === '1580025927377879154') {
           state.settings.verification.unverifiedRoleId = '1582528657556119583';
           dirty = true;
+        }
+        state.commandPermissions = state.commandPermissions || {};
+        for (const [cmdName, rule] of Object.entries(DEFAULT_COMMAND_PERMISSIONS)) {
+          const cur = state.commandPermissions[cmdName];
+          const hasStaleOldRole = cur?.minRoleId && String(cur.minRoleId).startsWith('158002592');
+          if (!cur || hasStaleOldRole) {
+            state.commandPermissions[cmdName] = { ...rule };
+            dirty = true;
+          }
         }
         if (dirty) {
           await persist().catch(() => {});
