@@ -1500,6 +1500,20 @@ function renderDiscordAutomodRules() {
         <label style="font-size:12px">DM Message sent to member (when action includes a DM)</label>
         <textarea class="input-control am-rule-dm" rows="2" ${readOnly ? 'disabled' : ''}>${escapeHtml(rule.dmMessage || '')}</textarea>
       </div>
+      <div class="form-grid" style="margin-top:10px;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px">
+        <div class="field-group" style="margin:0">
+          <label style="font-size:12px">Blocked Words (newline or comma, max 1000)</label>
+          <textarea class="input-control am-rule-blocked" rows="3" placeholder="word1, *word2*" ${readOnly ? 'disabled' : ''}>${escapeHtml((rule.blockedWords || []).join('\n'))}</textarea>
+        </div>
+        <div class="field-group" style="margin:0">
+          <label style="font-size:12px">Regex Patterns (1 per line, max 10)</label>
+          <textarea class="input-control am-rule-regex" rows="3" placeholder="(?i)pattern" ${readOnly ? 'disabled' : ''}>${escapeHtml((rule.regexPatterns || []).join('\n'))}</textarea>
+        </div>
+        <div class="field-group" style="margin:0">
+          <label style="font-size:12px">Allowed Words (newline or comma, max 100)</label>
+          <textarea class="input-control am-rule-allowed" rows="3" placeholder="safe_word1, safe_word2" ${readOnly ? 'disabled' : ''}>${escapeHtml((rule.allowedWords || []).join('\n'))}</textarea>
+        </div>
+      </div>
     `;
 
     card.querySelector('.am-rule-enabled').addEventListener('change', (e) => {
@@ -1514,6 +1528,15 @@ function renderDiscordAutomodRules() {
     card.querySelector('.am-rule-dm').addEventListener('input', (e) => {
       rule.dmMessage = e.target.value;
     });
+    card.querySelector('.am-rule-blocked').addEventListener('input', (e) => {
+      rule.blockedWords = e.target.value.split(/[\n,]+/).map((s) => s.trim()).filter(Boolean);
+    });
+    card.querySelector('.am-rule-regex').addEventListener('input', (e) => {
+      rule.regexPatterns = e.target.value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+    });
+    card.querySelector('.am-rule-allowed').addEventListener('input', (e) => {
+      rule.allowedWords = e.target.value.split(/[\n,]+/).map((s) => s.trim()).filter(Boolean);
+    });
 
     container.appendChild(card);
   });
@@ -1527,6 +1550,27 @@ async function loadLiveDiscordAutomodRules() {
     renderDiscordAutomodRules();
   } catch {
     // Non-fatal if bot is offline or missing ManageGuild.
+  }
+}
+
+async function syncDiscordAutomodRulesToServer() {
+  const btn = el('am-discord-push-btn');
+  if (btn) btn.disabled = true;
+  try {
+    await saveSettings();
+    const res = await apiFetch('/api/admin/discord-automod-sync', { method: 'POST' });
+    const results = Array.isArray(res.results) ? res.results : [];
+    const created = results.filter((r) => r.status === 'created').length;
+    const updated = results.filter((r) => r.status === 'updated').length;
+    const skipped = results.filter((r) => r.status === 'skipped').length;
+    const errors = results.filter((r) => r.status === 'error');
+    const summary = `Synced AutoMod: ${created} created, ${updated} updated, ${skipped} skipped${errors.length ? `, ${errors.length} error(s): ${errors.map((e) => `${e.label} (${e.detail})`).join('; ')}` : ''}.`;
+    showToast(summary, errors.length ? 'error' : 'success');
+    await loadLiveDiscordAutomodRules();
+  } catch (err) {
+    showToast(`AutoMod sync failed: ${err.message}`, 'error');
+  } finally {
+    if (btn) btn.disabled = false;
   }
 }
 
@@ -2447,6 +2491,7 @@ function bindEvents() {
   el('preview-denied-exit-btn').addEventListener('click', exitPreview);
 
   el('am-discord-refresh-btn')?.addEventListener('click', loadLiveDiscordAutomodRules);
+  el('am-discord-push-btn')?.addEventListener('click', syncDiscordAutomodRulesToServer);
   el('am-log-rule')?.addEventListener('change', loadAutomodLogs);
   el('am-log-refresh-btn')?.addEventListener('click', loadAutomodLogs);
   let amSearchTimer = null;
