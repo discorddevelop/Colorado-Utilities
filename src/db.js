@@ -416,13 +416,15 @@ export async function initDatabase() {
   }
 
   try {
-    // Strip sslmode so pg-connection-string does not override rejectUnauthorized: false.
     const parsedUrl = new URL(connectionString);
+    const sslMode = (parsedUrl.searchParams.get('sslmode') || '').toLowerCase();
+    const isLocalHost = ['localhost', '127.0.0.1', '::1', 'postgres', 'db'].includes(parsedUrl.hostname.toLowerCase());
+    const useSsl = sslMode === 'disable' ? false : sslMode === 'require' || !isLocalHost ? { rejectUnauthorized: false } : false;
     parsedUrl.searchParams.delete('sslmode');
 
     pool = new Pool({
       connectionString: parsedUrl.toString(),
-      ssl: { rejectUnauthorized: false },
+      ssl: useSsl,
       max: 8,
       idleTimeoutMillis: 30_000,
       connectionTimeoutMillis: 10_000,
