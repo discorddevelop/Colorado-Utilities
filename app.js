@@ -2509,6 +2509,11 @@ function bindEvents() {
   el('st-activity-search')?.addEventListener('input', renderStaffActivityTable);
 
   el('app-create-btn')?.addEventListener('click', createOrImportApplication);
+  el('app-agr-add-btn')?.addEventListener('click', () => {
+    draftAgreements.options.push({ text: '', mustCheck: true });
+    renderDraftAgreements();
+  });
+  el('app-agr-save-def-btn')?.addEventListener('click', saveDefaultAgreements);
   el('apps-refresh-btn')?.addEventListener('click', loadApplications);
   el('apps-subs-close-btn')?.addEventListener('click', () => {
     el('apps-subs-section').hidden = true;
@@ -2580,6 +2585,88 @@ let activeReviewSub = null;
 let replayEvents = [];
 let replayIdx = 0;
 let replayTimer = null;
+let draftAgreements = {
+  title: 'I agree...',
+  includeMathCheck: true,
+  autoDenyOnFail: true,
+  options: [
+    { text: 'that all answers are written in my own words without AI.', mustCheck: true },
+    { text: 'that using AI will get me blacklisted.', mustCheck: true },
+    { text: 'that I did not read this and my application will be denied.', mustCheck: false },
+  ],
+};
+
+function renderDraftAgreements() {
+  const list = el('app-agr-options-list');
+  if (!list) return;
+  el('app-agr-math').checked = Boolean(draftAgreements.includeMathCheck);
+  el('app-agr-autodeny').checked = draftAgreements.autoDenyOnFail !== false;
+  list.innerHTML = '';
+  draftAgreements.options.forEach((opt, idx) => {
+    const row = document.createElement('div');
+    row.style.cssText = 'display:grid;grid-template-columns:1fr 180px auto;gap:8px;align-items:center';
+    row.innerHTML = `
+      <input type="text" class="input-control agr-text" placeholder="that using AI will get me blacklisted." value="${escapeHtml(opt.text || '')}">
+      <select class="input-control agr-mode">
+        <option value="must" ${opt.mustCheck !== false ? 'selected' : ''}>Must Check (Required)</option>
+        <option value="trap" ${opt.mustCheck === false ? 'selected' : ''}>Trap (Do NOT Check)</option>
+      </select>
+      <button type="button" class="btn btn-danger btn-sm agr-del">Remove</button>
+    `;
+    row.querySelector('.agr-text').addEventListener('input', (e) => {
+      draftAgreements.options[idx].text = e.target.value;
+    });
+    row.querySelector('.agr-mode').addEventListener('change', (e) => {
+      draftAgreements.options[idx].mustCheck = e.target.value === 'must';
+    });
+    row.querySelector('.agr-del').addEventListener('click', () => {
+      draftAgreements.options.splice(idx, 1);
+      renderDraftAgreements();
+    });
+    list.appendChild(row);
+  });
+}
+
+function getDraftAgreementsPayload() {
+  return {
+    title: 'I agree...',
+    includeMathCheck: Boolean(el('app-agr-math')?.checked),
+    autoDenyOnFail: el('app-agr-autodeny')?.checked !== false,
+    options: draftAgreements.options
+      .map((o) => ({ text: String(o.text || '').trim(), mustCheck: o.mustCheck !== false }))
+      .filter((o) => o.text),
+  };
+}
+
+async function loadDefaultAgreements() {
+  try {
+    const res = await apiFetch('/api/admin/applications-defaults');
+    if (res?.defaultAgreements) {
+      draftAgreements = {
+        title: res.defaultAgreements.title || 'I agree...',
+        includeMathCheck: Boolean(res.defaultAgreements.includeMathCheck),
+        autoDenyOnFail: res.defaultAgreements.autoDenyOnFail !== false,
+        options: Array.isArray(res.defaultAgreements.options) ? res.defaultAgreements.options.map((o) => ({ ...o })) : [],
+      };
+    }
+  } catch {
+    // Use local starter defaults.
+  }
+  renderDraftAgreements();
+}
+
+async function saveDefaultAgreements() {
+  try {
+    const payload = getDraftAgreementsPayload();
+    await apiFetch('/api/admin/applications-defaults', {
+      method: 'PUT',
+      body: JSON.stringify({ defaultAgreements: payload }),
+    });
+    showToast('Saved default "I agree..." options for future applications.', 'success');
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+}
 
 function stopReplay() {
   if (replayTimer) {
@@ -2627,12 +2714,13 @@ async function createOrImportApplication() {
   try {
     await apiFetch('/api/admin/applications', {
       method: 'POST',
-      body: JSON.stringify({ title, description, open, questions: parsed.questions }),
+      body: JSON.stringify({ title, description, open, questions: parsed.questions, agreements: getDraftAgreementsPayload() }),
     });
     el('app-create-title').value = '';
     el('app-create-desc').value = '';
     el('app-create-questions').value = '';
     showToast(`Application "${title}" created.`, 'success');
+    await loadDefaultAgreements();
     await loadApplications();
   } catch (err) {
     showToast(err.message, 'error');
@@ -2642,6 +2730,7 @@ async function createOrImportApplication() {
 async function loadApplications() {
   const list = el('apps-forms-list');
   if (!list) return;
+  loadDefaultAgreements();
   try {
     const { forms } = await apiFetch('/api/admin/applications');
     list.innerHTML = '';
@@ -2713,6 +2802,7 @@ async function loadApplicationSubmissions(formId, formTitle) {
       const leaves = (tel.mouseLeaves || []).length;
       const clicks = (tel.contextMenuEvents || []).length + (tel.copyCutEvents || []).length;
       const flags = [];
+      if (tel.agreementCheck && tel.agreementCheck.passed === false) flags.push('FAILED I AGREE CHECK');
       if (pastes) flags.push(`${pastes} paste`);
       if (spikes) flags.push(`${spikes} WPM spike`);
       if (tabs) flags.push(`${tabs} tab-out`);
@@ -2779,6 +2869,18 @@ async function openSubmissionReview(subId) {
           .map((b) => `[${(b.t / 1000).toFixed(1)}s] away ${(b.awayMs / 1000).toFixed(1)}s`)
           .join(' | ')}</div>`
       );
+    }
+    if (tel.agreementCheck) {
+      const ac = tel.agreementCheck;
+      const parts = [ac.passed ? '<span style="color:#34d399">PASSED</span>' : '<span style="color:#f87171">FAILED</span>'];
+      if (ac.failedTraps?.length) parts.push(`Checked trap(s): ${escapeHtml(ac.failedTraps.join('; '))}`);
+      if (ac.missedRequired?.length) parts.push(`Missed required: ${escapeHtml(ac.missedRequired.join('; '))}`);
+      if (ac.mathCheck) {
+        parts.push(
+          `Math (${escapeHtml(ac.mathCheck.statement)}): ${ac.mathCheck.checked ? 'Checked' : 'Unchecked'} (${ac.mathCheck.passed ? 'Correct' : 'Wrong'})`
+        );
+      }
+      detailLines.push(`<div style="margin-top:8px"><strong>"I agree..." Check:</strong> ${parts.join(' | ')}</div>`);
     }
     el('apps-rev-telemetry').innerHTML = detailLines.join('<br>');
 

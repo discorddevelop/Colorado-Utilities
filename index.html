@@ -922,6 +922,21 @@
               <label for="app-create-questions">Questions (1 per line, OR paste JSON array/object to import)</label>
               <textarea id="app-create-questions" class="input-control" rows="5" placeholder="Why do you want to join South Metro Fire Rescue?&#10;Describe your past ER:LC fire/EMS experience.&#10;How would you handle a multi-vehicle MVA?"></textarea>
             </div>
+            <div style="margin:12px 0;padding:12px;background:#1e1f22;border:1px solid #3f4147;border-radius:8px">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px">
+                <strong>"I agree..." Attention &amp; Trap Check (End of Application)</strong>
+                <div style="display:flex;gap:8px;flex-wrap:wrap">
+                  <button type="button" id="app-agr-add-btn" class="btn btn-secondary btn-sm">+ Add Option</button>
+                  <button type="button" id="app-agr-save-def-btn" class="btn btn-secondary btn-sm">Save as Default</button>
+                </div>
+              </div>
+              <p class="subtitle" style="margin:0 0 10px">Mark real rules as <strong>Must Check</strong> and trick answers as <strong>Trap (Do NOT Check)</strong>. Clicking any trap or failing the random math equation automatically denies the application.</p>
+              <div style="display:flex;gap:16px;flex-wrap:wrap;margin-bottom:10px">
+                <label class="checkbox-row" style="margin:0"><input type="checkbox" id="app-agr-math" checked><span>Include random math equation (e.g. "that 4 + 4 = 8" or "9" at random)</span></label>
+                <label class="checkbox-row" style="margin:0"><input type="checkbox" id="app-agr-autodeny" checked><span>Auto-deny if failed</span></label>
+              </div>
+              <div id="app-agr-options-list" style="display:grid;gap:8px"></div>
+            </div>
             <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
               <label class="checkbox-row" style="margin:0"><input type="checkbox" id="app-create-open" checked><span>Open for submissions</span></label>
               <button type="button" id="app-create-btn" class="btn btn-primary btn-sm">Create / Import Application</button>

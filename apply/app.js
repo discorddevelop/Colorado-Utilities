@@ -69,6 +69,7 @@ async function apiFetch(path, options = {}) {
 }
 
 let activeForm = null;
+let activeMathChallenge = null;
 let monitor = null;
 
 function createMonitor() {
@@ -298,6 +299,53 @@ function startActiveForm() {
     container.appendChild(wrap);
   });
 
+  // Render "I agree..." multi-choice + optional random math equation
+  const agr = activeForm.agreements && typeof activeForm.agreements === 'object' ? activeForm.agreements : {};
+  const agrOpts = Array.isArray(agr.options) ? agr.options : [];
+  const agrBox = el('agreements-container');
+  const agrList = el('agreements-list');
+  activeMathChallenge = null;
+
+  if (agrOpts.length || agr.includeMathCheck) {
+    el('agreements-title').textContent = agr.title || 'I agree...';
+    agrList.innerHTML = '';
+
+    const items = agrOpts.map((opt, idx) => ({ kind: 'opt', idx, text: opt.text }));
+    if (agr.includeMathCheck) {
+      const a = Math.floor(Math.random() * 10) + 2;
+      const b = Math.floor(Math.random() * 10) + 2;
+      const isCorrect = Math.random() < 0.5;
+      const offset = Math.random() < 0.5 ? 1 : 2;
+      const shown = isCorrect ? a + b : a + b + (Math.random() < 0.5 ? offset : -offset);
+      activeMathChallenge = { a, b, shown };
+      items.push({ kind: 'math', text: `that ${a} + ${b} = ${shown}` });
+    }
+
+    // Fisher-Yates shuffle so traps and math checks are in random order
+    for (let i = items.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [items[i], items[j]] = [items[j], items[i]];
+    }
+
+    items.forEach((item) => {
+      const row = document.createElement('label');
+      row.style.cssText = 'display:flex;align-items:flex-start;gap:10px;padding:8px 10px;background:#2b2d31;border:1px solid #3f4147;border-radius:6px;cursor:pointer;font-size:14px';
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.style.marginTop = '3px';
+      if (item.kind === 'math') cb.dataset.agrMath = '1';
+      else cb.dataset.agrIdx = String(item.idx);
+      const span = document.createElement('span');
+      span.textContent = item.text;
+      row.appendChild(cb);
+      row.appendChild(span);
+      agrList.appendChild(row);
+    });
+    agrBox.hidden = false;
+  } else {
+    agrBox.hidden = true;
+  }
+
   showView('view-form');
 }
 
@@ -377,9 +425,21 @@ async function init() {
       });
       const { telemetry, keystrokes } = monitor.finalize();
       monitor = null;
+
+      const checkedIndexes = Array.from(document.querySelectorAll('#agreements-list input[data-agr-idx]:checked')).map((c) =>
+        Number(c.dataset.agrIdx)
+      );
+      const mathCb = document.querySelector('#agreements-list input[data-agr-math]');
+      const agreementResponse = {
+        checkedIndexes,
+        ...(activeMathChallenge
+          ? { math: { ...activeMathChallenge, checked: Boolean(mathCb?.checked) } }
+          : {}),
+      };
+
       const res = await apiFetch(`/api/apply/forms/${encodeURIComponent(activeForm.id)}/submit`, {
         method: 'POST',
-        body: JSON.stringify({ answers, telemetry, keystrokes }),
+        body: JSON.stringify({ answers, telemetry, keystrokes, agreementResponse }),
       });
       el('done-msg').textContent = `Your application (#${res.id}) for ${activeForm.title} has been submitted for review. You will receive a Discord DM once a decision is made.`;
       showView('view-done');
