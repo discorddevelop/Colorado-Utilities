@@ -84,6 +84,7 @@ function isTicketChannel(channel, config) {
 
 function isExempt(member, guild, automod) {
   if (!member || !guild) return true;
+  if (member.id === guild.ownerId) return true;
   if (isBotAdmin(member, guild)) return true;
   if (automod.bypassRoleId && hasRoleOrAbove(member, automod.bypassRoleId)) return true;
   return false;

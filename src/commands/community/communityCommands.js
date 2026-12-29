@@ -195,10 +195,20 @@ export const commands = [
         return interaction.reply({ content: 'Member not found in this server.', ephemeral: true });
       }
 
-      const roles = getConfig().settings?.roles || {};
-      const verifiedRoleId = roles.verified || '';
-      const unverifiedRoleId = roles.unverified || '';
-      if (!verifiedRoleId || !interaction.guild.roles.cache.has(verifiedRoleId)) {
+      const cfg = getConfig();
+      const roles = cfg.settings?.roles || {};
+      const verCfg = cfg.settings?.verification || {};
+      const roleIds = Array.from(
+        new Set(
+          [
+            roles.verified,
+            verCfg.verifiedRoleId,
+            ...(Array.isArray(verCfg.extraVerifiedRoleIds) ? verCfg.extraVerifiedRoleIds : []),
+          ].filter((id) => id && interaction.guild.roles.cache.has(id))
+        )
+      );
+      const unverifiedRoleId = roles.unverified || verCfg.unverifiedRoleId || '';
+      if (!roleIds.length) {
         return interaction.reply({
           content: 'Verified role is not configured yet. Set it in the Admin Panel under General & Channels.',
           ephemeral: true,
@@ -206,17 +216,21 @@ export const commands = [
       }
 
       const botTop = interaction.guild.members.me?.roles?.highest?.position ?? 0;
-      const verifiedRole = interaction.guild.roles.cache.get(verifiedRoleId);
-      if (verifiedRole.managed || verifiedRole.position >= botTop) {
+      const assignable = roleIds.filter((id) => {
+        const r = interaction.guild.roles.cache.get(id);
+        return r && !r.managed && r.position < botTop;
+      });
+      if (!assignable.length) {
         return interaction.reply({
-          content: 'Cannot assign the Verified role because it is managed or above the bot role.',
+          content: 'Cannot assign the configured Verified role(s) because they are managed or above the bot role.',
           ephemeral: true,
         });
       }
 
       const auditReason = `Manually verified by ${interaction.user.tag}`;
-      if (!member.roles.cache.has(verifiedRoleId)) {
-        await member.roles.add(verifiedRoleId, auditReason);
+      const toAdd = assignable.filter((id) => !member.roles.cache.has(id));
+      if (toAdd.length) {
+        await member.roles.add(toAdd, auditReason);
       }
       if (unverifiedRoleId && member.roles.cache.has(unverifiedRoleId)) {
         const unvRole = interaction.guild.roles.cache.get(unverifiedRoleId);
@@ -231,12 +245,13 @@ export const commands = [
         fields: [
           { name: 'Member', value: `<@${user.id}> (${user.tag})`, inline: true },
           { name: 'Verified By', value: `<@${interaction.user.id}> (${interaction.user.tag})`, inline: true },
+          { name: 'Roles Assigned', value: assignable.map((id) => `<@&${id}>`).join(', '), inline: false },
         ],
         color: 0x10b981,
       });
 
       return interaction.reply({
-        content: `Verified <@${user.id}> (${user.tag}).`,
+        content: `Verified <@${user.id}> (${user.tag}) and assigned ${assignable.map((id) => `<@&${id}>`).join(', ')}.`,
         ephemeral: true,
       });
     },

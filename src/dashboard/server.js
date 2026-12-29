@@ -104,7 +104,7 @@ function getAdminBearerFromReq(req) {
 export function createDashboardApp(client) {
   const app = express();
   app.set('trust proxy', 1);
-  app.use(express.json({ limit: '1mb' }));
+  app.use(express.json({ limit: '5mb' }));
 
   const adminCors = cors({
     origin(origin, callback) {
@@ -219,6 +219,13 @@ export function createDashboardApp(client) {
       if (isAppealReturn) {
         const token = signSession({ scope: 'appeal', user });
         logInfo('auth', `User signed into Ban Appeal Portal: ${user.username} (${user.id})`);
+        return res.json({ token, returnTo });
+      }
+
+      const isApplyReturn = /\/apply(\/|\?|$)/i.test(returnTo);
+      if (isApplyReturn) {
+        const token = signSession({ scope: 'apply', user });
+        logInfo('auth', `User signed into Applications Portal: ${user.username} (${user.id})`);
         return res.json({ token, returnTo });
       }
 
@@ -1837,6 +1844,358 @@ export function createDashboardApp(client) {
         messages,
         media: liveMedia,
       });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // --- Applications Portal (public/applicant via Discord OAuth) & Admin Review API ---
+  function getApplySession(req) {
+    const auth = String(req.headers.authorization || '');
+    if (!auth.startsWith('Bearer ')) return null;
+    const session = verifySession(auth.slice(7).trim());
+    if (!session || !['apply', 'admin'].includes(session.scope) || !session.user?.id) return null;
+    return session;
+  }
+
+  function sanitizeApplicationQuestions(raw) {
+    const list = Array.isArray(raw) ? raw : [];
+    return list
+      .map((q, idx) => {
+        if (typeof q === 'string') {
+          const label = q.trim().slice(0, 300);
+          return label ? { id: `q_${idx + 1}`, label, type: 'paragraph', required: true, options: [] } : null;
+        }
+        const label = String(q?.label || q?.question || q?.title || '').trim().slice(0, 300);
+        if (!label) return null;
+        const type = ['short', 'paragraph', 'select'].includes(q?.type) ? q.type : 'paragraph';
+        const options = Array.isArray(q?.options)
+          ? q.options.map((o) => String(o || '').trim()).filter(Boolean).slice(0, 25)
+          : [];
+        return {
+          id: String(q?.id || `q_${idx + 1}`).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32) || `q_${idx + 1}`,
+          label,
+          type,
+          required: q?.required !== false,
+          options,
+        };
+      })
+      .filter(Boolean)
+      .slice(0, 40);
+  }
+
+  function makeAppSlug(title) {
+    const base = String(title || 'application')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 48) || 'application';
+    return `${base}-${Math.random().toString(36).slice(2, 6)}`;
+  }
+
+  app.get('/api/apply/me', (req, res) => {
+    const session = getApplySession(req);
+    const config = getConfig();
+    const guild = getTargetGuild(client);
+    res.json({
+      authenticated: Boolean(session),
+      user: session?.user || null,
+      serverName: config.settings?.serverName || guild?.name || 'South Metro Fire Rescue',
+    });
+  });
+
+  app.get('/api/apply/forms', async (req, res) => {
+    if (!isDatabaseConnected()) return res.json({ forms: [] });
+    try {
+      const result = await query(
+        `SELECT id, slug, title, description, open, jsonb_array_length(questions) AS question_count, created_at
+         FROM applications
+         WHERE open = TRUE
+         ORDER BY created_at DESC`
+      );
+      res.json({ forms: result.rows });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.get('/api/apply/forms/:idOrSlug', async (req, res) => {
+    if (!isDatabaseConnected()) return res.status(503).json({ error: 'Database unavailable.' });
+    const raw = String(req.params.idOrSlug || '').trim();
+    try {
+      const result = /^\d+$/.test(raw)
+        ? await query('SELECT * FROM applications WHERE id = $1 LIMIT 1', [Number(raw)])
+        : await query('SELECT * FROM applications WHERE slug = $1 LIMIT 1', [raw]);
+      const form = result.rows[0];
+      if (!form) return res.status(404).json({ error: 'Application form not found.' });
+      if (!form.open) return res.status(403).json({ error: 'This application is currently closed.' });
+      res.json({ form });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.post('/api/apply/forms/:idOrSlug/submit', async (req, res) => {
+    const session = getApplySession(req);
+    if (!session) return res.status(401).json({ error: 'Please sign in with Discord first.' });
+    if (!isDatabaseConnected()) return res.status(503).json({ error: 'Database unavailable.' });
+
+    const raw = String(req.params.idOrSlug || '').trim();
+    try {
+      const fRes = /^\d+$/.test(raw)
+        ? await query('SELECT * FROM applications WHERE id = $1 LIMIT 1', [Number(raw)])
+        : await query('SELECT * FROM applications WHERE slug = $1 LIMIT 1', [raw]);
+      const form = fRes.rows[0];
+      if (!form) return res.status(404).json({ error: 'Application form not found.' });
+      if (!form.open) return res.status(403).json({ error: 'This application is currently closed.' });
+
+      const answers = req.body?.answers && typeof req.body.answers === 'object' ? req.body.answers : {};
+      const telemetry = req.body?.telemetry && typeof req.body.telemetry === 'object' ? req.body.telemetry : {};
+      const keystrokes = Array.isArray(req.body?.keystrokes) ? req.body.keystrokes.slice(0, 15000) : [];
+
+      for (const q of form.questions || []) {
+        if (q.required !== false && !String(answers[q.id] || '').trim()) {
+          return res.status(400).json({ error: `Missing required answer for: ${q.label}` });
+        }
+      }
+
+      const ins = await query(
+        `INSERT INTO application_submissions
+           (application_id, user_id, user_tag, user_avatar, answers, telemetry, keystrokes)
+         VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb, $7::jsonb)
+         RETURNING id, created_at`,
+        [
+          form.id,
+          session.user.id,
+          session.user.username || session.user.global_name || session.user.id,
+          session.user.avatar || null,
+          JSON.stringify(answers),
+          JSON.stringify(telemetry),
+          JSON.stringify(keystrokes),
+        ]
+      );
+
+      const subId = ins.rows[0].id;
+      const guild = getTargetGuild(client);
+      const approvalsChId =
+        getConfig().settings?.infractions?.approvalsChannelId ||
+        getConfig().settings?.staff?.loaApprovalsChannelId ||
+        getConfig().settings?.channels?.logs ||
+        '';
+      if (guild && approvalsChId) {
+        const ch = guild.channels.cache.get(approvalsChId);
+        if (ch?.isTextBased()) {
+          const pastes = Array.isArray(telemetry.pasteEvents) ? telemetry.pasteEvents.length : 0;
+          const spikes = Array.isArray(telemetry.wpmSpikes) ? telemetry.wpmSpikes.length : 0;
+          const tabs = Array.isArray(telemetry.blurEvents) ? telemetry.blurEvents.length : 0;
+          const flags = [];
+          if (pastes) flags.push(`${pastes} paste(s)`);
+          if (spikes) flags.push(`${spikes} WPM spike(s)`);
+          if (tabs) flags.push(`${tabs} tab-out(s)`);
+          const adminUrl = `${getPrimaryAdminUrl()}/`;
+          await ch
+            .send({
+              embeds: [
+                {
+                  title: `New Application: ${form.title} (#${subId})`,
+                  description: `Applicant: <@${session.user.id}> (${session.user.username})\nReview & Typing Replay: ${adminUrl}`,
+                  color: flags.length ? 0xd97706 : 0x2563eb,
+                  fields: [
+                    { name: 'Max WPM', value: String(Math.round(Number(telemetry.maxWpm) || 0)), inline: true },
+                    { name: 'Avg WPM', value: String(Math.round(Number(telemetry.avgWpm) || 0)), inline: true },
+                    { name: 'Anti-Cheat Flags', value: flags.length ? flags.join(', ') : 'None', inline: true },
+                  ],
+                  timestamp: new Date().toISOString(),
+                },
+              ],
+            })
+            .catch(() => {});
+        }
+      }
+
+      res.json({ ok: true, id: subId });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.get('/api/admin/applications', requireAdmin, async (req, res) => {
+    const perms = await getEffectivePerms(req);
+    if (perms.applications && !perms.applications.view) {
+      return res.status(403).json({ error: 'No view permission for Applications.' });
+    }
+    if (!isDatabaseConnected()) return res.json({ forms: [] });
+    try {
+      const result = await query(
+        `SELECT a.*,
+                (SELECT COUNT(*)::int FROM application_submissions s WHERE s.application_id = a.id) AS total_submissions,
+                (SELECT COUNT(*)::int FROM application_submissions s WHERE s.application_id = a.id AND s.status = 'pending') AS pending_submissions
+         FROM applications a
+         ORDER BY a.created_at DESC`
+      );
+      res.json({ forms: result.rows });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.post('/api/admin/applications', requireAdmin, async (req, res) => {
+    const perms = await getEffectivePerms(req);
+    if (perms.applications && !perms.applications.edit) {
+      return res.status(403).json({ error: 'No edit permission for Applications.' });
+    }
+    if (!isDatabaseConnected()) return res.status(503).json({ error: 'Database unavailable.' });
+    try {
+      const title = String(req.body?.title || '').trim().slice(0, 120);
+      if (!title) return res.status(400).json({ error: 'Application title is required.' });
+      const description = String(req.body?.description || '').trim().slice(0, 2000);
+      const open = req.body?.open !== false;
+      const questions = sanitizeApplicationQuestions(req.body?.questions);
+      if (!questions.length) return res.status(400).json({ error: 'At least one question is required.' });
+      const slug = makeAppSlug(title);
+      const ins = await query(
+        `INSERT INTO applications (slug, title, description, open, questions, created_by)
+         VALUES ($1, $2, $3, $4, $5::jsonb, $6)
+         RETURNING *`,
+        [slug, title, description, open, JSON.stringify(questions), req.adminUser?.username || req.adminUser?.id || 'admin']
+      );
+      res.json({ ok: true, form: ins.rows[0] });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.patch('/api/admin/applications/:id', requireAdmin, async (req, res) => {
+    const perms = await getEffectivePerms(req);
+    if (perms.applications && !perms.applications.edit) {
+      return res.status(403).json({ error: 'No edit permission for Applications.' });
+    }
+    if (!isDatabaseConnected()) return res.status(503).json({ error: 'Database unavailable.' });
+    const id = Number(req.params.id);
+    if (!Number.isFinite(id)) return res.status(400).json({ error: 'Invalid ID.' });
+    try {
+      const cur = await query('SELECT * FROM applications WHERE id = $1', [id]);
+      const existing = cur.rows[0];
+      if (!existing) return res.status(404).json({ error: 'Application not found.' });
+
+      const title = req.body?.title !== undefined ? String(req.body.title).trim().slice(0, 120) : existing.title;
+      const description = req.body?.description !== undefined ? String(req.body.description).trim().slice(0, 2000) : existing.description;
+      const open = req.body?.open !== undefined ? Boolean(req.body.open) : existing.open;
+      const questions = req.body?.questions !== undefined ? sanitizeApplicationQuestions(req.body.questions) : existing.questions;
+      const upd = await query(
+        `UPDATE applications
+         SET title = $1, description = $2, open = $3, questions = $4::jsonb, updated_at = NOW()
+         WHERE id = $5
+         RETURNING *`,
+        [title, description, open, JSON.stringify(questions), id]
+      );
+      res.json({ ok: true, form: upd.rows[0] });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.delete('/api/admin/applications/:id', requireAdmin, async (req, res) => {
+    const perms = await getEffectivePerms(req);
+    if (perms.applications && !perms.applications.edit) {
+      return res.status(403).json({ error: 'No edit permission for Applications.' });
+    }
+    if (!isDatabaseConnected()) return res.status(503).json({ error: 'Database unavailable.' });
+    const id = Number(req.params.id);
+    try {
+      await query('DELETE FROM applications WHERE id = $1', [id]);
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.get('/api/admin/applications/:id/submissions', requireAdmin, async (req, res) => {
+    const perms = await getEffectivePerms(req);
+    if (perms.applications && !perms.applications.view) {
+      return res.status(403).json({ error: 'No view permission for Applications.' });
+    }
+    if (!isDatabaseConnected()) return res.json({ submissions: [] });
+    const id = Number(req.params.id);
+    try {
+      const result = await query(
+        `SELECT id, application_id, user_id, user_tag, user_avatar, status, telemetry, reviewer_tag, review_note, created_at, reviewed_at
+         FROM application_submissions
+         WHERE application_id = $1
+         ORDER BY created_at DESC
+         LIMIT 200`,
+        [id]
+      );
+      res.json({ submissions: result.rows });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.get('/api/admin/application-submissions/:subId', requireAdmin, async (req, res) => {
+    const perms = await getEffectivePerms(req);
+    if (perms.applications && !perms.applications.view) {
+      return res.status(403).json({ error: 'No view permission for Applications.' });
+    }
+    if (!isDatabaseConnected()) return res.status(503).json({ error: 'Database unavailable.' });
+    const subId = Number(req.params.subId);
+    try {
+      const sRes = await query(
+        `SELECT s.*, a.title AS form_title, a.questions AS form_questions
+         FROM application_submissions s
+         JOIN applications a ON a.id = s.application_id
+         WHERE s.id = $1
+         LIMIT 1`,
+        [subId]
+      );
+      if (!sRes.rows[0]) return res.status(404).json({ error: 'Submission not found.' });
+      res.json({ submission: sRes.rows[0] });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.patch('/api/admin/application-submissions/:subId', requireAdmin, async (req, res) => {
+    const perms = await getEffectivePerms(req);
+    if (perms.applications && !perms.applications.edit) {
+      return res.status(403).json({ error: 'No edit permission for Applications.' });
+    }
+    if (!isDatabaseConnected()) return res.status(503).json({ error: 'Database unavailable.' });
+    const subId = Number(req.params.subId);
+    const status = String(req.body?.status || '').toLowerCase();
+    const note = String(req.body?.note || '').trim().slice(0, 1000);
+    if (!['accepted', 'denied', 'pending'].includes(status)) {
+      return res.status(400).json({ error: 'Status must be accepted, denied, or pending.' });
+    }
+    try {
+      const upd = await query(
+        `UPDATE application_submissions
+         SET status = $1, reviewer_id = $2, reviewer_tag = $3, review_note = $4, reviewed_at = NOW()
+         WHERE id = $5
+         RETURNING *`,
+        [status, req.adminUser?.id || '', req.adminUser?.username || 'Admin', note || null, subId]
+      );
+      const sub = upd.rows[0];
+      if (!sub) return res.status(404).json({ error: 'Submission not found.' });
+
+      const fRes = await query('SELECT title FROM applications WHERE id = $1', [sub.application_id]);
+      const formTitle = fRes.rows[0]?.title || 'Application';
+      const guild = getTargetGuild(client);
+      if (guild && (status === 'accepted' || status === 'denied')) {
+        const user = await client.users.fetch(sub.user_id).catch(() => null);
+        if (user) {
+          await sendMemberDm(user, guild, {
+            title: `Application ${status === 'accepted' ? 'Accepted' : 'Denied'}: ${formTitle}`,
+            description:
+              status === 'accepted'
+                ? `Congratulations! Your application for **${formTitle}** has been **accepted**.${note ? `\n\n**Reviewer Note:** ${note}` : ''}`
+                : `Your application for **${formTitle}** was **denied**.${note ? `\n\n**Reviewer Note:** ${note}` : ''}`,
+            color: status === 'accepted' ? 0x10b981 : 0xdc2626,
+            category: 'staff',
+          }).catch(() => {});
+        }
+      }
+      res.json({ ok: true, submission: sub });
     } catch (err) {
       res.status(500).json({ error: err.message });
     }

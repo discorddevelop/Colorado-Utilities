@@ -406,6 +406,36 @@ CREATE TABLE IF NOT EXISTS afk_status (
   since TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   notice_messages JSONB NOT NULL DEFAULT '[]'::jsonb
 );
+
+CREATE TABLE IF NOT EXISTS applications (
+  id BIGSERIAL PRIMARY KEY,
+  slug TEXT UNIQUE NOT NULL,
+  title TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  open BOOLEAN NOT NULL DEFAULT TRUE,
+  questions JSONB NOT NULL DEFAULT '[]'::jsonb,
+  created_by TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS application_submissions (
+  id BIGSERIAL PRIMARY KEY,
+  application_id BIGINT NOT NULL REFERENCES applications(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL,
+  user_tag TEXT NOT NULL,
+  user_avatar TEXT,
+  answers JSONB NOT NULL DEFAULT '{}'::jsonb,
+  telemetry JSONB NOT NULL DEFAULT '{}'::jsonb,
+  keystrokes JSONB NOT NULL DEFAULT '[]'::jsonb,
+  status TEXT NOT NULL DEFAULT 'pending',
+  reviewer_id TEXT,
+  reviewer_tag TEXT,
+  review_note TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  reviewed_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_app_subs_app_id ON application_submissions (application_id, created_at DESC);
 `;
 
 export async function initDatabase() {

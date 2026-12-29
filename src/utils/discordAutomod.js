@@ -164,10 +164,13 @@ export async function handleDiscordAutoModExecution(execution) {
     : `Rule: ${ruleName}`;
   const ruleKey = matchedCfg?.key || 'discord_automod';
 
-  // Exempt configured Bot Admins and Bypass Role from follow-up punishments (still log).
+  // Exempt configured Bot Admins, Guild Owner, and Ignore Role (& above) completely.
   const exempt =
+    user.id === guild.ownerId ||
     isBotAdmin(member || user.id, guild) ||
     Boolean(member && automodCfg.bypassRoleId && hasRoleOrAbove(member, automodCfg.bypassRoleId));
+
+  if (exempt) return;
 
   let actionTaken = 'Blocked by Discord AutoMod';
 
@@ -389,6 +392,21 @@ export async function syncDiscordAutoModRules(guild) {
 
   const existing = await guild.autoModerationRules.fetch().catch(() => new Map());
   const alertChannelId = config.settings?.channels?.modLogs || config.settings?.channels?.logs || '';
+
+  // Collect all roles at or above the configured AutoMod ignore role (Discord cap: 20).
+  const exemptRoles = [];
+  if (automodCfg.bypassRoleId) {
+    const baseRole = guild.roles.cache.get(automodCfg.bypassRoleId);
+    if (baseRole) {
+      const above = Array.from(guild.roles.cache.values())
+        .filter((r) => r.id !== guild.id && r.position >= baseRole.position)
+        .sort((a, b) => b.position - a.position)
+        .slice(0, 20)
+        .map((r) => r.id);
+      exemptRoles.push(...above);
+    }
+  }
+
   const results = [];
   let configChanged = false;
 
@@ -425,6 +443,7 @@ export async function syncDiscordAutoModRules(guild) {
         allowList: allowedWords,
       },
       actions,
+      exemptRoles: isProfile ? [] : exemptRoles,
       enabled: rule.enabled !== false,
     };
 
@@ -440,6 +459,7 @@ export async function syncDiscordAutoModRules(guild) {
           name: payload.name,
           triggerMetadata: payload.triggerMetadata,
           actions: payload.actions,
+          ...(isProfile ? {} : { exemptRoles }),
           enabled: payload.enabled,
         });
         if (rule.discordRuleId !== target.id) {

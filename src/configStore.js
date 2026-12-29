@@ -161,6 +161,7 @@ export const PANEL_SECTIONS = [
   { id: 'tickets', label: 'Tickets & Role Requests' },
   { id: 'transcripts', label: 'Ticket Transcripts' },
   { id: 'community', label: 'Welcome, Verify, Media & Staff' },
+  { id: 'applications', label: 'Applications' },
 ];
 
 function createDefaultPanelPermissions() {
@@ -209,6 +210,7 @@ export const DEFAULT_COMMAND_PERMISSIONS = {
   modlogs: { minRoleId: ROLE_LIEUTENANT, includeAbove: true, allowEveryone: false },
   case: { minRoleId: ROLE_LIEUTENANT, includeAbove: true, allowEveryone: false },
   poll: { minRoleId: ROLE_LIEUTENANT, includeAbove: true, allowEveryone: false },
+  session: { minRoleId: ROLE_LIEUTENANT, includeAbove: true, allowEveryone: false },
   say: { minRoleId: ROLE_LIEUTENANT, includeAbove: true, allowEveryone: false },
   embed: { minRoleId: ROLE_LIEUTENANT, includeAbove: true, allowEveryone: false },
 
@@ -303,6 +305,7 @@ export function createDefaultConfig() {
         requireRules: true,
         antiBotChallenge: true,
         rulesText: 'Please follow Discord Terms of Service and all server rules at all times.',
+        extraVerifiedRoleIds: [],
       },
       automod: {
         enabled: false,
@@ -832,6 +835,7 @@ export async function updateSettings(patch, actorLabel = 'admin') {
       requireRules: Boolean(patch.verification.requireRules),
       antiBotChallenge: Boolean(patch.verification.antiBotChallenge),
       rulesText: String(patch.verification.rulesText || '').slice(0, 2000),
+      extraVerifiedRoleIds: sanitizeIdList(patch.verification.extraVerifiedRoleIds).slice(0, 15),
     };
   }
 

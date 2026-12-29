@@ -67,6 +67,7 @@ import {
 } from '../utils/activityCheckHelper.js';
 import { addInviteToDiscordAutomod } from '../utils/automod.js';
 import { markSuppressedDelete } from '../utils/dotCommands.js';
+import { handleSessionModalSubmit } from '../commands/community/sessionCommand.js';
 
 const pendingCaptchas = new Map();
 
@@ -78,25 +79,45 @@ function isStaffMember(member, guild) {
 
 async function completeVerification(interaction) {
   const config = getConfig();
-  const verifiedRoleId = config.settings?.roles?.verified;
-  const unverifiedRoleId = config.settings?.roles?.unverified;
+  const verCfg = config.settings?.verification || {};
+  const roleIds = Array.from(
+    new Set(
+      [
+        config.settings?.roles?.verified,
+        verCfg.verifiedRoleId,
+        ...(Array.isArray(verCfg.extraVerifiedRoleIds) ? verCfg.extraVerifiedRoleIds : []),
+      ].filter((id) => id && interaction.guild.roles.cache.has(id))
+    )
+  );
+  const unverifiedRoleId = config.settings?.roles?.unverified || verCfg.unverifiedRoleId || '';
 
-  if (!verifiedRoleId) {
+  if (!roleIds.length) {
     return interaction.reply({
       content: 'Verification role is not configured yet. Ask an admin to set it in the Admin Panel.',
       ephemeral: true,
     });
   }
 
+  const botTop = interaction.guild.members.me?.roles?.highest?.position ?? 0;
+  const assignable = roleIds.filter((id) => {
+    const r = interaction.guild.roles.cache.get(id);
+    return r && !r.managed && r.position < botTop;
+  });
+
   const member = interaction.member;
-  await member.roles.add(verifiedRoleId, 'Completed server verification').catch(() => {});
+  if (assignable.length) {
+    await member.roles.add(assignable, 'Completed server verification').catch(() => {});
+  }
   if (unverifiedRoleId && member.roles.cache.has(unverifiedRoleId)) {
     await member.roles.remove(unverifiedRoleId, 'Completed server verification').catch(() => {});
   }
 
   await sendAuditLog(interaction.client, 'memberLogs', {
     title: 'Member Verified',
-    fields: [{ name: 'Member', value: `${interaction.user.tag} (${interaction.user.id})`, inline: true }],
+    fields: [
+      { name: 'Member', value: `${interaction.user.tag} (${interaction.user.id})`, inline: true },
+      { name: 'Roles Assigned', value: assignable.map((id) => `<@&${id}>`).join(', ') || 'None', inline: false },
+    ],
     color: 0x10b981,
   });
 
@@ -105,6 +126,10 @@ async function completeVerification(interaction) {
 
 export async function handleComponentInteraction(interaction) {
   const id = interaction.customId || '';
+
+  if (interaction.isModalSubmit() && id.startsWith('session_modal:')) {
+    return handleSessionModalSubmit(interaction);
+  }
 
   // --- Activity Check buttons, select menus, and per-member review V2 panel ---
   if (id.startsWith('ac_vote:')) {
