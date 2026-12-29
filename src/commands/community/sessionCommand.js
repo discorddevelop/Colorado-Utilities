@@ -79,7 +79,8 @@ export function buildSessionModal(targetChannelId, pingRoleId = '') {
         new UserSelectMenuBuilder()
           .setCustomId('dispatchers')
           .setPlaceholder('Select dispatcher(s) (optional)')
-          .setMinValues(0)
+          .setRequired(false)
+          .setMinValues(1)
           .setMaxValues(5)
       )
   );
