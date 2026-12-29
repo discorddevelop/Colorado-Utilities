@@ -814,6 +814,7 @@ function hydrateSettingsForm() {
   el('vf-rules').checked = Boolean(vf.requireRules);
   el('vf-antibot').checked = Boolean(vf.antiBotChallenge);
   el('vf-rules-text').value = vf.rulesText || '';
+  renderExtraVerifiedRoles(vf.extraVerifiedRoleIds || []);
 
   const st = s.staff || {};
   el('st-inactivity-days').value = st.inactivityDays ?? 7;
@@ -1133,7 +1134,7 @@ function syncTranscriptsFrame(forceReload = false) {
 
 function applySectionPermissions() {
   const perms = state.sectionPermissions || {};
-  const allTabs = ['commands', 'dotcommands', 'infractions', 'embeds', 'general', 'logging', 'dms', 'automod', 'tickets', 'transcripts', 'community'];
+  const allTabs = ['commands', 'dotcommands', 'infractions', 'embeds', 'general', 'logging', 'dms', 'automod', 'tickets', 'transcripts', 'community', 'applications'];
   let firstVisible = null;
   let canEditAnySetting = false;
 
@@ -1371,6 +1372,7 @@ async function saveSettings() {
         requireRules: el('vf-rules').checked,
         antiBotChallenge: el('vf-antibot').checked,
         rulesText: el('vf-rules-text').value,
+        extraVerifiedRoleIds: Array.from(document.querySelectorAll('#vf-extra-roles input[type="checkbox"]:checked')).map((c) => c.value),
       },
       staff: {
         inactivityDays: Number(el('st-inactivity-days').value) || 7,
@@ -1620,7 +1622,7 @@ function switchTab(name) {
   document.querySelectorAll('.tab-btn').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.tab === name);
   });
-  ['commands', 'dotcommands', 'infractions', 'embeds', 'general', 'logging', 'dms', 'automod', 'tickets', 'transcripts', 'community'].forEach((id) => {
+  ['commands', 'dotcommands', 'infractions', 'embeds', 'general', 'logging', 'dms', 'automod', 'tickets', 'transcripts', 'community', 'applications'].forEach((id) => {
     const panel = el(`tab-${id}`);
     if (panel) panel.hidden = id !== name;
   });
@@ -1635,6 +1637,9 @@ function switchTab(name) {
   }
   if (name === 'community') {
     loadStaffActivity();
+  }
+  if (name === 'applications') {
+    loadApplications();
   }
 }
 
@@ -2503,6 +2508,24 @@ function bindEvents() {
   el('st-activity-refresh-btn')?.addEventListener('click', loadStaffActivity);
   el('st-activity-search')?.addEventListener('input', renderStaffActivityTable);
 
+  el('app-create-btn')?.addEventListener('click', createOrImportApplication);
+  el('apps-refresh-btn')?.addEventListener('click', loadApplications);
+  el('apps-subs-close-btn')?.addEventListener('click', () => {
+    el('apps-subs-section').hidden = true;
+    el('apps-review-section').hidden = true;
+    stopReplay();
+  });
+  el('apps-rev-close-btn')?.addEventListener('click', () => {
+    el('apps-review-section').hidden = true;
+    stopReplay();
+  });
+  el('apps-copy-ai-btn')?.addEventListener('click', copyAnswersForAiChecker);
+  el('apps-accept-btn')?.addEventListener('click', () => decideApplicationSubmission('accepted'));
+  el('apps-deny-btn')?.addEventListener('click', () => decideApplicationSubmission('denied'));
+  el('replay-q-select')?.addEventListener('change', () => setupReplayForQuestion(el('replay-q-select').value));
+  el('replay-play-btn')?.addEventListener('click', toggleReplayPlay);
+  el('replay-scrubber')?.addEventListener('input', (e) => renderReplayAtIndex(Number(e.target.value)));
+
   el('reload-data-btn').addEventListener('click', loadAllData);
   el('save-settings-btn').addEventListener('click', saveSettings);
   el('save-perms-btn').addEventListener('click', saveCommandPermissions);
@@ -2531,6 +2554,350 @@ async function init() {
 
   el('portal-view').hidden = false;
   await loadAllData();
+}
+
+function renderExtraVerifiedRoles(selectedIds = []) {
+  const box = el('vf-extra-roles');
+  if (!box) return;
+  const selected = new Set(Array.isArray(selectedIds) ? selectedIds : []);
+  const roles = (state.roles || []).filter((r) => !r.managed);
+  box.innerHTML = '';
+  if (!roles.length) {
+    box.innerHTML = '<span class="subtitle">No roles loaded.</span>';
+    return;
+  }
+  roles.forEach((r) => {
+    const label = document.createElement('label');
+    label.className = 'checkbox-row';
+    label.style.margin = '0';
+    label.innerHTML = `<input type="checkbox" value="${escapeHtml(r.id)}" ${selected.has(r.id) ? 'checked' : ''}><span>${escapeHtml(r.name)}</span>`;
+    box.appendChild(label);
+  });
+}
+
+let activeAppFormId = null;
+let activeReviewSub = null;
+let replayEvents = [];
+let replayIdx = 0;
+let replayTimer = null;
+
+function stopReplay() {
+  if (replayTimer) {
+    clearTimeout(replayTimer);
+    replayTimer = null;
+  }
+  const btn = el('replay-play-btn');
+  if (btn) btn.textContent = 'Play';
+}
+
+function parseImportedQuestions(rawText) {
+  const trimmed = String(rawText || '').trim();
+  if (!trimmed) return { title: null, description: null, questions: [] };
+  if (trimmed.startsWith('[') || trimmed.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (Array.isArray(parsed)) return { title: null, description: null, questions: parsed };
+      if (parsed && Array.isArray(parsed.questions)) {
+        return { title: parsed.title || null, description: parsed.description || null, questions: parsed.questions };
+      }
+    } catch {
+      // Fall back to line-by-line parsing.
+    }
+  }
+  const lines = trimmed
+    .split(/\r?\n/)
+    .map((l) => l.replace(/^\d+[\.)]\s*/, '').trim())
+    .filter(Boolean);
+  return {
+    title: null,
+    description: null,
+    questions: lines.map((label, i) => ({ id: `q_${i + 1}`, label, type: 'paragraph', required: true })),
+  };
+}
+
+async function createOrImportApplication() {
+  const rawQ = el('app-create-questions').value;
+  const parsed = parseImportedQuestions(rawQ);
+  const title = el('app-create-title').value.trim() || parsed.title || '';
+  const description = el('app-create-desc').value.trim() || parsed.description || '';
+  const open = el('app-create-open').checked;
+  if (!title) return showToast('Enter an application title (or include "title" in imported JSON).', 'error');
+  if (!parsed.questions.length) return showToast('Add at least one question.', 'error');
+
+  try {
+    await apiFetch('/api/admin/applications', {
+      method: 'POST',
+      body: JSON.stringify({ title, description, open, questions: parsed.questions }),
+    });
+    el('app-create-title').value = '';
+    el('app-create-desc').value = '';
+    el('app-create-questions').value = '';
+    showToast(`Application "${title}" created.`, 'success');
+    await loadApplications();
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+}
+
+async function loadApplications() {
+  const list = el('apps-forms-list');
+  if (!list) return;
+  try {
+    const { forms } = await apiFetch('/api/admin/applications');
+    list.innerHTML = '';
+    if (!forms.length) {
+      list.innerHTML = '<p class="empty-state">No applications created yet. Use the form above to create or import one.</p>';
+      return;
+    }
+    forms.forEach((f) => {
+      const row = document.createElement('div');
+      row.className = 'dot-builtin-row';
+      const applyUrl = `${window.location.origin}/apply/?form=${encodeURIComponent(f.slug || f.id)}`;
+      row.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+          <div>
+            <strong>${escapeHtml(f.title)}</strong>
+            <span style="margin-left:8px;font-size:12px;padding:2px 8px;border-radius:99px;background:${f.open ? 'rgba(16,185,129,0.2)' : 'rgba(239,68,68,0.2)'};color:${f.open ? '#34d399' : '#f87171'}">${f.open ? 'Open' : 'Closed'}</span>
+            <p class="subtitle" style="margin:4px 0 0">${escapeHtml(f.description || '')} (${Array.isArray(f.questions) ? f.questions.length : 0} questions, ${f.pending_submissions || 0} pending / ${f.total_submissions || 0} total)</p>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button type="button" class="btn btn-primary btn-sm app-btn-subs">Submissions (${f.total_submissions || 0})</button>
+            <button type="button" class="btn btn-secondary btn-sm app-btn-copy">Copy Link</button>
+            <button type="button" class="btn btn-secondary btn-sm app-btn-toggle">${f.open ? 'Close' : 'Reopen'}</button>
+            <button type="button" class="btn btn-danger btn-sm app-btn-del">Delete</button>
+          </div>
+        </div>
+      `;
+      row.querySelector('.app-btn-subs').addEventListener('click', () => loadApplicationSubmissions(f.id, f.title));
+      row.querySelector('.app-btn-copy').addEventListener('click', async () => {
+        await navigator.clipboard.writeText(applyUrl).catch(() => {});
+        showToast(`Copied link: ${applyUrl}`, 'success');
+      });
+      row.querySelector('.app-btn-toggle').addEventListener('click', async () => {
+        await apiFetch(`/api/admin/applications/${f.id}`, { method: 'PATCH', body: JSON.stringify({ open: !f.open }) });
+        await loadApplications();
+      });
+      row.querySelector('.app-btn-del').addEventListener('click', async () => {
+        if (!confirm(`Delete "${f.title}" and all its submissions?`)) return;
+        await apiFetch(`/api/admin/applications/${f.id}`, { method: 'DELETE' });
+        await loadApplications();
+      });
+      list.appendChild(row);
+    });
+  } catch (err) {
+    list.innerHTML = `<p class="empty-state">Error: ${escapeHtml(err.message)}</p>`;
+  }
+}
+
+async function loadApplicationSubmissions(formId, formTitle) {
+  activeAppFormId = formId;
+  el('apps-subs-title').textContent = `Submissions: ${formTitle}`;
+  el('apps-subs-section').hidden = false;
+  el('apps-review-section').hidden = true;
+  stopReplay();
+
+  const tbody = el('apps-subs-tbody');
+  tbody.innerHTML = '<tr><td colspan="7" class="empty-state">Loading submissions...</td></tr>';
+  try {
+    const { submissions } = await apiFetch(`/api/admin/applications/${formId}/submissions`);
+    tbody.innerHTML = '';
+    if (!submissions.length) {
+      tbody.innerHTML = '<tr><td colspan="7" class="empty-state">No submissions yet.</td></tr>';
+      return;
+    }
+    submissions.forEach((s) => {
+      const tel = s.telemetry || {};
+      const pastes = (tel.pasteEvents || []).length;
+      const spikes = (tel.wpmSpikes || []).length;
+      const tabs = (tel.blurEvents || []).length;
+      const leaves = (tel.mouseLeaves || []).length;
+      const clicks = (tel.contextMenuEvents || []).length + (tel.copyCutEvents || []).length;
+      const flags = [];
+      if (pastes) flags.push(`${pastes} paste`);
+      if (spikes) flags.push(`${spikes} WPM spike`);
+      if (tabs) flags.push(`${tabs} tab-out`);
+      if (leaves) flags.push(`${leaves} mouse-leave`);
+      if (clicks) flags.push(`${clicks} right-click/copy`);
+
+      const tr = document.createElement('tr');
+      tr.innerHTML = `
+        <td>#${s.id}</td>
+        <td>${escapeHtml(s.user_tag)}<br><small style="color:#949ba4">${escapeHtml(s.user_id)}</small></td>
+        <td><strong>${escapeHtml(String(s.status || 'pending').toUpperCase())}</strong></td>
+        <td>${Math.round(tel.avgWpm || 0)} / ${Math.round(tel.maxWpm || 0)} WPM</td>
+        <td style="color:${flags.length ? '#fbbf24' : '#34d399'}">${flags.length ? escapeHtml(flags.join(', ')) : 'Clean'}</td>
+        <td>${new Date(s.created_at).toLocaleString()}</td>
+        <td><button type="button" class="btn btn-primary btn-sm">Review</button></td>
+      `;
+      tr.querySelector('button').addEventListener('click', () => openSubmissionReview(s.id));
+      tbody.appendChild(tr);
+    });
+  } catch (err) {
+    tbody.innerHTML = `<tr><td colspan="7" class="empty-state">Error: ${escapeHtml(err.message)}</td></tr>`;
+  }
+}
+
+async function openSubmissionReview(subId) {
+  stopReplay();
+  try {
+    const { submission } = await apiFetch(`/api/admin/application-submissions/${subId}`);
+    activeReviewSub = submission;
+    el('apps-rev-title').textContent = `Submission #${submission.id} - ${submission.form_title}`;
+    el('apps-rev-meta').textContent = `Applicant: ${submission.user_tag} (${submission.user_id}) | Status: ${String(submission.status).toUpperCase()} | Submitted: ${new Date(submission.created_at).toLocaleString()}`;
+    el('apps-rev-note').value = submission.review_note || '';
+
+    const tel = submission.telemetry || {};
+    const durSec = Math.round((Number(tel.durationMs) || 0) / 1000);
+    const pastes = tel.pasteEvents || [];
+    const spikes = tel.wpmSpikes || [];
+    const blurs = tel.blurEvents || [];
+    const leaves = tel.mouseLeaves || [];
+    const rclicks = tel.contextMenuEvents || [];
+    const copies = tel.copyCutEvents || [];
+
+    const detailLines = [
+      `<strong>Duration:</strong> ${Math.floor(durSec / 60)}m ${durSec % 60}s &nbsp;|&nbsp; <strong>Avg WPM:</strong> ${Math.round(tel.avgWpm || 0)} &nbsp;|&nbsp; <strong>Max WPM:</strong> ${Math.round(tel.maxWpm || 0)}`,
+      `<strong>Pastes:</strong> ${pastes.length} &nbsp;|&nbsp; <strong>WPM Spikes:</strong> ${spikes.length} &nbsp;|&nbsp; <strong>Tab-Outs / Blurs:</strong> ${blurs.length} &nbsp;|&nbsp; <strong>Mouse Leaves:</strong> ${leaves.length} &nbsp;|&nbsp; <strong>Right-Clicks:</strong> ${rclicks.length} &nbsp;|&nbsp; <strong>Copy/Cut:</strong> ${copies.length}`,
+    ];
+    if (pastes.length) {
+      detailLines.push(
+        `<div style="margin-top:8px;color:#f87171"><strong>Detected Pastes:</strong><br>${pastes
+          .map((p) => `[${(p.t / 1000).toFixed(1)}s | ${escapeHtml(p.q)}] (${p.length} chars): "${escapeHtml(p.snippet)}"`)
+          .join('<br>')}</div>`
+      );
+    }
+    if (spikes.length) {
+      detailLines.push(
+        `<div style="margin-top:6px;color:#fbbf24"><strong>WPM Spikes:</strong> ${spikes
+          .map((sp) => `[${(sp.t / 1000).toFixed(1)}s | ${escapeHtml(sp.q)}] ${sp.wpm} WPM (baseline ${sp.baselineWpm})`)
+          .join(' | ')}</div>`
+      );
+    }
+    if (blurs.length) {
+      detailLines.push(
+        `<div style="margin-top:6px;color:#fbbf24"><strong>Window / Tab Leaves:</strong> ${blurs
+          .map((b) => `[${(b.t / 1000).toFixed(1)}s] away ${(b.awayMs / 1000).toFixed(1)}s`)
+          .join(' | ')}</div>`
+      );
+    }
+    el('apps-rev-telemetry').innerHTML = detailLines.join('<br>');
+
+    const questions = Array.isArray(submission.form_questions) ? submission.form_questions : [];
+    const answers = submission.answers || {};
+    el('apps-rev-answers').innerHTML = questions
+      .map(
+        (q, i) => `
+        <div style="padding:12px;background:#1e1f22;border:1px solid #3f4147;border-radius:6px">
+          <div style="font-weight:600;margin-bottom:6px">${i + 1}. ${escapeHtml(q.label)}</div>
+          <div style="white-space:pre-wrap;color:#e2e8f0;font-size:13.5px">${escapeHtml(answers[q.id] || '(no answer)')}</div>
+        </div>`
+      )
+      .join('');
+
+    const qSel = el('replay-q-select');
+    qSel.innerHTML = questions.map((q, i) => `<option value="${escapeHtml(q.id)}">Q${i + 1}: ${escapeHtml(q.label.slice(0, 40))}</option>`).join('');
+    if (questions.length) {
+      setupReplayForQuestion(questions[0].id);
+    } else {
+      replayEvents = [];
+      el('replay-screen').textContent = '(No keystroke data)';
+    }
+
+    el('apps-review-section').hidden = false;
+    el('apps-review-section').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+}
+
+function setupReplayForQuestion(qid) {
+  stopReplay();
+  const all = Array.isArray(activeReviewSub?.keystrokes) ? activeReviewSub.keystrokes : [];
+  replayEvents = all.filter((e) => e.q === qid || (!e.q && e.type !== 'set'));
+  replayIdx = 0;
+  const scrub = el('replay-scrubber');
+  scrub.max = Math.max(0, replayEvents.length - 1);
+  scrub.value = 0;
+  renderReplayAtIndex(0);
+}
+
+function renderReplayAtIndex(idx) {
+  if (!replayEvents.length) {
+    el('replay-screen').textContent = '(No typing events recorded for this question)';
+    el('replay-time').textContent = '0.0s';
+    el('replay-event-flag').textContent = '';
+    return;
+  }
+  replayIdx = Math.min(Math.max(0, idx), replayEvents.length - 1);
+  el('replay-scrubber').value = replayIdx;
+
+  let text = '';
+  let flag = '';
+  for (let i = 0; i <= replayIdx; i++) {
+    const ev = replayEvents[i];
+    if (ev.type === 'set') text = ev.v || '';
+    if (i === replayIdx) {
+      if (ev.type === 'paste') flag = `PASTE DETECTED (${String(ev.v || '').length} chars)`;
+      else if (ev.type === 'blur') flag = 'LEFT WINDOW / TABBED OUT';
+      else if (ev.type === 'focus') flag = `RETURNED AFTER ${((Number(ev.v) || 0) / 1000).toFixed(1)}s AWAY`;
+      else if (ev.type === 'mouseleave') flag = 'MOUSE LEFT WINDOW';
+      else if (ev.type === 'contextmenu') flag = 'RIGHT-CLICK DETECTED';
+      else if (ev.type === 'copy' || ev.type === 'cut') flag = `${ev.type.toUpperCase()} DETECTED`;
+    }
+  }
+  el('replay-screen').textContent = text;
+  el('replay-time').textContent = `${((Number(replayEvents[replayIdx]?.t) || 0) / 1000).toFixed(1)}s`;
+  el('replay-event-flag').textContent = flag;
+}
+
+function toggleReplayPlay() {
+  if (replayTimer) {
+    stopReplay();
+    return;
+  }
+  if (!replayEvents.length) return;
+  if (replayIdx >= replayEvents.length - 1) replayIdx = 0;
+  el('replay-play-btn').textContent = 'Pause';
+
+  const step = () => {
+    renderReplayAtIndex(replayIdx);
+    if (replayIdx >= replayEvents.length - 1) {
+      stopReplay();
+      return;
+    }
+    const speed = Number(el('replay-speed').value) || 5;
+    const dt = Math.max(15, Math.min(2000, ((replayEvents[replayIdx + 1].t || 0) - (replayEvents[replayIdx].t || 0)) / speed));
+    replayIdx += 1;
+    replayTimer = setTimeout(step, dt);
+  };
+  step();
+}
+
+async function copyAnswersForAiChecker() {
+  if (!activeReviewSub) return;
+  const questions = Array.isArray(activeReviewSub.form_questions) ? activeReviewSub.form_questions : [];
+  const answers = activeReviewSub.answers || {};
+  const text = questions
+    .map((q, i) => `Q${i + 1}: ${q.label}\n${answers[q.id] || '(no answer)'}`)
+    .join('\n\n');
+  await navigator.clipboard.writeText(text).catch(() => {});
+  showToast('Copied all applicant answers to clipboard for AI checking.', 'success');
+}
+
+async function decideApplicationSubmission(status) {
+  if (!activeReviewSub) return;
+  const note = el('apps-rev-note').value.trim();
+  try {
+    await apiFetch(`/api/admin/application-submissions/${activeReviewSub.id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status, note }),
+    });
+    showToast(`Submission #${activeReviewSub.id} marked as ${status} (applicant DM'd).`, 'success');
+    await loadApplicationSubmissions(activeAppFormId, activeReviewSub.form_title);
+    await loadApplications();
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
 }
 
 init();

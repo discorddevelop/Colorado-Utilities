@@ -59,6 +59,7 @@
       <button type="button" class="tab-btn" data-tab="tickets">Tickets &amp; Role Requests</button>
       <button type="button" class="tab-btn" data-tab="transcripts">Transcripts</button>
       <button type="button" class="tab-btn" data-tab="community">Welcome, Verify &amp; Staff</button>
+      <button type="button" class="tab-btn" data-tab="applications">Applications</button>
     </nav>
 
     <main class="portal-main">
@@ -624,7 +625,11 @@
               </select>
             </div>
             <div class="field-group"><label for="am-timeout-mins">Auto-Timeout Duration (minutes)</label><input type="number" id="am-timeout-mins" class="input-control" min="1" max="1440"></div>
-            <div class="field-group"><label for="am-bypass-role">Bypass Role (Role &amp; Above Exempt)</label><select id="am-bypass-role" class="input-control"></select></div>
+            <div class="field-group">
+              <label for="am-bypass-role">Ignore Role (&amp; Above) - Exempt from Discord AutoMod &amp; Bot AutoMod</label>
+              <select id="am-bypass-role" class="input-control"></select>
+              <p class="subtitle">Members with this role or any role above it are completely ignored by both Discord AutoMod (synced on Save &amp; Sync) and Bot AutoMod.</p>
+            </div>
             <div class="field-group"><label for="am-invite-reviewer-role">Invite Reviewer Role (Role &amp; Above)</label><select id="am-invite-reviewer-role" class="input-control"></select></div>
             <div class="field-group"><label for="am-spam-limit">Spam Message Limit</label><input type="number" id="am-spam-limit" class="input-control" min="3" max="25"></div>
             <div class="field-group"><label for="am-spam-window">Spam Window (seconds)</label><input type="number" id="am-spam-window" class="input-control" min="2" max="60"></div>
@@ -790,6 +795,11 @@
               <label for="vf-rules-text">Rules Text Shown During Verification</label>
               <textarea id="vf-rules-text" class="input-control" rows="4"></textarea>
             </div>
+            <div class="field-group" style="margin-top:12px">
+              <label>Additional Roles Assigned on Verification</label>
+              <p class="subtitle">Select any extra roles to give alongside the main Verified role (applies to both the Verify panel and /verify).</p>
+              <div id="vf-extra-roles" class="role-checklist" style="max-height:220px;overflow:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:6px;padding:10px;background:#1e1f22;border:1px solid #3f4147;border-radius:6px"></div>
+            </div>
           </section>
 
           <section class="section-block">
@@ -882,6 +892,124 @@
                   <tr><td colspan="5" class="empty-state">Loading staff activity...</td></tr>
                 </tbody>
               </table>
+            </div>
+          </section>
+        </div>
+      </section>
+
+      <!-- TAB: Applications -->
+      <section id="tab-applications" class="tab-panel" aria-label="Applications" hidden>
+        <div class="panel-stack">
+          <section class="section-block">
+            <div class="section-top">
+              <div>
+                <h2>Create or Import Application</h2>
+                <p class="subtitle">Applicants sign in at <a href="/apply" target="_blank" rel="noopener noreferrer">/apply</a>, accept monitoring consent, and have their WPM, pastes, tab switches, mouse leaves, right-clicks, and full typing replay recorded.</p>
+              </div>
+              <a class="btn btn-secondary btn-sm" href="/apply" target="_blank" rel="noopener noreferrer">Open /apply Portal</a>
+            </div>
+            <div class="form-grid">
+              <div class="field-group">
+                <label for="app-create-title">Application Title</label>
+                <input type="text" id="app-create-title" class="input-control" placeholder="e.g. Firefighter Cadet Application" maxlength="120">
+              </div>
+              <div class="field-group">
+                <label for="app-create-desc">Description</label>
+                <input type="text" id="app-create-desc" class="input-control" placeholder="Short overview shown on /apply">
+              </div>
+            </div>
+            <div class="field-group">
+              <label for="app-create-questions">Questions (1 per line, OR paste JSON array/object to import)</label>
+              <textarea id="app-create-questions" class="input-control" rows="5" placeholder="Why do you want to join South Metro Fire Rescue?&#10;Describe your past ER:LC fire/EMS experience.&#10;How would you handle a multi-vehicle MVA?"></textarea>
+            </div>
+            <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+              <label class="checkbox-row" style="margin:0"><input type="checkbox" id="app-create-open" checked><span>Open for submissions</span></label>
+              <button type="button" id="app-create-btn" class="btn btn-primary btn-sm">Create / Import Application</button>
+            </div>
+          </section>
+
+          <section class="section-block">
+            <div class="section-top">
+              <div>
+                <h2>Department Applications</h2>
+                <p class="subtitle">Manage open/closed forms, copy direct links, and open submissions.</p>
+              </div>
+              <button type="button" id="apps-refresh-btn" class="btn btn-secondary btn-sm">Refresh</button>
+            </div>
+            <div id="apps-forms-list" class="custom-dot-list">
+              <p class="empty-state">Loading applications...</p>
+            </div>
+          </section>
+
+          <section id="apps-subs-section" class="section-block" hidden>
+            <div class="section-top">
+              <div>
+                <h2 id="apps-subs-title">Submissions</h2>
+                <p class="subtitle">Click Review on any submission to copy answers for AI checking and watch the exact typing replay.</p>
+              </div>
+              <button type="button" id="apps-subs-close-btn" class="btn btn-secondary btn-sm">Close List</button>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>ID</th>
+                    <th>Applicant</th>
+                    <th>Status</th>
+                    <th>WPM (Avg / Max)</th>
+                    <th>Anti-Cheat Flags</th>
+                    <th>Submitted</th>
+                    <th>Action</th>
+                  </tr>
+                </thead>
+                <tbody id="apps-subs-tbody"></tbody>
+              </table>
+            </div>
+          </section>
+
+          <section id="apps-review-section" class="section-block" hidden>
+            <div class="section-top">
+              <div>
+                <h2 id="apps-rev-title">Submission Review</h2>
+                <p id="apps-rev-meta" class="subtitle"></p>
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap">
+                <button type="button" id="apps-copy-ai-btn" class="btn btn-primary btn-sm">Copy All Answers (AI Checker)</button>
+                <button type="button" id="apps-rev-close-btn" class="btn btn-secondary btn-sm">Close Review</button>
+              </div>
+            </div>
+
+            <div id="apps-rev-telemetry" style="margin:12px 0;padding:12px;background:#1e1f22;border:1px solid #3f4147;border-radius:8px;font-size:13px"></div>
+
+            <div id="apps-rev-answers" style="display:grid;gap:10px;margin:14px 0"></div>
+
+            <div style="margin:16px 0;padding:14px;background:#1e1f22;border:1px solid #3f4147;border-radius:8px">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px">
+                <strong>Exact Typing Replay</strong>
+                <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+                  <select id="replay-q-select" class="input-control" style="width:auto;min-width:180px"></select>
+                  <button type="button" id="replay-play-btn" class="btn btn-primary btn-sm">Play</button>
+                  <select id="replay-speed" class="input-control" style="width:auto">
+                    <option value="1">1x</option>
+                    <option value="2">2x</option>
+                    <option value="5" selected>5x</option>
+                    <option value="10">10x</option>
+                  </select>
+                  <span id="replay-time" style="font-size:12.5px;color:#949ba4">0.0s</span>
+                </div>
+              </div>
+              <input type="range" id="replay-scrubber" min="0" max="0" value="0" style="width:100%;margin-bottom:8px">
+              <div id="replay-event-flag" style="font-size:12px;color:#fbbf24;min-height:18px;margin-bottom:6px"></div>
+              <pre id="replay-screen" style="margin:0;padding:12px;min-height:110px;max-height:260px;overflow:auto;background:#111214;border:1px solid #2e3035;border-radius:6px;white-space:pre-wrap;font-family:inherit;font-size:13.5px;line-height:1.5;color:#f2f3f5"></pre>
+            </div>
+
+            <div class="field-group">
+              <label for="apps-rev-note">Reviewer Note (optional, included in applicant DM)</label>
+              <input type="text" id="apps-rev-note" class="input-control" placeholder="Optional feedback for the applicant">
+            </div>
+            <div style="display:flex;gap:10px;flex-wrap:wrap">
+              <button type="button" id="apps-accept-btn" class="btn btn-primary">Accept &amp; DM Applicant</button>
+              <button type="button" id="apps-deny-btn" class="btn btn-danger">Deny &amp; DM Applicant</button>
             </div>
           </section>
         </div>

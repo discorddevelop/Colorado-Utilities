@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Applications | South Metro Fire Rescue</title>
+  <link rel="stylesheet" href="/appeal/styles.css">
+  <style>
+    .shell { max-width: 760px; }
+    .form-list { display: grid; gap: 12px; margin-top: 14px; }
+    .form-card {
+      background: #1e1f22;
+      border: 1px solid #3f4147;
+      border-radius: 8px;
+      padding: 16px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 14px;
+    }
+    .form-card h3 { margin: 0 0 4px; font-size: 16px; }
+    .form-card p { margin: 0; color: #949ba4; font-size: 13.5px; line-height: 1.45; }
+    .consent-box {
+      background: rgba(217, 119, 6, 0.12);
+      border: 1px solid rgba(217, 119, 6, 0.45);
+      border-radius: 8px;
+      padding: 16px;
+      margin: 14px 0;
+    }
+    .consent-box ul { margin: 8px 0 0; padding-left: 18px; color: #e2e8f0; font-size: 13.5px; line-height: 1.6; }
+    .consent-check {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin: 14px 0;
+      font-size: 14px;
+      cursor: pointer;
+    }
+    .q-block { margin-bottom: 18px; }
+    .q-block label { display: block; font-weight: 600; margin-bottom: 6px; font-size: 14.5px; }
+    .q-block .req { color: #f87171; }
+    .q-block input, .q-block textarea, .q-block select {
+      width: 100%;
+      box-sizing: border-box;
+      background: #1e1f22;
+      color: #f2f3f5;
+      border: 1px solid #3f4147;
+      border-radius: 6px;
+      padding: 10px 12px;
+      font-family: inherit;
+      font-size: 14px;
+    }
+    .q-block textarea { min-height: 110px; resize: vertical; }
+    .monitor-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      background: #1e1f22;
+      border: 1px solid #3f4147;
+      border-radius: 6px;
+      padding: 8px 12px;
+      margin-bottom: 16px;
+      font-size: 12.5px;
+      color: #949ba4;
+    }
+    .btn-row { display: flex; gap: 10px; flex-wrap: wrap; }
+  </style>
+</head>
+<body>
+  <main class="shell">
+    <header class="brand-header">
+      <div>
+        <h1 id="server-name">South Metro Fire Rescue</h1>
+        <p class="sub">Department Applications Portal</p>
+      </div>
+      <div id="user-bar" class="user-bar" hidden>
+        <div id="user-chip" class="user-chip"></div>
+        <button type="button" id="signout-btn" class="btn btn-secondary">Sign Out</button>
+      </div>
+    </header>
+
+    <div id="banner" class="notice" role="status" hidden></div>
+
+    <section id="view-auth" class="card" hidden>
+      <h2>Sign in to Apply</h2>
+      <p class="muted">Sign in with your Discord account to view open applications and submit your application for review.</p>
+      <button type="button" id="signin-btn" class="btn btn-primary btn-full">Sign in with Discord</button>
+    </section>
+
+    <section id="view-loading" class="card" hidden>
+      <p class="muted">Loading applications...</p>
+    </section>
+
+    <section id="view-list" class="card" hidden>
+      <h2>Open Applications</h2>
+      <p class="muted">Choose an open application below to begin.</p>
+      <div id="forms-container" class="form-list"></div>
+    </section>
+
+    <section id="view-consent" class="card" hidden>
+      <h2 id="consent-title">Application</h2>
+      <p id="consent-desc" class="muted"></p>
+      <div class="consent-box">
+        <strong>Anti-Cheat &amp; Integrity Monitoring Notice</strong>
+        <ul>
+          <li>Your typing speed (WPM), keystroke cadence, and exact typing replay are recorded while you complete this application.</li>
+          <li>Pasted text, tab or window switches, cursor exits, right-clicks, and copy/cut actions are logged for reviewers.</li>
+          <li>All answers must be written in your own words without AI assistance.</li>
+        </ul>
+      </div>
+      <label class="consent-check">
+        <input type="checkbox" id="consent-checkbox">
+        <span>I understand and agree to integrity monitoring and typing replay recording for this application.</span>
+      </label>
+      <div class="btn-row">
+        <button type="button" id="consent-accept-btn" class="btn btn-primary" disabled>Accept &amp; Start Application</button>
+        <button type="button" id="consent-back-btn" class="btn btn-secondary">Back to Applications</button>
+      </div>
+    </section>
+
+    <section id="view-form" class="card" hidden>
+      <div class="monitor-bar">
+        <span id="form-title-bar">Application</span>
+        <span>Monitoring Active</span>
+      </div>
+      <form id="apply-form">
+        <div id="questions-container"></div>
+        <div class="btn-row">
+          <button type="submit" id="submit-btn" class="btn btn-primary">Submit Application</button>
+          <button type="button" id="cancel-form-btn" class="btn btn-secondary">Cancel</button>
+        </div>
+      </form>
+    </section>
+
+    <section id="view-done" class="card" hidden>
+      <h2>Application Submitted</h2>
+      <p class="muted" id="done-msg">Your application has been submitted for leadership review. You will receive a Discord DM once a decision is made.</p>
+      <button type="button" id="done-back-btn" class="btn btn-secondary">View Other Applications</button>
+    </section>
+  </main>
+
+  <script src="/config.js"></script>
+  <script src="/apply/app.js"></script>
+</body>
+</html>

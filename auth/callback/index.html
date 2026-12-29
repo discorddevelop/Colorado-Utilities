@@ -96,7 +96,8 @@
           return;
         }
         const isAppeal = /\/appeal(\/|\?|$)/i.test(data.returnTo || '');
-        const storageKey = isAppeal ? 'txops_appeal_token' : TOKEN_KEY;
+        const isApply = /\/apply(\/|\?|$)/i.test(data.returnTo || '');
+        const storageKey = isAppeal ? 'txops_appeal_token' : isApply ? 'txops_apply_token' : TOKEN_KEY;
         localStorage.setItem(storageKey, data.token);
         sessionStorage.setItem(storageKey, data.token);
         window.location.replace(data.returnTo || '/');
