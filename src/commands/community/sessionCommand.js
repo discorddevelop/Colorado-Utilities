@@ -159,7 +159,11 @@ export const commands = [
         o.setName('ping').setDescription('Optional role to ping (e.g. Session Ping)').setRequired(false)
       ),
     async execute(interaction) {
-      const targetChannel = interaction.options.getChannel('channel') || interaction.channel;
+      const configuredId = getConfig().settings?.channels?.sessions || '';
+      const targetChannel =
+        interaction.options.getChannel('channel') ||
+        (configuredId ? interaction.guild.channels.cache.get(configuredId) : null) ||
+        interaction.channel;
       const pingRole = interaction.options.getRole('ping');
       const modal = buildSessionModal(targetChannel.id, pingRole?.id || '');
       return interaction.showModal(modal);

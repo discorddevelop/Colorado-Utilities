@@ -285,6 +285,7 @@ export function createDefaultConfig() {
         verification: '',
         suggestions: '',
         announcements: '',
+        sessions: '',
         honeypot: '1582544930335625217',
       },
       roles: {
