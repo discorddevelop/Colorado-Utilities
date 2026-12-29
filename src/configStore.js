@@ -457,6 +457,18 @@ export function createDefaultConfig() {
         uiTitle: 'Under Investigation',
         uiMessage: 'You have been placed under investigation. Your staff roles have been temporarily removed while this case is reviewed.',
       },
+      applications: {
+        defaultAgreements: {
+          title: 'I agree...',
+          includeMathCheck: true,
+          autoDenyOnFail: true,
+          options: [
+            { text: 'that all answers are written in my own words without AI.', mustCheck: true },
+            { text: 'that using AI will get me blacklisted.', mustCheck: true },
+            { text: 'that I did not read this and my application will be denied.', mustCheck: false },
+          ],
+        },
+      },
     },
   };
 }
@@ -1152,6 +1164,21 @@ export async function updateSettings(patch, actorLabel = 'admin') {
       maxStrikes: Math.min(Math.max(Number(patch.infractions.maxStrikes) || 3, 1), 10),
       uiTitle: String(patch.infractions.uiTitle || 'Under Investigation').trim().slice(0, 120),
       uiMessage: String(patch.infractions.uiMessage || '').trim().slice(0, 1500),
+    };
+  }
+
+  if (patch.applications && typeof patch.applications === 'object') {
+    const da = patch.applications.defaultAgreements || {};
+    sanitized.applications = {
+      defaultAgreements: {
+        title: String(da.title || 'I agree...').trim().slice(0, 120) || 'I agree...',
+        includeMathCheck: Boolean(da.includeMathCheck),
+        autoDenyOnFail: da.autoDenyOnFail !== false,
+        options: (Array.isArray(da.options) ? da.options : [])
+          .map((o) => ({ text: String(o?.text || '').trim().slice(0, 260), mustCheck: o?.mustCheck !== false }))
+          .filter((o) => o.text)
+          .slice(0, 25),
+      },
     };
   }
 

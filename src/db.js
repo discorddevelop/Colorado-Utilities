@@ -414,10 +414,12 @@ CREATE TABLE IF NOT EXISTS applications (
   description TEXT NOT NULL DEFAULT '',
   open BOOLEAN NOT NULL DEFAULT TRUE,
   questions JSONB NOT NULL DEFAULT '[]'::jsonb,
+  agreements JSONB NOT NULL DEFAULT '{}'::jsonb,
   created_by TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+ALTER TABLE applications ADD COLUMN IF NOT EXISTS agreements JSONB NOT NULL DEFAULT '{}'::jsonb;
 
 CREATE TABLE IF NOT EXISTS application_submissions (
   id BIGSERIAL PRIMARY KEY,

@@ -1893,6 +1893,49 @@ export function createDashboardApp(client) {
     return `${base}-${Math.random().toString(36).slice(2, 6)}`;
   }
 
+  function sanitizeAgreements(raw) {
+    const fallback = getConfig().settings?.applications?.defaultAgreements || {
+      title: 'I agree...',
+      includeMathCheck: true,
+      autoDenyOnFail: true,
+      options: [],
+    };
+    const obj = raw && typeof raw === 'object' ? raw : fallback;
+    const rawOpts = Array.isArray(obj.options) ? obj.options : [];
+    const options = rawOpts
+      .map((o) => {
+        const text = String(o?.text || '').trim().slice(0, 260);
+        if (!text) return null;
+        return { text, mustCheck: o?.mustCheck !== false };
+      })
+      .filter(Boolean)
+      .slice(0, 25);
+    return {
+      title: String(obj.title || 'I agree...').trim().slice(0, 120) || 'I agree...',
+      includeMathCheck: Boolean(obj.includeMathCheck),
+      autoDenyOnFail: obj.autoDenyOnFail !== false,
+      options,
+    };
+  }
+
+  app.get('/api/admin/applications-defaults', requireAdmin, async (req, res) => {
+    const perms = await getEffectivePerms(req);
+    if (perms.applications && !perms.applications.view) {
+      return res.status(403).json({ error: 'No view permission for Applications.' });
+    }
+    res.json({ defaultAgreements: sanitizeAgreements(getConfig().settings?.applications?.defaultAgreements) });
+  });
+
+  app.put('/api/admin/applications-defaults', requireAdmin, async (req, res) => {
+    const perms = await getEffectivePerms(req);
+    if (perms.applications && !perms.applications.edit) {
+      return res.status(403).json({ error: 'No edit permission for Applications.' });
+    }
+    const clean = sanitizeAgreements(req.body?.defaultAgreements || req.body);
+    await updateSettings({ applications: { defaultAgreements: clean } });
+    res.json({ ok: true, defaultAgreements: clean });
+  });
+
   app.get('/api/apply/me', (req, res) => {
     const session = getApplySession(req);
     const config = getConfig();
@@ -1959,10 +2002,57 @@ export function createDashboardApp(client) {
         }
       }
 
+      // Grade the "I agree..." attention & math check
+      const agrCfg = sanitizeAgreements(form.agreements && Object.keys(form.agreements).length ? form.agreements : null);
+      const submittedAgr = req.body?.agreementResponse && typeof req.body.agreementResponse === 'object' ? req.body.agreementResponse : null;
+      let autoDenied = false;
+      let autoDenyReason = null;
+
+      if (agrCfg.options.length || agrCfg.includeMathCheck) {
+        const checkedIndexes = new Set(Array.isArray(submittedAgr?.checkedIndexes) ? submittedAgr.checkedIndexes.map(Number) : []);
+        const failedTraps = [];
+        const missedRequired = [];
+
+        agrCfg.options.forEach((opt, idx) => {
+          const isChecked = checkedIndexes.has(idx);
+          if (!opt.mustCheck && isChecked) failedTraps.push(opt.text);
+          if (opt.mustCheck && !isChecked) missedRequired.push(opt.text);
+        });
+
+        let mathCheck = null;
+        if (agrCfg.includeMathCheck && submittedAgr?.math) {
+          const m = submittedAgr.math;
+          const a = Number(m.a);
+          const b = Number(m.b);
+          const shown = Number(m.shown);
+          const checked = Boolean(m.checked);
+          const actualCorrect = Number.isFinite(a) && Number.isFinite(b) && a + b === shown;
+          const passedMath = checked === actualCorrect;
+          mathCheck = {
+            statement: `that ${a} + ${b} = ${shown}`,
+            actualCorrect,
+            checked,
+            passed: passedMath,
+          };
+        }
+
+        const passed = failedTraps.length === 0 && missedRequired.length === 0 && (!mathCheck || mathCheck.passed);
+        telemetry.agreementCheck = { passed, failedTraps, missedRequired, mathCheck };
+
+        if (!passed && agrCfg.autoDenyOnFail !== false) {
+          autoDenied = true;
+          const reasons = [];
+          if (failedTraps.length) reasons.push(`checked trap option(s): ${failedTraps.join('; ')}`);
+          if (missedRequired.length) reasons.push(`missed required agreement(s)`);
+          if (mathCheck && !mathCheck.passed) reasons.push(`failed math check (${mathCheck.statement})`);
+          autoDenyReason = `Auto-denied: ${reasons.join(' | ')}`;
+        }
+      }
+
       const ins = await query(
         `INSERT INTO application_submissions
-           (application_id, user_id, user_tag, user_avatar, answers, telemetry, keystrokes)
-         VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb, $7::jsonb)
+           (application_id, user_id, user_tag, user_avatar, answers, telemetry, keystrokes, status, reviewer_tag, review_note, reviewed_at)
+         VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb, $7::jsonb, $8, $9, $10, $11)
          RETURNING id, created_at`,
         [
           form.id,
@@ -1972,11 +2062,26 @@ export function createDashboardApp(client) {
           JSON.stringify(answers),
           JSON.stringify(telemetry),
           JSON.stringify(keystrokes),
+          autoDenied ? 'denied' : 'pending',
+          autoDenied ? 'Auto-Check' : null,
+          autoDenyReason,
+          autoDenied ? new Date() : null,
         ]
       );
 
       const subId = ins.rows[0].id;
       const guild = getTargetGuild(client);
+      if (autoDenied && guild) {
+        const userObj = await client.users.fetch(session.user.id).catch(() => null);
+        if (userObj) {
+          await sendMemberDm(userObj, guild, {
+            title: `Application Denied: ${form.title}`,
+            description: `Your application for **${form.title}** was automatically denied because the agreement / attention check at the end of the form was not completed accurately.`,
+            color: 0xdc2626,
+            category: 'staff',
+          }).catch(() => {});
+        }
+      }
       const approvalsChId =
         getConfig().settings?.infractions?.approvalsChannelId ||
         getConfig().settings?.staff?.loaApprovalsChannelId ||
@@ -2052,12 +2157,21 @@ export function createDashboardApp(client) {
       const open = req.body?.open !== false;
       const questions = sanitizeApplicationQuestions(req.body?.questions);
       if (!questions.length) return res.status(400).json({ error: 'At least one question is required.' });
+      const agreements = sanitizeAgreements(req.body?.agreements);
       const slug = makeAppSlug(title);
       const ins = await query(
-        `INSERT INTO applications (slug, title, description, open, questions, created_by)
-         VALUES ($1, $2, $3, $4, $5::jsonb, $6)
+        `INSERT INTO applications (slug, title, description, open, questions, agreements, created_by)
+         VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb, $7)
          RETURNING *`,
-        [slug, title, description, open, JSON.stringify(questions), req.adminUser?.username || req.adminUser?.id || 'admin']
+        [
+          slug,
+          title,
+          description,
+          open,
+          JSON.stringify(questions),
+          JSON.stringify(agreements),
+          req.adminUser?.username || req.adminUser?.id || 'admin',
+        ]
       );
       res.json({ ok: true, form: ins.rows[0] });
     } catch (err) {
@@ -2082,12 +2196,13 @@ export function createDashboardApp(client) {
       const description = req.body?.description !== undefined ? String(req.body.description).trim().slice(0, 2000) : existing.description;
       const open = req.body?.open !== undefined ? Boolean(req.body.open) : existing.open;
       const questions = req.body?.questions !== undefined ? sanitizeApplicationQuestions(req.body.questions) : existing.questions;
+      const agreements = req.body?.agreements !== undefined ? sanitizeAgreements(req.body.agreements) : existing.agreements || {};
       const upd = await query(
         `UPDATE applications
-         SET title = $1, description = $2, open = $3, questions = $4::jsonb, updated_at = NOW()
-         WHERE id = $5
+         SET title = $1, description = $2, open = $3, questions = $4::jsonb, agreements = $5::jsonb, updated_at = NOW()
+         WHERE id = $6
          RETURNING *`,
-        [title, description, open, JSON.stringify(questions), id]
+        [title, description, open, JSON.stringify(questions), JSON.stringify(agreements), id]
       );
       res.json({ ok: true, form: upd.rows[0] });
     } catch (err) {
